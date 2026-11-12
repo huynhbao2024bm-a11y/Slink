@@ -5,7 +5,7 @@ const { existsSync } = require('node:fs');
 
 const target = path.resolve(__dirname, '../../rust/target');
 const profile = process.env.AOLINKS_NATIVE_PROFILE === 'release' ? 'release' : 'debug';
-const nativeCandidates = [path.join(target, profile, 'aolinks_engine.node')];
+const nativeCandidates = [path.join(target, profile, 'aolinks_napi.node')];
 const nativePath = nativeCandidates.find(existsSync);
 if (!nativePath) {
   throw new Error('AoLinks Rust engine is not built. Run scripts/build-native.ps1 before starting Slink.');
@@ -13,11 +13,11 @@ if (!nativePath) {
 
 const native = require(nativePath);
 
-function runDryRun(workflow, event) {
+function dispatch(message) {
   try {
-    return JSON.parse(native.runDryRun(JSON.stringify(workflow), JSON.stringify(event)));
+    return JSON.parse(native.dispatch(JSON.stringify(message)));
   } catch (error) {
-    if (error.code === 'InvalidArg') {
+    if (error.code === 'InvalidArg' && String(error.message).startsWith('invalid_message:')) {
       error.statusCode = 400;
       error.code = 'workflow_validation_error';
     }
@@ -25,4 +25,4 @@ function runDryRun(workflow, event) {
   }
 }
 
-module.exports = { runDryRun };
+module.exports = { dispatch };

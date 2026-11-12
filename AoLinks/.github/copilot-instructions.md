@@ -1,10 +1,10 @@
 # Copilot instructions for AoLinks
 
-AoLinks is a reusable Rust automation engine compiled as a Node-API native
-module and called by Slink's Node.js/Fastify backend. Its management UI belongs
-to Slink and must not be implemented in this directory. AoLinks may later be
-reused in other projects through explicit adapters; do not make those adapters
-bypass a host application's authentication or authorization.
+AoLinks is a reusable Rust automation system coordinated by Slink. Its
+transport-neutral Rust core must remain independent of Fastify, Node-API,
+databases, and device protocols. Slink owns the management UI and may use a
+thin local N-API adapter for development/small installations or a separate
+daemon adapter for production. Neither adapter defines the core contract.
 
 ## Non-negotiable boundaries
 
@@ -21,21 +21,30 @@ bypass a host application's authentication or authorization.
   the migration, and passes end-to-end authorization and transaction tests.
 - Ask the owner before introducing an action with real effects, changing
   ownership boundaries, adding external providers, or enabling automatic runs.
+- Never implement emergency-stop or safety-interlock behavior in software
+  outside certified PLC/hardware safety circuits.
 
 ## Engineering requirements
 
-- Keep core execution in Rust (`rust/`) and host/auth/database integration in a
-  thin CommonJS adapter (`src/`). Keep the Rust engine pure.
-- Match Slink's Fastify, PostgreSQL, and `node:test` conventions in the adapter.
-- Validate all workflow and event inputs; use tenant-scoped transactions and
+- Keep core execution and the command/query/event contract in
+  `rust/crates/aolinks-core`.
+- Keep N-API, daemon, and future transports as separate adapters translating
+  the same versioned envelopes.
+- Keep Slink authentication, authorization, store scope, database, and UI in
+  Slink adapters. Never import Slink/Fastify/Node types into the Rust core.
+- Device drivers belong behind explicit interfaces under `drivers/`; do not
+  select OPC UA, Modbus, MQTT, or a vendor until the owner specifies equipment,
+  latency, network/security boundaries, and a safe test target.
+- Validate workflow and event inputs; use tenant-scoped transactions and
   server-side role checks. Never rely on hidden UI controls as authorization.
 - Keep execution records minimal and redact event/action payloads from logs.
   Never log credentials, cookies, tokens, or customer data.
 - Every behavior change needs focused tests for success, invalid input,
   authorization, tenant scope, duplicate/retry behavior where applicable, and
   failure handling.
-- Run tests through `scripts/run-tests.ps1` so the result is captured under
-  `Logs/`. Do not report a test as passed unless its recorded exit code is zero.
+- Run workspace and adapter tests through `scripts/run-tests.ps1` so the result
+  is captured under `Logs/`. Do not report a test as passed unless its recorded
+  exit code is zero.
 - Keep every change and test report inside `AoLinks/`. Commit only AoLinks
   paths; never include unrelated staged work.
 - Final reports must briefly list changes, evidence/limitations, and the next

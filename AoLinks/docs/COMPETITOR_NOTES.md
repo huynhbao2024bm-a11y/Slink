@@ -31,9 +31,10 @@ capable than this initial module and must not be implied by the current code.
 
 - Start with a pure evaluator, explicit dry-run mode, role/store checks, and
   redacted execution records.
-- Keep Slink's existing Node/Fastify process as the authenticated host and use
-  Rust through Node-API for the rule engine; this avoids a second session
-  system or an extra network hop for the first slice.
+- Keep Slink adapters as the authority for session and authorization. Keep the
+  Rust engine transport-neutral so N-API is optional for development and a
+  daemon can be selected later without changing Slink's command/query/event
+  contract.
 - Do not add queue infrastructure or promise durable background workflows
   before a real workload and reliability target are known.
 - Do not enable auto-run, arbitrary code, or unrestricted HTTP actions by

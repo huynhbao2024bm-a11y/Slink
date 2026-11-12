@@ -1,8 +1,8 @@
 # AoLinks logs
 
 - `test-runs/*.txt`: complete test-run output and exit code, produced by
-  `scripts/run-tests.ps1`, including Rust unit tests, native addon build, and
-  Node/Fastify adapter tests.
+  `scripts/run-tests.ps1`, including Rust workspace tests, N-API addon build,
+  and Node/Fastify adapter tests.
 - `runtime-YYYY-MM-DD.jsonl`: sanitized runtime dry-run records. The API
   transaction fails explicitly if the local activity log cannot be written.
 - Durable dry-run summaries: the `automation_runs` table after the host applies

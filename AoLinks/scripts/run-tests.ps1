@@ -28,7 +28,7 @@ try {
   Write-LogLine "Node: $(& node --version)"
   Write-LogLine "Rust: $(& rustc --version)"
 
-  $rustTestExitCode = Invoke-LoggedCommand 'cargo' @('test', '--manifest-path', (Join-Path $moduleRoot 'rust\Cargo.toml'))
+  $rustTestExitCode = Invoke-LoggedCommand 'cargo' @('test', '--manifest-path', (Join-Path $moduleRoot 'rust\Cargo.toml'), '--workspace')
   Write-LogLine "Rust test exit code: $rustTestExitCode"
   if ($rustTestExitCode -ne 0) {
     throw "AoLinks Rust tests failed with exit code $rustTestExitCode. See $logPath"

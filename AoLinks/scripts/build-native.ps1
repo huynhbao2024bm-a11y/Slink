@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 $moduleRoot = Split-Path -Parent $PSScriptRoot
 $manifestPath = Join-Path $moduleRoot 'rust\Cargo.toml'
 $targetDirectory = Join-Path $moduleRoot 'rust\target'
-$cargoArguments = @('build', '--manifest-path', $manifestPath)
+$cargoArguments = @('build', '--manifest-path', $manifestPath, '-p', 'aolinks-napi')
 if ($Profile -eq 'release') {
   $cargoArguments += '--release'
 }
@@ -21,13 +21,13 @@ if ($LASTEXITCODE -ne 0) {
 
 $profileDirectory = Join-Path $targetDirectory $Profile
 $platformLibrary = if ($env:OS -eq 'Windows_NT') {
-  Join-Path $profileDirectory 'aolinks_engine.dll'
+  Join-Path $profileDirectory 'aolinks_napi.dll'
 } elseif ($IsMacOS) {
-  Join-Path $profileDirectory 'libaolinks_engine.dylib'
+  Join-Path $profileDirectory 'libaolinks_napi.dylib'
 } else {
-  Join-Path $profileDirectory 'libaolinks_engine.so'
+  Join-Path $profileDirectory 'libaolinks_napi.so'
 }
-$nodeAddon = Join-Path $profileDirectory 'aolinks_engine.node'
+$nodeAddon = Join-Path $profileDirectory 'aolinks_napi.node'
 if (-not (Test-Path -LiteralPath $platformLibrary)) {
   throw "Rust build succeeded but the native library was not found: $platformLibrary"
 }

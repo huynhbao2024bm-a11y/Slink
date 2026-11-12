@@ -1,39 +1,49 @@
 # AoLinks
 
-AoLinks is Slink's separately owned automation subsystem. Its rule engine is
-written in Rust and exposed to Slink's existing Node.js/Fastify process through
-a Node-API native module. The thin Slink adapter shares the database
-connection, authenticated session, and store boundary. The management UI is
-developed and served by Slink, not AoLinks.
+AoLinks is Slink's separately owned automation subsystem. Its Rust core uses a
+versioned command/query/event contract and has no dependency on Slink, Fastify,
+Node-API, a database, or a device protocol. Slink owns the management UI,
+identity, authorization, store boundary, and business records.
+
+Two runtime adapters can use the same contract:
+
+- **N-API adapter:** local development, demonstrations, and small installations
+  where sharing Slink's process failure/restart boundary is acceptable.
+- **Separate daemon:** a future production option for process isolation and
+  independent lifecycle. Transport selection (gRPC, Unix socket, NATS, or
+  another option) remains open until workload and deployment requirements are
+  known.
 
 The initial slice is deliberately limited to a generic workflow evaluator and
-a **dry-run** API. It validates a workflow against a sample event, returns
-which declared actions would be selected, and records a redacted run summary.
-It does not execute actions or mutate Slink business data.
+a **dry-run** command. It validates a workflow against an input event, returns
+the selected action plan and a completion event, and records a redacted summary
+through the Slink adapter. It does not execute actions or mutate Slink business
+data.
 
 ## Current integration state
 
-The module is **not mounted by Slink yet**. This checkout is restricted to
-changes inside `AoLinks/`, so Slink's `server/index.js`, migration runner, and
-navigation are untouched. The integration contract is provided by `src/http/register.js`; its host must
-build the Rust addon and pass Slink's existing `pool`, `authenticate`,
-`requireCsrf`, and `withStore` functions.
+The module is **not mounted by Slink yet**. Changes in this directory do not
+modify Slink's server, migration runner, navigation, or UI. The host adapter is
+provided by `src/http/register.js`; it receives `pool`, `authenticate`,
+`requireCsrf`, and `withStore` as explicit dependencies and imports no Slink
+server modules.
 
 Before enabling it in Slink:
 
 1. Review the adapter and permission policy with the product owner.
 2. Apply `migrations/001_aolinks_run_log.sql` through Slink's reviewed
    migration/release process; do not apply it directly to production.
-3. Build and verify the Rust Node-API addon for Slink's Node/OS architecture.
-4. Mount `registerAoLinksRoutes` in the Slink Fastify process.
-5. Link AoLinks from Slink's authenticated management UI.
-6. Verify session, CSRF, role, tenant-isolation, migration, and runtime behavior
-   in an isolated Slink environment before any deployment.
+3. Choose and build either a N-API adapter for development/small installations
+   or a separate daemon adapter for production isolation.
+4. Mount the Slink adapter and link AoLinks from Slink's authenticated
+   management UI.
+5. Verify session, CSRF, role, tenant isolation, migration, process-failure,
+   and runtime behavior in an isolated Slink environment before deployment.
 
 ## Development
 
-Requirements: Slink's Node.js version, Rust stable toolchain, and Cargo. From
-this directory:
+Requirements: Slink's Node.js version for the optional N-API adapter, Rust
+stable toolchain, and Cargo. From this directory:
 
 ```powershell
 .\scripts\build-native.ps1
@@ -49,7 +59,17 @@ Preferred test command captures the full output and exit status in
 
 Tests use synthetic data and do not connect to Slink or a production database.
 
-## Workflow draft shape
+## Command/query/event contract
+
+Every runtime uses a JSON envelope with `version`, stable `id`, `kind`, `name`,
+and `payload`. Slink issues a `command` or `query`; AoLinks returns a
+correlated `result` and may include versioned `event` envelopes. The current
+N-API adapter is only one transport for this contract.
+
+Current command: `workflow.dry_run`. Current query: `engine.health`.
+No device command or production workflow action is registered.
+
+### Workflow draft shape
 
 ```json
 {
@@ -65,9 +85,9 @@ Tests use synthetic data and do not connect to Slink or a production database.
 }
 ```
 
-The event has `type` and a JSON `data` object. Conditions are evaluated by the
-Rust engine with type-safe comparisons. A matched dry-run returns action
-IDs/types only; it never runs the action implementation.
+The workflow event has `type` and a JSON `data` object. Conditions are
+evaluated by the Rust core with type-safe comparisons. A matched dry-run
+returns action IDs/types only; it never runs the action implementation.
 
 ## Logs and data
 
@@ -82,8 +102,15 @@ IDs/types only; it never runs the action implementation.
 
 ## Project-agnostic design
 
-The core evaluator has no Slink imports. HTTP integration is an adapter that
-receives authentication, CSRF, and tenant-scoped transaction functions from its
-host. Reuse in another project requires that project's explicit adapters and
-its own tenant/permission model; it is not safe to reuse Slink credentials or
-database assumptions.
+The core evaluator has no Slink imports. Runtime adapters receive messages and
+translate the same contract; Slink's HTTP adapter receives authentication,
+CSRF, and tenant-scoped transaction functions from its host. Reuse in another
+project requires that project's explicit adapters and its own
+tenant/permission model; it is not safe to reuse Slink credentials or database
+assumptions.
+
+No PLC or other physical device is connected today, and no protocol or latency
+target has been selected. Do not add a device driver before those requirements
+and a safe test environment are supplied. Emergency stops and interlocks
+remain in certified PLC/hardware safety circuits, outside AoLinks, Slink, and
+the PWA.

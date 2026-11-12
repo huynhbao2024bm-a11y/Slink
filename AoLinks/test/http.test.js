@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const Fastify = require('fastify');
 const { registerAoLinksRoutes } = require('../src/http/register');
+const { dispatch } = require('../src/core/engine');
 
 const storeId = 'c65c2ea6-81db-4c65-9ab3-53f774bf6b31';
 const userId = '8be51a88-4726-462c-a7bb-1f40e0f6a812';
@@ -31,6 +32,13 @@ function setup({ role = 'owner', authenticated = true, csrfValid = true, failRun
         error.code = 'csrf_rejected';
         throw error;
       }
+    },
+    dispatchMessage: async (message) => {
+      assert.equal(message.version, 1);
+      assert.equal(message.kind, 'command');
+      assert.equal(message.name, 'workflow.dry_run');
+      assert.ok(message.id);
+      return dispatch(message);
     },
     runWithStore: async (_pool, actorId, requestedStoreId, operation) => {
       assert.equal(actorId, userId);
