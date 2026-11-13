@@ -8,6 +8,7 @@ This document extends [`AGENTS.md`](AGENTS.md) and incorporates the mandatory di
 
 - **Slink** is an operational retail management software platform designed to be a paid commercial product for independent retail shops, fashion boutiques, cosmetics stores, food & beverage (F&B) venues, and multichannel/affiliate sellers in Vietnam.
 - **Never lower product standards:** The product is not complete when it only possesses static UI mockups, local-only in-memory mutations, or source code that merely compiles. A feature is complete only when all real-world flows (currency, inventory, access control, customer debt, backups, and synchronization) operate reliably with reproducible verification evidence.
+- **Designated Workspace Boundary:** In this repository, Gemini's assigned area of responsibility is the **`AoLinks/`** automation subsystem. See [`AoLinks/GEMINI.md`](AoLinks/GEMINI.md) for detailed guidelines. Unless specifically directed by the user, Gemini must operate within `AoLinks/` and respect Slink's host boundaries.
 
 ---
 
