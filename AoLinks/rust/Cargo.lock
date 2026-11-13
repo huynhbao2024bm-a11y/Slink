@@ -11,6 +11,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "aolinks-daemon"
+version = "0.1.0"
+dependencies = [
+ "aolinks-core",
+ "aolinks-drivers",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "aolinks-drivers"
+version = "0.1.0"
+dependencies = [
+ "aolinks-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "aolinks-napi"
 version = "0.1.0"
 dependencies = [

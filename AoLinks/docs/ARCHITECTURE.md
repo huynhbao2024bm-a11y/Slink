@@ -12,17 +12,17 @@ data. The first deliverable is an observable, read-only dry-run slice.
 1. **Core (`rust/crates/aolinks-core`)**: pure workflow validation,
    command/query dispatch, dry-run evaluation, and event-envelope creation. It
    has no database, network, Node, Fastify, device-driver, or Slink dependency.
-2. **N-API binding (`rust/crates/aolinks-napi`)**: optional thin binding for
-   local development, demos, or small installations. It is not the core
-   boundary and shares the host process failure/restart domain.
-3. **Daemon/transport adapters**: a separate daemon is the future option when
-   process isolation and independent lifecycle are required. gRPC, Unix
-   socket, NATS, and other transports are not selected yet.
-4. **Slink host adapter (`src/http`)**: receives database, authentication,
+2. **Drivers (`rust/crates/aolinks-drivers`)**: standardized device abstraction layer
+   implementing `DeviceDriver` trait with pre-engineered support for Modbus TCP,
+   MQTT IIoT, Serial RS-485/232, and an active Digital Twin Simulator.
+3. **Daemon (`rust/crates/aolinks-daemon`)**: standalone background process
+   running an independent lifecycle with an embedded IPC / HTTP JSON API,
+   decoupling automation from Node/Fastify.
+4. **N-API binding (`rust/crates/aolinks-napi`)**: thin native binding for
+   local development and small installations sharing Slink's host process.
+5. **Slink host adapter (`src/http`)**: receives database, authentication,
    CSRF, tenant transaction, and engine-dispatch functions through dependency
    injection. It imports no Slink server modules and owns no business rules.
-5. **Drivers (`drivers`)**: reserved adapter boundary. No device protocol or
-   physical equipment is selected or connected.
 6. **AoLinks persistence**: only `automation_*` tables. The current migration
    stores sanitized execution summaries, not workflow inputs or business data.
 7. **Management UI**: implemented in Slink. It uses the active Slink browser

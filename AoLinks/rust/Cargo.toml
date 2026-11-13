@@ -1,6 +1,8 @@
 [workspace]
 members = [
   "crates/aolinks-core",
+  "crates/aolinks-drivers",
+  "crates/aolinks-daemon",
   "crates/aolinks-napi",
 ]
 resolver = "3"

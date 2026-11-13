@@ -1,0 +1,15 @@
+[package]
+name = "aolinks-daemon"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "aolinks-daemon"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+aolinks-core = { path = "../aolinks-core" }
+aolinks-drivers = { path = "../aolinks-drivers" }
