@@ -9,10 +9,13 @@ Two runtime adapters can use the same contract:
 
 - **N-API adapter:** local development, demonstrations, and small installations
   where sharing Slink's process failure/restart boundary is acceptable.
-- **Separate daemon:** a future production option for process isolation and
-  independent lifecycle. Transport selection (gRPC, Unix socket, NATS, or
-  another option) remains open until workload and deployment requirements are
-  known.
+- **Separate daemon (`aolinks-daemon`):** production option for process isolation,
+  independent lifecycle, and direct device hardware management.
+
+For full technical specifications, architecture diagrams, and hardware deployment guides, refer to:
+- [`docs/TECHNICAL_DESIGN.md`](docs/TECHNICAL_DESIGN.md): Comprehensive technical design document, ISA-95 mapping, and PackML state machines.
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): System boundaries, 3-tier sync model, and data decisions.
+- [`drivers/README.md`](drivers/README.md): Fieldbus drivers (Modbus TCP, MQTT, Serial RS485) and digital twin simulator.
 
 The initial slice is deliberately limited to a generic workflow evaluator and
 a **dry-run** command. It validates a workflow against an input event, returns
