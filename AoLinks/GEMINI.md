@@ -11,7 +11,48 @@ This document specifies the operational guidelines, boundary constraints, and ar
 
 ---
 
-## 2. Core Architecture & Separation of Concerns
+## 2. Three-Tier Synchronization Hierarchy
+
+AoLinks functions as the middle-tier coordinator between the retail management master (Slink) and the industrial physical layer:
+
+```text
+┌────────────────────────────────────────────────────────┐
+│             TIER 1: SLINK (Master / Business)          │
+│  • Authority over stores, users, roles, and sessions   │
+│  • Retail transactions: POS, orders, stock, cashbook   │
+│  • Issues business intents and automation triggers     │
+│  • Isolated from fieldbus, PLC addresses, and wiring   │
+└───────────────────────────┬────────────────────────────┘
+                            │ Two-way Sync Contract
+                            │ Command / Query / Event Envelopes
+                            ▼
+┌────────────────────────────────────────────────────────┐
+│       TIER 2: AOLINKS (Automation Engine / Subsystem)  │
+│  • Positioned under Slink: executes commands & queries │
+│  • Positioned above Hardware: coordinates drivers      │
+│  • Completely isolated from Slink retail/money tables  │
+│  • Owns automation logic, state machines, and dry-run  │
+│  • Emits completed events & telemetry back to Slink    │
+└───────────────────────────┬────────────────────────────┘
+                            │ Fieldbus Protocols (Modbus, MQTT, Serial)
+                            │ Tag reads/writes & sensor event polling
+                            ▼
+┌────────────────────────────────────────────────────────┐
+│         TIER 3: PHYSICAL HARDWARE (Field Devices)      │
+│  • PLCs (Siemens, Delta, Schneider via Modbus TCP)     │
+│  • Scales, Barcode scanners, Relays (RS-232/485)       │
+│  • Conveyors, diverters, sensors, MQTT gateways        │
+│  • Certified hardware E-Stop and safety circuits       │
+└────────────────────────────────────────────────────────┘
+```
+
+### Complete Domain Separation:
+- **Retail Domain (Slink):** Slink maintains exclusive ownership of all customer, order, inventory, cash, and VND accounting records. AoLinks must never mutate Slink retail tables directly.
+- **Automation Domain (AoLinks):** AoLinks handles protocol encoding/decoding, driver connection pooling, and cycle evaluation. Slink communicates with AoLinks strictly via versioned Command/Query/Event envelopes without needing to know physical register addresses.
+
+---
+
+## 3. Core Architecture & Separation of Concerns
 
 AoLinks is a reusable, transport-neutral automation engine built in Rust, coordinated by Slink:
 

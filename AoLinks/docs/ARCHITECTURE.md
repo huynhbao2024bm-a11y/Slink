@@ -7,6 +7,24 @@ separate daemon without changing Slink's command/query/event contract. Slink
 owns the management UI, identity, authorization, store boundary, and business
 data. The first deliverable is an observable, read-only dry-run slice.
 
+## Three-Tier Hierarchy & Synchronization Model
+
+AoLinks is strictly positioned as the intermediary automation layer between the
+Slink retail orchestrator and the physical field hardware:
+
+1. **Top Tier: Slink (Retail Orchestrator & Master)**
+   - Manages retail POS, sales orders, inventory, VND accounting, customer debt.
+   - Dispatches business automation intents (commands/queries) down to AoLinks.
+   - Completely decoupled from fieldbus protocols, PLC addresses, and electrical wiring.
+2. **Middle Tier: AoLinks (Automation Engine & Device Coordinator)**
+   - Positioned beneath Slink: Receives intents, evaluates state machines and rules.
+   - Positioned above Physical Hardware: Coordinates device drivers, registers, coils, and sensors.
+   - Strictly isolated from retail tables (`orders`, `stock`, `cashbook`, `payments`).
+   - Emits asynchronous results and hardware events back up to Slink.
+3. **Bottom Tier: Physical Hardware (Field Devices & Safety Circuits)**
+   - PLCs (Siemens, Delta, Schneider via Modbus TCP), Scales/Scanners (RS-232/485), MQTT sensors.
+   - Certified emergency stops and hardware interlocks remain here at the physical circuit level.
+
 ## Boundaries
 
 1. **Core (`rust/crates/aolinks-core`)**: pure workflow validation,
