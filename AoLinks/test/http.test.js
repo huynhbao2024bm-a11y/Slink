@@ -12,13 +12,13 @@ const { dispatch } = require('../src/core/engine');
 const storeId = 'c65c2ea6-81db-4c65-9ab3-53f774bf6b31';
 const userId = '8be51a88-4726-462c-a7bb-1f40e0f6a812';
 
-function setup({ role = 'owner', authenticated = true, csrfValid = true, failRunLog = false } = {}) {
+function setup({ role = 'owner', authenticated = true, csrfValid = true, failRunLog = false, env = {} } = {}) {
   const app = Fastify({ logger: false });
   const inserted = [];
   const logged = [];
   const dependencies = {
     pool: {},
-    env: {},
+    env,
     authenticateSession: async () => {
       if (!authenticated) {
         const error = new Error('Vui lòng đăng nhập.');
@@ -171,6 +171,7 @@ test('GET /devices returns engine health, connected devices with tags, and recen
   assert.equal(response.statusCode, 200, response.body);
   const data = response.json();
   assert.equal(data.engine.status, 'ready');
+  assert.equal(data.engine.transport, 'napi');
   assert.ok(Array.isArray(data.devices));
   assert.ok(data.devices.length >= 1);
   const sim = data.devices.find((d) => d.id === 'sim-warehouse-01');
@@ -179,6 +180,24 @@ test('GET /devices returns engine health, connected devices with tags, and recen
   assert.ok(typeof sim.tags === 'object' && sim.tags !== null);
   assert.ok(Array.isArray(data.runs));
   assert.equal(data.runs.length, 1);
+
+  const daemonEnvSetup = setup({ role: 'owner', env: { AOLINKS_TRANSPORT: 'daemon' } });
+  t.after(() => daemonEnvSetup.app.close());
+  const daemonRes = await daemonEnvSetup.app.inject({
+    method: 'GET',
+    url: `/api/stores/${storeId}/aolinks/devices`,
+  });
+  assert.equal(daemonRes.statusCode, 200, daemonRes.body);
+  assert.equal(daemonRes.json().engine.transport, 'daemon');
+
+  const daemonUrlSetup = setup({ role: 'owner', env: { AOLINKS_DAEMON_URL: 'http://127.0.0.1:7100' } });
+  t.after(() => daemonUrlSetup.app.close());
+  const daemonUrlRes = await daemonUrlSetup.app.inject({
+    method: 'GET',
+    url: `/api/stores/${storeId}/aolinks/devices`,
+  });
+  assert.equal(daemonUrlRes.statusCode, 200, daemonUrlRes.body);
+  assert.equal(daemonUrlRes.json().engine.transport, 'daemon');
 });
 
 test('GET /devices rejects cashier role with 403', async (t) => {

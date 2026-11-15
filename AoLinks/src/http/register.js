@@ -1,7 +1,7 @@
 'use strict';
 
 const { randomUUID } = require('node:crypto');
-const { dispatch } = require('../core/engine');
+const { dispatch, resolveTransport } = require('../core/engine');
 const { writeRunLog } = require('../observability/run-log');
 
 const MANAGEMENT_ROLES = new Set(['owner', 'manager']);
@@ -160,7 +160,11 @@ function registerAoLinksRoutes(app, {
         throw wrapEngineError(err);
       }
 
-      const engine = healthEnvelope?.payload || { status: 'ready', mode: 'dry_run' };
+      const transport = resolveTransport(env);
+      const engine = {
+        ...(healthEnvelope?.payload || { status: 'ready', executionMode: 'dry_run' }),
+        transport,
+      };
       const devices = listEnvelope?.payload?.drivers || listEnvelope?.payload?.devices || [];
 
       let runs = [];

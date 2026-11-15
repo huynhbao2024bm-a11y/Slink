@@ -86,9 +86,17 @@ async function dispatchDaemon(message) {
   return await res.json();
 }
 
+function resolveTransport(env = process.env) {
+  const explicit = env?.AOLINKS_TRANSPORT || process.env.AOLINKS_TRANSPORT;
+  if (explicit) {
+    return explicit === 'daemon' ? 'daemon' : 'napi';
+  }
+  const daemonUrl = env?.AOLINKS_DAEMON_URL || process.env.AOLINKS_DAEMON_URL;
+  return daemonUrl ? 'daemon' : 'napi';
+}
+
 function dispatch(message) {
-  const transport = process.env.AOLINKS_TRANSPORT || (process.env.AOLINKS_DAEMON_URL ? 'daemon' : 'napi');
-  if (transport === 'daemon') {
+  if (resolveTransport() === 'daemon') {
     return dispatchDaemon(message);
   }
   return dispatchNapi(message);
@@ -99,4 +107,5 @@ module.exports = {
   dispatchNapi,
   dispatchDaemon,
   normalizeEngineError,
+  resolveTransport,
 };
