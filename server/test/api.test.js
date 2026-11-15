@@ -36,6 +36,8 @@ async function testApp(t) {
     REVOKE ALL ON public.channel_orders, public.channel_order_lines, public.channel_order_events FROM slink_app;
     GRANT SELECT, INSERT ON public.channel_orders, public.channel_order_lines, public.channel_order_events TO slink_app;
     GRANT UPDATE (fulfillment_status, version, updated_by, updated_at, packed_at, shipped_at, delivered_at, cancelled_at) ON public.channel_orders TO slink_app;
+    REVOKE ALL ON public.automation_runs FROM slink_app;
+    GRANT SELECT, INSERT ON public.automation_runs TO slink_app;
     GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO slink_app;
     REVOKE UPDATE ON SEQUENCE public.customer_tag_events_id_seq FROM slink_app;
     REVOKE UPDATE ON SEQUENCE public.product_sale_price_history_id_seq FROM slink_app;
@@ -3500,4 +3502,65 @@ test('manual channel orders reserve, ship, cancel, and audit stock without recor
   assert.ok(channelCsv.body.includes('12 Đường Số 1, Quận 1, TP. Hồ Chí Minh'));
   assert.ok(channelCsv.body.includes('23000'));
   assert.ok(!channelCsv.body.includes('SH-ORDER-1002'), 'rejected oversell is absent from the export');
+});
+
+test('AoLinks automation routes are mounted, role-gated to owner/manager, and deny cashiers', async (t) => {
+  const app = await testApp(t);
+  const owner = await registerAndLogin(app, {
+    email: 'aolinks-owner@example.com', displayName: 'Chủ tự động hóa', storeName: 'Cửa hàng tự động',
+  });
+  const storeId = owner.store.id;
+  const ownerHeaders = {
+    cookie: cookieHeader(owner.cookies),
+    origin,
+    'x-csrf-token': owner.cookies.slink_csrf,
+  };
+
+  const cashier = await inviteAndLogin(app, {
+    storeId,
+    ownerHeaders,
+    email: 'cashier-aolinks@example.com',
+    role: 'cashier',
+  });
+  const cashierHeaders = {
+    cookie: cookieHeader(cashier.cookies),
+    origin,
+    'x-csrf-token': cashier.cookies.slink_csrf,
+  };
+
+  const dryRunPayload = {
+    workflow: {
+      id: 'debt-warning',
+      name: 'Debt warning',
+      trigger: { type: 'customer.balance_changed' },
+      conditions: [{ path: 'data.balanceVnd', operator: 'greater_than', value: 50000 }],
+      actions: [{ id: 'draft-message', type: 'message.preview', config: { title: 'Warning' } }],
+    },
+    event: { type: 'customer.balance_changed', data: { balanceVnd: 60000, customerId: 'KH-01' } },
+  };
+
+  // 1. Owner can execute dry-run
+  const ownerDryRun = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/aolinks/dry-runs`,
+    headers: ownerHeaders,
+    payload: dryRunPayload,
+  });
+  assert.equal(ownerDryRun.statusCode, 201, ownerDryRun.body);
+  const dryRunData = ownerDryRun.json();
+  assert.equal(dryRunData.status, 'matched');
+  assert.equal(dryRunData.mode, 'dry_run');
+
+  // Verify persistence in automation_runs
+  const runs = await app.testDb.query('SELECT * FROM automation_runs WHERE store_id = $1', [storeId]);
+  assert.equal(runs.rows.length, 1);
+  assert.equal(runs.rows[0].workflow_id, 'debt-warning');
+  assert.equal(runs.rows[0].mode, 'dry_run');
+
+  // 2. Cashier is strictly denied (403 Forbidden)
+  const cashierDryRun = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/aolinks/dry-runs`,
+    headers: cashierHeaders,
+    payload: dryRunPayload,
+  });
+  assert.equal(cashierDryRun.statusCode, 403, cashierDryRun.body);
 });

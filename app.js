@@ -19,7 +19,8 @@
     { id: 'reports', label: 'Báo cáo', icon: 'chart' },
     { id: 'settings', label: 'Cài đặt', icon: 'settings' },
     { id: 'channels', label: 'Kênh bán', icon: 'shop' },
-    { id: 'staff', label: 'Nhân viên', icon: 'users' }
+    { id: 'staff', label: 'Nhân viên', icon: 'users' },
+    { id: 'automation', label: 'Tự động hóa', icon: 'spark' }
   ];
   const iconPaths = {
     home: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/><path d="M9 21v-6h6v6"/>',
@@ -69,6 +70,19 @@
   let channelProductSearchTimer = null;
   let auditState = { events: [], total: 0, nextOffset: null, offset: 0, limit: 50, loading: false, error: '', requestNumber: 0, filters: { from: '', to: '', q: '' } };
   let accountSecurityState = { sessions: [], events: [], loading: false, error: '', requestNumber: 0 };
+  let automationState = {
+    loading: false,
+    error: '',
+    engine: null,
+    devices: [],
+    runs: [],
+    requestNumber: 0,
+    selectedTemplate: 'debt_warning',
+    dryRunRunning: false,
+    dryRunResult: null,
+    commandRunning: false,
+    lastCommandResult: null,
+  };
   let productTotal = 0;
   let productOffset = 0;
   let productNextOffset = null;
@@ -833,7 +847,7 @@
 
   function isProfileRouteEnabled(routeId) {
     const profileRoutes = businessProfileNavigation[store.businessProfile] || businessProfileNavigation.unsure;
-    return profileRoutes.includes(routeId) || ['finance', 'settings'].includes(routeId);
+    return profileRoutes.includes(routeId) || ['finance', 'settings', 'automation'].includes(routeId);
   }
 
   function businessProfileLabel(value) {
@@ -985,6 +999,8 @@
     auditState = { events: [], total: 0, nextOffset: null, offset: 0, limit: 50, loading: false, error: '', requestNumber: auditState.requestNumber, filters: { from: '', to: '', q: '' } };
     accountSecurityState.requestNumber += 1;
     accountSecurityState = { sessions: [], events: [], loading: false, error: '', requestNumber: accountSecurityState.requestNumber };
+    automationState.requestNumber += 1;
+    automationState = { loading: false, error: '', engine: null, devices: [], runs: [], requestNumber: automationState.requestNumber, selectedTemplate: 'debt_warning', dryRunRunning: false, dryRunResult: null, commandRunning: false, lastCommandResult: null };
     authSession = null;
     store = emptyStore();
     page = 'products';
@@ -1020,6 +1036,8 @@
     auditState = { events: [], total: 0, nextOffset: null, offset: 0, limit: 50, loading: false, error: '', requestNumber: auditState.requestNumber, filters: { from: '', to: '', q: '' } };
     accountSecurityState.requestNumber += 1;
     accountSecurityState = { sessions: [], events: [], loading: false, error: '', requestNumber: accountSecurityState.requestNumber };
+    automationState.requestNumber += 1;
+    automationState = { loading: false, error: '', engine: null, devices: [], runs: [], requestNumber: automationState.requestNumber, selectedTemplate: 'debt_warning', dryRunRunning: false, dryRunResult: null, commandRunning: false, lastCommandResult: null };
     checkoutIdempotencyKey = '';
     checkoutPendingPayload = null;
     cart = [];
@@ -1400,7 +1418,7 @@
   function navHtml(item, mobile) {
     const active = page === item.id || (item.id === 'products' && page === 'product-detail') || (item.id === 'orders' && page === 'order-detail');
     if (mobile) {
-      const mobileLabels = { dashboard: 'Tổng quan', pos: 'Bán hàng', products: 'Sản phẩm', orders: 'Đơn hàng', inventory: 'Kho hàng', channels: 'Đơn online', reports: 'Báo cáo', staff: 'Nhân viên', finance: 'Thu chi', customers: 'Khách hàng', settings: 'Cài đặt' };
+      const mobileLabels = { dashboard: 'Tổng quan', pos: 'Bán hàng', products: 'Sản phẩm', orders: 'Đơn hàng', inventory: 'Kho hàng', channels: 'Đơn online', reports: 'Báo cáo', staff: 'Nhân viên', finance: 'Thu chi', customers: 'Khách hàng', settings: 'Cài đặt', automation: 'Tự động' };
       const label = mobileLabels[item.id] || item.label;
       return `<button class='mobile-nav-link ${active ? 'active' : ''}' data-route='${item.id}' aria-label='${esc(item.label)}' ${active ? "aria-current='page'" : ''}><span class='nav-icon'>${icon(item.icon, 18)}</span><span>${esc(label)}</span></button>`;
     }
@@ -1410,10 +1428,12 @@
   function canAccessRoute(route) {
     if (route === 'staff' && store.role !== 'owner') return false;
     if (route === 'audit' && !['owner', 'manager'].includes(store.role)) return false;
+    if (route === 'automation' && !['owner', 'manager'].includes(store.role)) return false;
     if (route === 'reports' && !['owner', 'manager', 'accountant'].includes(store.role)) return false;
     if (route === 'channels' && !['owner', 'manager', 'stockkeeper'].includes(store.role)) return false;
-    if (store.role === 'stockkeeper' && ['pos', 'orders', 'customers'].includes(route)) return false;
-    if (store.role === 'accountant' && route === 'pos') return false;
+    if (store.role === 'stockkeeper' && ['pos', 'orders', 'customers', 'automation'].includes(route)) return false;
+    if (store.role === 'accountant' && ['pos', 'automation'].includes(route)) return false;
+    if (store.role === 'cashier' && ['automation'].includes(route)) return false;
     return true;
   }
 
@@ -1432,13 +1452,13 @@
     if (profileAvatar) profileAvatar.textContent = initials(userName);
     if (topbarAvatar) topbarAvatar.textContent = initials(userName);
     const preferredNavIds = businessProfileNavigation[store.businessProfile] || businessProfileNavigation.unsure;
-    const desktopNavIds = Array.from(new Set(preferredNavIds.concat(['finance', 'settings'])));
+    const desktopNavIds = Array.from(new Set(preferredNavIds.concat(['finance', 'automation', 'settings'])));
     const visibleNav = desktopNavIds.map(function (id) { return navItems.find(function (item) { return item.id === id; }); }).filter(function (item) { return item && canAccessRoute(item.id); });
     document.getElementById('primary-nav').innerHTML = visibleNav.map(function (n) { return navHtml(n, false); }).join('');
     const mobileIds = (businessProfileMobileNavigation[store.businessProfile] || businessProfileMobileNavigation.unsure).filter(canAccessRoute).slice(0, 4);
     const moreActive = !mobileIds.includes(page) || ['product-detail', 'order-detail'].includes(page);
     document.getElementById('mobile-nav').innerHTML = mobileIds.map(function (id) { return navHtml(navItems.find(function (n) { return n.id === id; }), true); }).join('') + `<button class='mobile-nav-link ${moreActive ? 'active' : ''}' data-action='more-menu' ${moreActive ? "aria-current='page'" : ''}><span class='nav-icon'>${icon('more', 18)}</span><span>Khác</span></button>`;
-    const names = { dashboard: ['Tổng quan', 'Hôm nay'], pos: ['Bán hàng', 'Tạo đơn'], products: ['Hàng hóa', 'Sản phẩm'], orders: ['Vận hành', 'Đơn hàng'], customers: ['Khách hàng', 'Danh sách'], inventory: ['Kho hàng', 'Tồn kho'], finance: ['Tài chính', 'Thu chi & công nợ'], reports: ['Phân tích', 'Báo cáo'], settings: ['Cửa hàng', 'Cài đặt'], channels: ['Bán hàng đa kênh', 'Kênh bán'], staff: ['Cửa hàng', 'Nhân viên'], audit: ['Quản trị', 'Nhật ký hoạt động'], 'order-detail': ['Đơn hàng', 'Chi tiết đơn'], 'product-detail': ['Hàng hóa', 'Chi tiết sản phẩm'] };
+    const names = { dashboard: ['Tổng quan', 'Hôm nay'], pos: ['Bán hàng', 'Tạo đơn'], products: ['Hàng hóa', 'Sản phẩm'], orders: ['Vận hành', 'Đơn hàng'], customers: ['Khách hàng', 'Danh sách'], inventory: ['Kho hàng', 'Tồn kho'], finance: ['Tài chính', 'Thu chi & công nợ'], reports: ['Phân tích', 'Báo cáo'], settings: ['Cửa hàng', 'Cài đặt'], channels: ['Bán hàng đa kênh', 'Kênh bán'], staff: ['Cửa hàng', 'Nhân viên'], audit: ['Quản trị', 'Nhật ký hoạt động'], automation: ['Vận hành', 'Tự động hóa'], 'order-detail': ['Đơn hàng', 'Chi tiết đơn'], 'product-detail': ['Hàng hóa', 'Chi tiết sản phẩm'] };
     const meta = names[page] || ['Slink', 'Cửa hàng'];
     document.getElementById('crumb').textContent = meta[0];
     document.getElementById('crumb-current').textContent = meta[1];
@@ -2328,7 +2348,7 @@
     const canEdit = ['owner', 'manager'].includes(store.role);
     const disabled = canEdit ? '' : 'disabled';
     return pageHeading('Cài đặt cửa hàng', 'Thông tin này xuất hiện trên khu vực quản lý và biên nhận bán hàng.', '') +
-      `<section class='panel settings-panel'><h2>Thông tin cửa hàng</h2><p>Tên cửa hàng, số điện thoại, địa chỉ và lời chào trên biên nhận.</p><form id='entity-form' data-form='settings' data-version='${store.settings.version || 1}'><div class='form-grid'><div class='form-field full'><label class='input-label' for='setting-store-name'>Tên cửa hàng *</label><input class='input' id='setting-store-name' name='storeName' value='${esc(store.settings.storeName)}' required minlength='2' maxlength='160' ${disabled}/></div><div class='form-field'><label class='input-label' for='setting-phone'>Số điện thoại</label><input class='input' id='setting-phone' name='phone' value='${esc(store.settings.phone)}' inputmode='tel' maxlength='40' ${disabled}/></div><div class='form-field full'><label class='input-label' for='setting-address'>Địa chỉ</label><input class='input' id='setting-address' name='address' value='${esc(store.settings.address)}' maxlength='300' ${disabled}/></div><div class='form-field full'><label class='input-label' for='setting-footer'>Lời chào cuối biên nhận</label><input class='input' id='setting-footer' name='receiptFooter' value='${esc(store.settings.receiptFooter)}' maxlength='240' placeholder='Cảm ơn quý khách' ${disabled}/></div></div>${canEdit ? `<div class='modal-footer' style='padding:17px 0 0;margin-top:12px'><button class='btn btn-primary' type='submit'>Lưu thay đổi</button></div>` : `<div class='install-hint'>Chỉ chủ cửa hàng và quản lý mới được sửa thông tin.</div>`}</form></section>${renderBusinessProfileSettings(canEdit)}${renderChangePasswordForm()}${renderAccountSecurity()}${canAccessRoute('audit') ? `<section class='panel settings-panel'><div class='panel-header'><div><h2>Nhật ký hoạt động</h2><p>Xem việc đã thay đổi, ai thực hiện và khi nào.</p></div><button class='btn btn-secondary' data-route='audit'>Mở nhật ký</button></div></section>` : ''}<section class='panel settings-panel legal-settings'><h2>Điều khoản và quyền riêng tư</h2><p>Đọc cách Slink sử dụng dữ liệu và các quy tắc dùng dịch vụ.</p><nav class='legal-links' aria-label='Thông tin pháp lý'><a href='./privacy.html'>Chính sách quyền riêng tư</a><a href='./terms.html'>Điều khoản sử dụng</a></nav></section>`;
+      `<section class='panel settings-panel'><h2>Thông tin cửa hàng</h2><p>Tên cửa hàng, số điện thoại, địa chỉ và lời chào trên biên nhận.</p><form id='entity-form' data-form='settings' data-version='${store.settings.version || 1}'><div class='form-grid'><div class='form-field full'><label class='input-label' for='setting-store-name'>Tên cửa hàng *</label><input class='input' id='setting-store-name' name='storeName' value='${esc(store.settings.storeName)}' required minlength='2' maxlength='160' ${disabled}/></div><div class='form-field'><label class='input-label' for='setting-phone'>Số điện thoại</label><input class='input' id='setting-phone' name='phone' value='${esc(store.settings.phone)}' inputmode='tel' maxlength='40' ${disabled}/></div><div class='form-field full'><label class='input-label' for='setting-address'>Địa chỉ</label><input class='input' id='setting-address' name='address' value='${esc(store.settings.address)}' maxlength='300' ${disabled}/></div><div class='form-field full'><label class='input-label' for='setting-footer'>Lời chào cuối biên nhận</label><input class='input' id='setting-footer' name='receiptFooter' value='${esc(store.settings.receiptFooter)}' maxlength='240' placeholder='Cảm ơn quý khách' ${disabled}/></div></div>${canEdit ? `<div class='modal-footer' style='padding:17px 0 0;margin-top:12px'><button class='btn btn-primary' type='submit'>Lưu thay đổi</button></div>` : `<div class='install-hint'>Chỉ chủ cửa hàng và quản lý mới được sửa thông tin.</div>`}</form></section>${renderBusinessProfileSettings(canEdit)}${renderChangePasswordForm()}${renderAccountSecurity()}${canAccessRoute('audit') ? `<section class='panel settings-panel'><div class='panel-header'><div><h2>Nhật ký hoạt động</h2><p>Xem việc đã thay đổi, ai thực hiện và khi nào.</p></div><button class='btn btn-secondary' data-route='audit'>Mở nhật ký</button></div></section>` : ''}${canAccessRoute('automation') ? `<section class='panel settings-panel'><div class='panel-header'><div><h2>Tự động hóa & Thiết bị</h2><p>Theo dõi thiết bị công nghiệp và kích hoạt quy trình tự động qua AoLinks.</p></div><button class='btn btn-secondary' data-route='automation'>Mở bảng điều khiển</button></div></section>` : ''}<section class='panel settings-panel legal-settings'><h2>Điều khoản và quyền riêng tư</h2><p>Đọc cách Slink sử dụng dữ liệu và các quy tắc dùng dịch vụ.</p><nav class='legal-links' aria-label='Thông tin pháp lý'><a href='./privacy.html'>Chính sách quyền riêng tư</a><a href='./terms.html'>Điều khoản sử dụng</a></nav></section>`;
   }
 
   function renderBusinessProfileSettings(canEdit) {
@@ -2390,6 +2410,372 @@
     }).join('');
     return pageHeading('Nhật ký hoạt động', 'Lịch sử nghiệp vụ được ghi cùng giao dịch để truy vết người thực hiện và thời điểm.', `<button class='btn btn-secondary' data-action='reload-audit'>Tải lại</button>`) +
       `<section class='panel'><form id='audit-filter-form' data-form='audit-filter' class='audit-filter-form'><div class='form-field'><label class='input-label' for='audit-from'>Từ ngày</label><input class='input' id='audit-from' name='from' type='date' value='${esc(auditState.filters.from)}'/></div><div class='form-field'><label class='input-label' for='audit-to'>Đến ngày</label><input class='input' id='audit-to' name='to' type='date' value='${esc(auditState.filters.to)}'/></div><div class='form-field audit-search-field'><label class='input-label' for='audit-q'>Tìm thao tác, nhân viên, mã bản ghi hoặc lý do</label><input class='input' id='audit-q' name='q' type='search' maxlength='100' value='${esc(auditState.filters.q)}' placeholder='Ví dụ: nhập hàng, Nguyễn…'/></div><button class='btn btn-primary audit-filter-button' type='submit'>Lọc nhật ký</button></form>${auditState.loading ? `<div class='install-hint' role='status' aria-live='polite'>Đang tải nhật ký hoạt động…</div>` : ''}${auditState.error ? `<div class='auth-message error' role='alert'>${esc(auditState.error)}</div>` : ''}<div class='table-wrap'><table class='data-table'><thead><tr><th>Thời gian</th><th>Người thực hiện</th><th>Thao tác</th><th>Bản ghi</th><th>Lý do</th></tr></thead><tbody>${rows || `<tr><td colspan='5'><div class='empty-state'><strong>${auditState.loading ? 'Đang tải nhật ký…' : auditState.error ? 'Chưa tải được nhật ký' : 'Chưa có thao tác phù hợp'}</strong><span>${auditState.error ? 'Hãy thử tải lại hoặc điều chỉnh bộ lọc.' : 'Các thay đổi nghiệp vụ sẽ xuất hiện sau khi được ghi nhận trên máy chủ.'}</span></div></td></tr>`}</tbody></table></div><div class='pagination'><span>${auditState.total ? `Hiển thị ${auditState.offset + 1}–${auditState.offset + auditState.events.length} trên ${number(auditState.total)} mục` : `${number(auditState.total)} mục`}</span><span class='pagination-actions'>${auditState.offset > 0 ? `<button class='page-button' data-action='audit-page' data-offset='${Math.max(0, auditState.offset - auditState.limit)}' aria-label='Trang trước'>‹</button>` : ''}<span class='page-button current'>${Math.floor(auditState.offset / auditState.limit) + 1}</span>${auditState.nextOffset !== null ? `<button class='page-button' data-action='audit-page' data-offset='${auditState.nextOffset}' aria-label='Trang sau'>›</button>` : ''}</span></div></section>`;
+  }
+
+  const automationDryRunTemplates = {
+    debt_warning: {
+      label: 'Cảnh báo công nợ',
+      workflow: {
+        id: 'debt-warning',
+        name: 'Cảnh báo công nợ khách hàng',
+        trigger: { type: 'customer.balance_changed' },
+        conditions: [{ path: 'data.balanceVnd', operator: 'greater_than', value: 50000 }],
+        actions: [{ id: 'draft-message', type: 'message.preview', config: { title: 'Cảnh báo hạn mức nợ' } }]
+      },
+      event: {
+        type: 'customer.balance_changed',
+        data: { balanceVnd: 65000, customerId: 'KH-0012' }
+      }
+    },
+    package_sort: {
+      label: 'Phân loại hàng (Sorter)',
+      workflow: {
+        id: 'package-sort',
+        name: 'Tự động phân loại làn giao nhận',
+        trigger: { type: 'package.scanned' },
+        conditions: [{ path: 'data.carrier', operator: 'equals', value: 'GHN' }],
+        actions: [{ id: 'divert-lane-1', type: 'device.command', config: { driverId: 'sim-warehouse-01', command: 'divert_package', params: { lane: 1 } } }]
+      },
+      event: {
+        type: 'package.scanned',
+        data: { barcode: '8935001234567', carrier: 'GHN' }
+      }
+    },
+    weight_check: {
+      label: 'Cân kiểm tra (Scale)',
+      workflow: {
+        id: 'weight-check',
+        name: 'Kiểm tra trọng lượng đơn hàng',
+        trigger: { type: 'scale.weight_stable' },
+        conditions: [{ path: 'data.weight_grams', operator: 'greater_than', value: 500 }],
+        actions: [{ id: 'run-conveyor', type: 'device.command', config: { driverId: 'sim-warehouse-01', command: 'start_conveyor', params: { speed: 1.0 } } }]
+      },
+      event: {
+        type: 'scale.weight_stable',
+        data: { weight_grams: 1250, orderId: 'ORD-1092' }
+      }
+    }
+  };
+
+  async function loadAutomationPage() {
+    if (!authSession || !store.id || !canAccessRoute('automation')) return;
+    const requestedStoreId = store.id;
+    const reqNum = ++automationState.requestNumber;
+    automationState.loading = true;
+    automationState.error = '';
+    if (page === 'automation') render();
+    try {
+      const res = await apiRequest(`/api/stores/${encodeURIComponent(store.id)}/aolinks/devices`);
+      if (reqNum !== automationState.requestNumber || store.id !== requestedStoreId) return;
+      automationState.engine = res.engine || { status: 'healthy', mode: 'n-api' };
+      automationState.devices = Array.isArray(res.devices) ? res.devices : (Array.isArray(res.drivers) ? res.drivers : []);
+      automationState.runs = Array.isArray(res.runs) ? res.runs : [];
+      automationState.loading = false;
+      if (page === 'automation') render();
+    } catch (err) {
+      if (reqNum !== automationState.requestNumber) return;
+      automationState.loading = false;
+      automationState.error = err.message || 'Không thể tải danh sách thiết bị tự động hóa.';
+      if (page === 'automation') render();
+      if (err.status === 401) return showSignedOut('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.', 'error');
+    }
+  }
+
+  async function triggerAoLinksDeviceCommand(driverId, command, params) {
+    if (!authSession || !store.id || !canAccessRoute('automation')) {
+      return toast('Không có quyền truy cập', 'Chỉ chủ cửa hàng hoặc quản lý mới được gửi lệnh thiết bị.', 'error');
+    }
+    automationState.commandRunning = true;
+    if (page === 'automation') render();
+    try {
+      const body = {
+        driverId: driverId,
+        deviceId: driverId,
+        command: command,
+        params: params || {}
+      };
+      let res;
+      try {
+        res = await apiRequest(`/api/stores/${encodeURIComponent(store.id)}/aolinks/devices/command`, {
+          method: 'POST',
+          body: body
+        });
+      } catch (postErr) {
+        if (postErr.status === 404) {
+          res = await apiRequest(`/api/stores/${encodeURIComponent(store.id)}/aolinks/command`, {
+            method: 'POST',
+            body: body
+          });
+        } else {
+          throw postErr;
+        }
+      }
+      automationState.commandRunning = false;
+      automationState.lastCommandResult = {
+        driverId,
+        command,
+        time: new Date().toISOString(),
+        success: true,
+        data: res
+      };
+      toast('Đã thực thi lệnh', `Lệnh ${command} gửi tới ${driverId} thành công.`);
+      await loadAutomationPage();
+    } catch (err) {
+      automationState.commandRunning = false;
+      automationState.lastCommandResult = {
+        driverId,
+        command,
+        time: new Date().toISOString(),
+        success: false,
+        error: err.message
+      };
+      if (err.status === 409 || err.code === 'emergency_stop_active') {
+        toast('Dừng khẩn cấp đang kích hoạt', err.message, 'error');
+      } else {
+        toast('Lỗi thực thi lệnh', err.message, 'error');
+      }
+      if (page === 'automation') render();
+    }
+  }
+
+  async function submitAoLinksDryRun(workflow, event) {
+    if (!authSession || !store.id || !canAccessRoute('automation')) {
+      return toast('Không có quyền truy cập', 'Chỉ chủ cửa hàng hoặc quản lý mới được chạy mô phỏng.', 'error');
+    }
+    automationState.dryRunRunning = true;
+    automationState.dryRunResult = null;
+    if (page === 'automation') render();
+    try {
+      const res = await apiRequest(`/api/stores/${encodeURIComponent(store.id)}/aolinks/dry-runs`, {
+        method: 'POST',
+        body: { workflow, event }
+      });
+      automationState.dryRunRunning = false;
+      automationState.dryRunResult = res;
+      toast('Mô phỏng hoàn tất', `Quy trình ${res.workflow ? res.workflow.name : ''}: kết quả ${res.status === 'matched' ? 'Đã khớp' : 'Không khớp'}.`);
+      await loadAutomationPage();
+    } catch (err) {
+      automationState.dryRunRunning = false;
+      automationState.dryRunResult = { error: err.message };
+      toast('Lỗi mô phỏng', err.message, 'error');
+      if (page === 'automation') render();
+    }
+  }
+
+  function openCustomDeviceCommandModal(deviceId) {
+    const dev = automationState.devices.find(function (d) { return d.id === deviceId || d.driverId === deviceId; });
+    const devName = dev ? (dev.id || dev.driverId) : deviceId;
+    const body = `<form id='entity-form' data-form='custom-device-cmd'>
+      <input type='hidden' name='deviceId' value='${esc(devName)}'/>
+      <div class='form-field' style='margin-bottom:12px'>
+        <label class='input-label' for='cmd-name'>Tên lệnh điều khiển (Command Name) *</label>
+        <input class='input' id='cmd-name' name='command' required placeholder='Ví dụ: tare_scale, divert_package, start_conveyor' value=''/>
+      </div>
+      <div class='form-field'>
+        <label class='input-label' for='cmd-params-json'>Tham số (Params JSON)</label>
+        <textarea class='input dry-run-code' id='cmd-params-json' name='paramsJson' placeholder='{"lane": 1}' rows='4'>{}</textarea>
+      </div>
+    </form>`;
+    const footer = `<button class='btn btn-secondary' data-action='close-modal'>Hủy</button><button class='btn btn-primary' type='submit' form='entity-form'>Gửi lệnh tới ${esc(devName)}</button>`;
+    showModal('Gửi lệnh điều khiển thiết bị', 'Lệnh sẽ được AoLinks chuyển tiếp xuống Driver / Simulator.', body, footer);
+  }
+
+  function renderAutomation() {
+    if (!canAccessRoute('automation') || !['owner', 'manager'].includes(store.role)) {
+      return `<section class='panel locked-page'>
+        <div class='empty-icon'>${icon('alert', 23)}</div>
+        <h2>Không có quyền truy cập</h2>
+        <p>Khu vực tự động hóa và điều khiển thiết bị chỉ dành cho chủ cửa hàng và quản lý. Vui lòng liên hệ chủ cửa hàng nếu cần phân quyền.</p>
+      </section>`;
+    }
+
+    const engine = automationState.engine || { status: 'healthy', mode: 'n-api' };
+    const engineStatusBadge = engine.status === 'healthy' || engine.status === 'online'
+      ? `<span class='badge badge-success'><i class='badge-dot'></i>Đang hoạt động</span>`
+      : `<span class='badge badge-warning'><i class='badge-dot'></i>${esc(engine.status || 'Chưa sẵn sàng')}</span>`;
+    const modeLabel = engine.mode === 'daemon' ? 'AoLinks Daemon (Port 7100)' : 'Rust Native Engine (N-API)';
+
+    const firstDriverId = (automationState.devices[0] && (automationState.devices[0].id || automationState.devices[0].driverId)) || 'sim-warehouse-01';
+    const isEStopActive = automationState.devices.some(function (d) {
+      return d.tags && (d.tags.e_stop_active === true || d.tags.emergency_stop === true);
+    });
+
+    const engineBanner = `<div class='automation-engine-card'>
+      <div class='automation-engine-info'>
+        <div class='automation-engine-icon' style='${isEStopActive ? 'background:#ae503c' : ''}'>${icon(isEStopActive ? 'alert' : 'spark', 20)}</div>
+        <div class='automation-engine-copy'>
+          <strong>Hệ thống tự động hóa AoLinks · ${modeLabel}</strong>
+          <small>${isEStopActive ? '⚠️ CẢNH BÁO: Nút dừng khẩn cấp (E-Stop) đang kích hoạt!' : 'Tầng thiết bị và lõi thực thi quy trình hoạt động độc lập với Slink host.'}</small>
+        </div>
+      </div>
+      <div class='automation-engine-controls'>
+        ${engineStatusBadge}
+        ${isEStopActive
+          ? `<button class='btn btn-primary' data-action='reset-estop' data-device='${esc(firstDriverId)}'>Khôi phục khẩn cấp (Reset)</button>`
+          : `<button class='btn btn-danger' data-action='trigger-estop' data-device='${esc(firstDriverId)}'>Dừng khẩn cấp (E-Stop)</button>`
+        }
+      </div>
+    </div>`;
+
+    const deviceCards = automationState.devices.map(function (device) {
+      const devId = device.id || device.driverId || 'device';
+      const devProto = device.protocol || 'TwinSimulator';
+      const devStatus = device.status || 'ready';
+      const statusBadge = devStatus === 'online' || devStatus === 'ready' || devStatus === 'running'
+        ? `<span class='badge badge-success'><i class='badge-dot'></i>${esc(devStatus)}</span>`
+        : devStatus === 'fault'
+        ? `<span class='badge badge-danger'><i class='badge-dot'></i>Lỗi</span>`
+        : `<span class='badge badge-neutral'><i class='badge-dot'></i>${esc(devStatus)}</span>`;
+
+      const tags = device.tags || {};
+      const tagEntries = Object.entries(tags);
+      const tagsHtml = tagEntries.length > 0
+        ? `<div class='automation-tags'>${tagEntries.map(function (pair) {
+            return `<span class='automation-tag'><span>${esc(pair[0])}:</span> <strong>${esc(String(pair[1]))}</strong></span>`;
+          }).join('')}</div>`
+        : `<div class='automation-tags'><span class='muted' style='font-size:10px'>Chưa có thông số telemetry</span></div>`;
+
+      const isConveyorRunning = Boolean(tags.conveyor_running || tags.running);
+      return `<article class='automation-device-card'>
+        <div class='automation-device-head'>
+          <div class='automation-device-meta'>
+            <strong>${esc(devId)}</strong>
+            <small>Giao thức: ${esc(devProto)}</small>
+          </div>
+          ${statusBadge}
+        </div>
+        ${tagsHtml}
+        <div class='automation-cmd-bar'>
+          ${isConveyorRunning
+            ? `<button class='btn btn-secondary' data-action='device-cmd' data-device='${esc(devId)}' data-cmd='stop_conveyor'>Dừng băng chuyền</button>`
+            : `<button class='btn btn-secondary' data-action='device-cmd' data-device='${esc(devId)}' data-cmd='start_conveyor' data-params='{"speed":1.0}'>Chạy băng chuyền</button>`
+          }
+          <button class='btn btn-secondary' data-action='device-cmd' data-device='${esc(devId)}' data-cmd='divert_package' data-params='{"lane":1}'>Gạt Làn 1</button>
+          <button class='btn btn-secondary' data-action='device-cmd' data-device='${esc(devId)}' data-cmd='divert_package' data-params='{"lane":2}'>Gạt Làn 2</button>
+          <button class='btn btn-secondary' data-action='device-cmd' data-device='${esc(devId)}' data-cmd='divert_package' data-params='{"lane":3}'>Gạt Làn 3</button>
+          <button class='btn btn-secondary' data-action='device-cmd' data-device='${esc(devId)}' data-cmd='simulate_weight' data-params='{"weight_grams":1250}'>Giả lập cân 1.25kg</button>
+          <button class='btn btn-secondary' data-action='device-cmd' data-device='${esc(devId)}' data-cmd='simulate_scan' data-params='{"barcode":"8935001234567"}'>Quét mã vạch</button>
+          <button class='btn btn-quiet' data-action='open-custom-device-cmd' data-device='${esc(devId)}'>Tùy chỉnh...</button>
+        </div>
+      </article>`;
+    }).join('');
+
+    const devicesSection = `<section class='panel' style='padding:20px;margin-bottom:18px'>
+      <div class='panel-header' style='padding:0 0 12px'>
+        <div>
+          <h2>Thiết bị & Cảm biến phần cứng</h2>
+          <p>Danh sách thiết bị kết nối thời gian thực qua AoLinks DriverManager.</p>
+        </div>
+        <span class='badge badge-info'><i class='badge-dot'></i>${automationState.devices.length} thiết bị</span>
+      </div>
+      ${automationState.loading ? `<div class='empty-state'><strong>Đang tải thiết bị…</strong></div>` : deviceCards ? `<div class='automation-device-grid'>${deviceCards}</div>` : `<div class='empty-state'><strong>Chưa có thiết bị nào kết nối</strong><span>Khởi chạy AoLinks Daemon hoặc kiểm tra cấu hình thiết bị mô phỏng.</span></div>`}
+    </section>`;
+
+    const activeTplKey = automationState.selectedTemplate || 'debt_warning';
+    const activeTpl = automationDryRunTemplates[activeTplKey] || automationDryRunTemplates.debt_warning;
+    const tplButtons = Object.entries(automationDryRunTemplates).map(function (entry) {
+      const k = entry[0], v = entry[1];
+      return `<button class='dry-run-template-btn ${k === activeTplKey ? 'active' : ''}' data-action='select-automation-template' data-template='${esc(k)}'>${esc(v.label)}</button>`;
+    }).join('');
+
+    let dryRunResultHtml = '';
+    if (automationState.dryRunResult) {
+      const res = automationState.dryRunResult;
+      if (res.error) {
+        dryRunResultHtml = `<div class='auth-message error' role='alert' style='margin-top:14px'><strong>Lỗi chạy mô phỏng:</strong> ${esc(res.error)}</div>`;
+      } else {
+        const isMatched = res.status === 'matched';
+        dryRunResultHtml = `<div class='dry-run-result'>
+          <div class='dry-run-result-head'>
+            <div>
+              <strong>Kết quả mô phỏng (Run ID: ${esc(res.runId || 'N/A')})</strong>
+              <small style='display:block;color:#6b7c72'>Chế độ: dry_run · Tác dụng phụ: ${res.sideEffects ? 'Không có' : 'Không có (An toàn)'}</small>
+            </div>
+            <span class='badge ${isMatched ? 'badge-success' : 'badge-neutral'}'><i class='badge-dot'></i>${isMatched ? 'Đã khớp quy trình (Matched)' : 'Không khớp điều kiện (Not matched)'}</span>
+          </div>
+          <pre class='dry-run-code' style='max-height:160px;overflow:auto'>${esc(JSON.stringify(res, null, 2))}</pre>
+        </div>`;
+      }
+    }
+
+    const dryRunSection = `<section class='panel' style='padding:20px;margin-bottom:18px'>
+      <div class='panel-header' style='padding:0 0 12px'>
+        <div>
+          <h2>Mô phỏng quy trình tự động (Dry-Run)</h2>
+          <p>Kiểm thử logic tự động hóa an toàn trong bộ nhớ; ghi nhật ký kiểm toán không ảnh hưởng dữ liệu bán lẻ.</p>
+        </div>
+      </div>
+      <div class='dry-run-template-bar'>${tplButtons}</div>
+      <form id='automation-dry-run-form' data-form='automation-dry-run'>
+        <div class='form-grid'>
+          <div class='form-field'>
+            <label class='input-label' for='dry-run-workflow-json'>Quy trình (Workflow JSON)</label>
+            <textarea class='input dry-run-code' id='dry-run-workflow-json' name='workflowJson' required rows='7'>${esc(JSON.stringify(activeTpl.workflow, null, 2))}</textarea>
+          </div>
+          <div class='form-field'>
+            <label class='input-label' for='dry-run-event-json'>Sự kiện kích hoạt (Event JSON)</label>
+            <textarea class='input dry-run-code' id='dry-run-event-json' name='eventJson' required rows='7'>${esc(JSON.stringify(activeTpl.event, null, 2))}</textarea>
+          </div>
+        </div>
+        <div style='margin-top:14px;display:flex;justify-content:flex-end;gap:10px'>
+          <button class='btn btn-primary' type='submit' ${automationState.dryRunRunning ? 'disabled' : ''}>${automationState.dryRunRunning ? 'Đang mô phỏng…' : 'Chạy thử mô phỏng (Dry-Run)'}</button>
+        </div>
+      </form>
+      ${dryRunResultHtml}
+    </section>`;
+
+    const runRows = (automationState.runs || []).map(function (run) {
+      const isMatched = run.status === 'matched';
+      const statusBadge = isMatched
+        ? `<span class='badge badge-success'><i class='badge-dot'></i>Đã khớp</span>`
+        : `<span class='badge badge-neutral'><i class='badge-dot'></i>${esc(run.status || 'not_matched')}</span>`;
+      return `<tr>
+        <td>${humanDate(run.created_at || run.createdAt, true)}</td>
+        <td><code>${esc(run.workflow_id || run.workflowId || '—')}</code></td>
+        <td><strong>${esc(run.workflow_name || run.workflowName || '—')}</strong></td>
+        <td>${esc(run.event_type || run.eventType || '—')}</td>
+        <td><span class='badge badge-info'>${esc(run.mode || 'dry_run')}</span></td>
+        <td>${statusBadge}</td>
+      </tr>`;
+    }).join('');
+
+    const runsSection = `<section class='panel' style='padding:20px'>
+      <div class='panel-header' style='padding:0 0 12px'>
+        <div>
+          <h2>Nhật ký mô phỏng tự động hóa (Automation Runs)</h2>
+          <p>Lịch sử các lần chạy mô phỏng được lưu trong bảng automation_runs của cửa hàng.</p>
+        </div>
+      </div>
+      <div class='table-wrap'>
+        <table class='data-table'>
+          <thead>
+            <tr>
+              <th>Thời gian</th>
+              <th>Mã quy trình</th>
+              <th>Tên quy trình</th>
+              <th>Loại sự kiện</th>
+              <th>Chế độ</th>
+              <th>Trạng thái</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${runRows || `<tr><td colspan='6'><div class='empty-state'><strong>Chưa có lượt chạy mô phỏng nào</strong><span>Các lần chạy thử quy trình sẽ được ghi nhận tại đây.</span></div></td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </section>`;
+
+    const safetyNote = `<div class='install-hint' style='margin-top:16px'>
+      <strong>Bảo đảm cách ly miền dữ liệu:</strong> Màn hình này thuần túy là bàn điều khiển vận hành. Mọi xử lý giao thức thiết bị, logic quy trình và an toàn phần cứng thuộc trách nhiệm độc quyền của AoLinks. Bảng automation_runs được bảo vệ bởi Row Level Security (RLS) theo từng cửa hàng.
+    </div>`;
+
+    return pageHeading('Tự động hóa', 'Bảng điều khiển trạng thái thiết bị và kích hoạt quy trình tự động AoLinks.', `<button class='btn btn-secondary' data-action='reload-automation'>${icon('clock', 15)} Làm mới</button>`) +
+      engineBanner +
+      (automationState.error ? `<div class='auth-message error' role='alert' style='margin-bottom:16px'>${esc(automationState.error)}</div>` : '') +
+      devicesSection +
+      dryRunSection +
+      runsSection +
+      safetyNote;
   }
 
   function renderStaff() {
@@ -2865,7 +3251,7 @@
     if (!authSession || page !== 'pos') cartDrawerOpen = false;
     if (!authSession) { renderAuth(); return; }
     renderShell();
-    const renderers = { dashboard: renderDashboard, products: renderProducts, pos: renderPOS, orders: renderOrders, customers: renderCustomers, inventory: renderInventory, finance: renderFinance, reports: renderReports, settings: renderSettings, channels: renderChannelMappings, staff: renderStaff, audit: renderAudit };
+    const renderers = { dashboard: renderDashboard, products: renderProducts, pos: renderPOS, orders: renderOrders, customers: renderCustomers, inventory: renderInventory, finance: renderFinance, reports: renderReports, settings: renderSettings, channels: renderChannelMappings, staff: renderStaff, audit: renderAudit, automation: renderAutomation };
     const pageHtml = renderers[page] ? renderers[page]() : `<section class='panel locked-page'><div class='empty-icon'>${icon('clock', 23)}</div><h2>Đang hoàn thiện</h2><p>Khu vực này đang được kết nối với dữ liệu cửa hàng và quy trình lưu sổ. Các thao tác mẫu đã được khóa để tránh tạo giao dịch không có thật.</p><button class='btn btn-primary' data-route='products'>Mở danh mục sản phẩm</button></section>`;
     root.innerHTML = page === 'finance' && store.role !== 'cashier' ? pageHtml + purchaseOrderPanel() + purchaseHistoryPanel() : pageHtml;
     if (page === 'pos') {
@@ -4643,7 +5029,7 @@
   function showMoreMenu() {
     const profileIds = businessProfileNavigation[store.businessProfile] || businessProfileNavigation.unsure;
     const mobileIds = (businessProfileMobileNavigation[store.businessProfile] || businessProfileMobileNavigation.unsure).filter(canAccessRoute).slice(0, 4);
-    const allowedIds = Array.from(new Set(profileIds.concat(['finance', 'settings'])));
+    const allowedIds = Array.from(new Set(profileIds.concat(['finance', 'automation', 'settings'])));
     const links = allowedIds.filter(function (id) { return !mobileIds.includes(id) && isProfileRouteEnabled(id) && canAccessRoute(id); }).map(function (id) { return navItems.find(function (item) { return item.id === id; }); }).filter(Boolean);
     const body = `<div class='notice-list'>${links.map(function (n) { return `<button class='notice-item' data-route='${n.id}' style='width:100%;text-align:left;background:#fff;cursor:pointer'><span class='activity-mark'>${icon(n.icon, 15)}</span><span><strong>${n.label}</strong><small>Mở khu vực ${n.label.toLowerCase()}</small></span></button>`; }).join('')}</div>`;
     showModal('Các mục khác của cửa hàng', 'Chỉ hiển thị những mục phù hợp với cách cửa hàng đang hoạt động.', body, `<button class='btn btn-secondary' data-action='close-modal'>Đóng</button>`, true);
@@ -6104,6 +6490,7 @@
     else if (page === 'staff') loadStaffPage();
     else if (page === 'channels') { loadChannelCatalog(); if (channelState.view === 'orders') loadChannelOrders(0); }
     else if (page === 'audit') loadAuditEvents(null, 0);
+    else if (page === 'automation') loadAutomationPage();
     else if (page === 'customers') loadCustomersPage(searchTerms.customers, 0).then(render);
     else if (page === 'orders') loadOrdersPage(searchTerms.orders, 0).then(render);
     else if (page === 'pos') { searchTerms.products = ''; searchTerms.customers = ''; posSearchTerm = ''; posProducts = []; loadProductsPage('', 0).then(function () { posProducts = store.products.slice(); render(); }); }
@@ -6289,6 +6676,41 @@
     else if (action === 'account-menu') showAccountMenu();
     else if (action === 'account-settings') { closeModal(); routeTo('settings'); }
     else if (action === 'reload-security') loadAccountSecurity();
+    else if (action === 'reload-automation') loadAutomationPage();
+    else if (action === 'trigger-estop') {
+      const devId = button.dataset.device || (automationState.devices[0] && (automationState.devices[0].id || automationState.devices[0].driverId)) || 'sim-warehouse-01';
+      triggerAoLinksDeviceCommand(devId, 'trip_estop', { action: 'trip' });
+    }
+    else if (action === 'reset-estop') {
+      const devId = button.dataset.device || (automationState.devices[0] && (automationState.devices[0].id || automationState.devices[0].driverId)) || 'sim-warehouse-01';
+      triggerAoLinksDeviceCommand(devId, 'reset_estop', { action: 'reset' });
+    }
+    else if (action === 'device-cmd') {
+      const devId = button.dataset.device;
+      const cmd = button.dataset.cmd;
+      let params = {};
+      if (button.dataset.params) {
+        try { params = JSON.parse(button.dataset.params); } catch (e) {}
+      }
+      triggerAoLinksDeviceCommand(devId, cmd, params);
+    }
+    else if (action === 'select-automation-template') {
+      const tplKey = button.dataset.template;
+      if (automationDryRunTemplates[tplKey]) {
+        automationState.selectedTemplate = tplKey;
+        const wfEl = document.getElementById('dry-run-workflow-json');
+        const evEl = document.getElementById('dry-run-event-json');
+        if (wfEl) wfEl.value = JSON.stringify(automationDryRunTemplates[tplKey].workflow, null, 2);
+        if (evEl) evEl.value = JSON.stringify(automationDryRunTemplates[tplKey].event, null, 2);
+        const btns = document.querySelectorAll('.dry-run-template-btn');
+        btns.forEach(function (b) {
+          b.classList.toggle('active', b.dataset.template === tplKey);
+        });
+      }
+    }
+    else if (action === 'open-custom-device-cmd') {
+      openCustomDeviceCommandModal(button.dataset.device);
+    }
     else if (action === 'revoke-session') revokeAccountSession(id);
     else if (action === 'retry-pos-catalog') loadWarehouses().then(function () { return loadProductsPage('', 0); });
     else if (action === 'products-page') loadProductsPage(searchTerms.products, Number(button.dataset.offset) || 0);
@@ -7049,6 +7471,37 @@
       const filters = { from: String(data.get('from') || ''), to: String(data.get('to') || ''), q: String(data.get('q') || '').trim().slice(0, 100) };
       if (filters.from && filters.to && filters.from > filters.to) return toast('Khoảng ngày chưa hợp lệ', 'Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.', 'error');
       loadAuditEvents(filters, 0);
+    }
+    else if (type === 'automation-dry-run') {
+      const data = new FormData(form);
+      let workflow, eventPayload;
+      try {
+        workflow = JSON.parse(String(data.get('workflowJson') || ''));
+      } catch (err) {
+        return toast('Lỗi cú pháp Workflow JSON', 'Vui lòng kiểm tra định dạng JSON của quy trình.', 'error');
+      }
+      try {
+        eventPayload = JSON.parse(String(data.get('eventJson') || ''));
+      } catch (err) {
+        return toast('Lỗi cú pháp Event JSON', 'Vui lòng kiểm tra định dạng JSON của sự kiện.', 'error');
+      }
+      submitAoLinksDryRun(workflow, eventPayload);
+    }
+    else if (type === 'custom-device-cmd') {
+      const data = new FormData(form);
+      const devId = String(data.get('deviceId') || '').trim();
+      const cmd = String(data.get('command') || '').trim();
+      let params = {};
+      const rawParams = String(data.get('paramsJson') || '').trim();
+      if (rawParams) {
+        try {
+          params = JSON.parse(rawParams);
+        } catch (err) {
+          return toast('Lỗi cú pháp Params JSON', 'Vui lòng kiểm tra định dạng JSON tham số.', 'error');
+        }
+      }
+      closeModal();
+      triggerAoLinksDeviceCommand(devId, cmd, params);
     }
     else if (type === 'customer') saveCustomer(form);
     else if (type === 'customer-saved-segment') saveCustomerSegment(form);

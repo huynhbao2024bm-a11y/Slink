@@ -6,8 +6,8 @@ const rateLimit = require('@fastify/rate-limit');
 const staticFiles = require('@fastify/static');
 const { existsSync } = require('node:fs');
 const path = require('node:path');
-const { ApiError, emailVerificationDisabled, registerAuthRoutes } = require('./auth');
-const { createPool } = require('./db');
+const { ApiError, emailVerificationDisabled, registerAuthRoutes, authenticate, requireCsrf } = require('./auth');
+const { createPool, withStore } = require('./db');
 const { databaseTransportOptions } = require('./database-transport');
 const { registerProductRoutes } = require('./products');
 const { registerSalesRoutes } = require('./sales');
@@ -29,6 +29,7 @@ const { registerSecurityRoutes } = require('./security');
 const { registerWarehouseRoutes } = require('./warehouses');
 const { registerChannelMappingRoutes } = require('./channel-mappings');
 const { registerChannelOrderRoutes } = require('./channel-orders');
+const { registerAoLinksRoutes } = require('../AoLinks/src/http/register');
 
 const APP_ROOT = path.resolve(__dirname, '..');
 const ASSETS = new Map([
@@ -188,6 +189,7 @@ async function buildServer({ pool = null, env = process.env, logger = true } = {
     registerWarehouseRoutes(app, { pool, env });
     registerChannelMappingRoutes(app, { pool, env });
     registerChannelOrderRoutes(app, { pool, env });
+    registerAoLinksRoutes(app, { pool, env, authenticateSession: authenticate, verifyCsrf: requireCsrf, runWithStore: withStore });
   }
 
   for (const [route, fileName] of ASSETS) {
