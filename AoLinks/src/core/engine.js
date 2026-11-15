@@ -33,6 +33,9 @@ function normalizeEngineError(error) {
   } else if (msg.startsWith('tag_not_found:')) {
     error.statusCode = 404;
     error.code = 'tag_not_found';
+  } else if (msg.startsWith('invalid_dag_cycle:')) {
+    error.statusCode = 400;
+    error.code = 'invalid_dag_cycle';
   } else if (msg.startsWith('invalid_parameter:')) {
     error.statusCode = 400;
     error.code = 'invalid_parameter';

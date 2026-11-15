@@ -1,5 +1,7 @@
 use serde_json::{Map, Value, json};
-use std::collections::HashSet;
+use std::collections::BTreeSet;
+
+pub mod orchestrator;
 
 const MAX_MESSAGE_BYTES: usize = 256 * 1024;
 const MAX_SAFE_INTEGER: i128 = 9_007_199_254_740_991;
@@ -13,6 +15,13 @@ pub struct DispatchError {
 }
 
 impl DispatchError {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+
     fn invalid(message: impl Into<String>) -> Self {
         Self {
             code: "invalid_message",
@@ -125,7 +134,7 @@ fn workflow_actions(workflow: &Value) -> DispatchResult<Vec<(String, String)>> {
         return Err(DispatchError::invalid("Workflow cần tối đa 50 hành động."));
     }
 
-    let mut ids = HashSet::new();
+    let mut ids = BTreeSet::new();
     actions
         .iter()
         .enumerate()
@@ -324,6 +333,44 @@ pub fn dispatch_json(message_json: &str) -> DispatchResult<String> {
             json!({ "status": "ready", "executionMode": "dry_run" }),
             Vec::new(),
         ),
+        ("query", "orchestrator.blueprint") => (
+            "orchestrator.blueprint.result",
+            orchestrator::automotive_blueprint_value()?,
+            Vec::new(),
+        ),
+        ("command", "orchestrator.run_automotive") => {
+            let evaluated = orchestrator::run_automotive_batch(payload)?;
+            let event_id = format!("{message_id}.completed");
+            let event_name = if evaluated["status"] == "aborted" {
+                "orchestrator.run_automotive.aborted"
+            } else {
+                "orchestrator.run_automotive.completed"
+            };
+            let output_event = json!({
+                "version": 1,
+                "id": event_id,
+                "kind": "event",
+                "name": event_name,
+                "payload": {
+                    "pipelineId": evaluated["pipelineId"],
+                    "mode": evaluated["mode"],
+                    "status": evaluated["status"],
+                    "packmlState": evaluated["packmlState"],
+                    "requestedRuns": evaluated["requestedRuns"],
+                    "completedVehicles": evaluated["completedVehicles"],
+                    "maxRepeatabilityError": evaluated["maxRepeatabilityError"],
+                    "zeroDriftVerified": evaluated["zeroDriftVerified"],
+                    "withinToleranceAllRuns": evaluated["withinToleranceAllRuns"],
+                    "referenceDigest": evaluated["referenceDigest"],
+                    "abortedAtStation": evaluated["abortedAtStation"],
+                },
+            });
+            (
+                "orchestrator.run_automotive.result",
+                evaluated,
+                vec![output_event],
+            )
+        }
         ("command", "workflow.dry_run") => {
             let workflow = payload
                 .get("workflow")

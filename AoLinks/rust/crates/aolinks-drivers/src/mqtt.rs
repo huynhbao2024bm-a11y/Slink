@@ -1,6 +1,6 @@
 use crate::types::{DeviceDriver, DeviceEvent, DriverError, DriverStatus, TagValue};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn now_ms() -> u64 {
@@ -39,7 +39,7 @@ pub struct MqttDriver {
     id: String,
     config: MqttDriverConfig,
     status: DriverStatus,
-    tag_cache: HashMap<String, TagValue>,
+    tag_cache: BTreeMap<String, TagValue>,
     pending_events: VecDeque<DeviceEvent>,
 }
 
@@ -49,7 +49,7 @@ impl MqttDriver {
             id: id.into(),
             config,
             status: DriverStatus::Disconnected,
-            tag_cache: HashMap::new(),
+            tag_cache: BTreeMap::new(),
             pending_events: VecDeque::new(),
         }
     }

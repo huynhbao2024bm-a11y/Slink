@@ -1,8 +1,11 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { mkdtemp, readFile, rm } = require('node:fs/promises');
+const path = require('node:path');
 const { test } = require('node:test');
 const Fastify = require('fastify');
+const { PGlite } = require('@electric-sql/pglite');
 const { registerAoLinksRoutes } = require('../src/http/register');
 const { dispatch } = require('../src/core/engine');
 
@@ -300,4 +303,252 @@ test('POST /devices/command enforces Emergency Stop (E-Stop) safety interlock wi
   });
   assert.equal(resumeRes.statusCode, 200);
   assert.equal(resumeRes.json().result.status, 'running');
+});
+
+test('GET /orchestrator/blueprint returns 6-shop 18-station DAG and rejects cashier', async (t) => {
+  const { app } = setup({ role: 'owner' });
+  const cashier = setup({ role: 'cashier' });
+  t.after(async () => Promise.all([app.close(), cashier.app.close()]));
+
+  const res = await app.inject({
+    method: 'GET',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/blueprint`,
+  });
+  assert.equal(res.statusCode, 200, res.body);
+  const bp = res.json();
+  assert.equal(bp.pipelineId, 'automotive_factory_v1');
+  assert.equal(bp.criticalPathCycleTimeMs, 37300);
+  assert.equal(bp.waveCount, 15);
+  assert.equal(bp.shops.length, 6);
+  assert.equal(bp.stations.length, 18);
+
+  const st13 = bp.stations.find((s) => s.stationId === 'ST-13');
+  assert.ok(st13);
+  assert.deepEqual(st13.dependsOn, ['ST-11', 'ST-12']);
+  assert.equal(st13.wave, 9);
+
+  const cashierRes = await cashier.app.inject({
+    method: 'GET',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/blueprint`,
+  });
+  assert.equal(cashierRes.statusCode, 403);
+  assert.equal(cashierRes.json().error.code, 'forbidden');
+});
+
+test('POST /orchestrator/automotive-runs verifies zero-drift, closed-loop tolerance, fault drills, validation, and E-Stop 409', async (t) => {
+  const { app, inserted, logged } = setup({ role: 'manager' });
+  const cashier = setup({ role: 'cashier' });
+  t.after(async () => Promise.all([app.close(), cashier.app.close()]));
+
+  // 1. Zero-drift 100 runs
+  const zeroRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/automotive-runs`,
+    payload: { runs: 100, mode: 'zero_drift', seed: 42, disturbanceLevel: 50, faultInjection: null },
+  });
+  assert.equal(zeroRes.statusCode, 201, zeroRes.body);
+  const zeroBody = zeroRes.json();
+  assert.ok(zeroBody.runId);
+  assert.equal(zeroBody.status, 'complete');
+  assert.equal(zeroBody.packmlState, 'Complete');
+  assert.equal(zeroBody.completedVehicles, 100);
+  assert.equal(zeroBody.maxRepeatabilityError, 0);
+  assert.equal(zeroBody.zeroDriftVerified, true);
+  assert.equal(zeroBody.withinToleranceAllRuns, true);
+  assert.equal(zeroBody.outOfToleranceCount, 0);
+  assert.ok(String(zeroBody.referenceDigest).startsWith('0x'));
+  assert.equal(inserted.length, 1);
+  assert.equal(inserted[0].params[6], 'matched');
+  assert.ok(logged.some((l) => l.workflowId === 'automotive_factory_v1' && l.status === 'matched'));
+
+  // 2. Tolerance-controlled 100 runs at max disturbanceLevel = 100
+  const tolRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/automotive-runs`,
+    payload: { runs: 100, mode: 'tolerance_controlled', seed: 42, disturbanceLevel: 100 },
+  });
+  assert.equal(tolRes.statusCode, 201, tolRes.body);
+  const tolBody = tolRes.json();
+  assert.equal(tolBody.status, 'complete');
+  assert.equal(tolBody.packmlState, 'Complete');
+  assert.equal(tolBody.completedVehicles, 100);
+  assert.equal(tolBody.outOfToleranceCount, 0);
+  assert.equal(tolBody.withinToleranceAllRuns, true);
+  assert.equal(inserted.length, 2);
+
+  // 3. Inline E-Stop fault drill at ST-13 -> PackML Aborted, downstream skipped, dbStatus='not_matched'
+  const abortRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/automotive-runs`,
+    payload: {
+      runs: 10,
+      mode: 'zero_drift',
+      faultInjection: { type: 'estop', stationId: 'ST-13', runIndex: 0 },
+    },
+  });
+  assert.equal(abortRes.statusCode, 201, abortRes.body);
+  const abortBody = abortRes.json();
+  assert.equal(abortBody.status, 'aborted');
+  assert.equal(abortBody.packmlState, 'Aborted');
+  assert.equal(abortBody.abortedAtStation, 'ST-13');
+  const st14 = abortBody.stationSummaries.find((s) => s.stationId === 'ST-14');
+  assert.equal(st14.executions, 0);
+  assert.equal(st14.status, 'skipped');
+  assert.equal(inserted.length, 3);
+  assert.equal(inserted[2].params[6], 'not_matched');
+
+  // 4. DAG cycle fault drill -> HTTP 400 invalid_dag_cycle, no DB insert
+  const cycleRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/automotive-runs`,
+    payload: { runs: 10, faultInjection: { type: 'dag_cycle' } },
+  });
+  assert.equal(cycleRes.statusCode, 400, cycleRes.body);
+  assert.equal(cycleRes.json().error.code, 'invalid_dag_cycle');
+  assert.equal(inserted.length, 3);
+
+  // 5. Validation rejection on out-of-range runs / invalid mode -> HTTP 400 invalid_parameter
+  for (const badPayload of [
+    { runs: 0 },
+    { runs: 1001 },
+    { runs: 10, disturbanceLevel: 101 },
+    { runs: 10, mode: 'unsafe_mode' },
+    ['not-an-object'],
+  ]) {
+    const badRes = await app.inject({
+      method: 'POST',
+      url: `/api/stores/${storeId}/aolinks/orchestrator/automotive-runs`,
+      payload: badPayload,
+    });
+    assert.equal(badRes.statusCode, 400, `Expected 400 for ${JSON.stringify(badPayload)}: ${badRes.body}`);
+    assert.equal(badRes.json().error.code, 'invalid_parameter');
+  }
+  assert.equal(inserted.length, 3);
+
+  // 6. Hardware E-Stop on DriverManager blocks automotive-runs with 409 emergency_stop_active
+  const tripRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/devices/command`,
+    payload: { command: 'trip_estop' },
+  });
+  assert.equal(tripRes.statusCode, 200);
+
+  const blockedRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/automotive-runs`,
+    payload: { runs: 10, mode: 'zero_drift' },
+  });
+  assert.equal(blockedRes.statusCode, 409, blockedRes.body);
+  assert.equal(blockedRes.json().error.code, 'emergency_stop_active');
+  assert.equal(inserted.length, 3);
+
+  // Blueprint query remains readable during hardware E-Stop
+  const bpDuringEstop = await app.inject({
+    method: 'GET',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/blueprint`,
+  });
+  assert.equal(bpDuringEstop.statusCode, 200);
+
+  // Reset hardware E-Stop and confirm recovery
+  const resetRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/devices/command`,
+    payload: { command: 'reset_estop' },
+  });
+  assert.equal(resetRes.statusCode, 200);
+
+  const recoveredRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/automotive-runs`,
+    payload: { runs: 10, mode: 'zero_drift' },
+  });
+  assert.equal(recoveredRes.statusCode, 201);
+  assert.equal(inserted.length, 4);
+
+  // 7. Cashier role rejected with 403
+  const cashierRes = await cashier.app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/automotive-runs`,
+    payload: { runs: 10 },
+  });
+  assert.equal(cashierRes.statusCode, 403);
+  assert.equal(cashierRes.json().error.code, 'forbidden');
+});
+
+test('POST /orchestrator/automotive-runs satisfies real PostgreSQL CHECK constraints and RLS via PGlite', async (t) => {
+  const db = new PGlite();
+  const logRoot = path.resolve(__dirname, '../Logs/test-runs');
+  const tmpLogDir = await mkdtemp(path.join(logRoot, '.http-pg-log-'));
+  t.after(async () => {
+    await rm(tmpLogDir, { recursive: true, force: true });
+    await db.close();
+  });
+
+  await db.exec(`
+    CREATE ROLE slink_app NOLOGIN NOSUPERUSER;
+    CREATE TABLE stores (id uuid PRIMARY KEY);
+    CREATE TABLE users (id uuid PRIMARY KEY);
+  `);
+  const migration = await readFile(path.resolve(__dirname, '../migrations/001_aolinks_run_log.sql'), 'utf8');
+  await db.exec(migration);
+  await db.query('INSERT INTO stores (id) VALUES ($1)', [storeId]);
+  await db.query('INSERT INTO users (id) VALUES ($1)', [userId]);
+
+  const app = Fastify({ logger: false });
+  t.after(() => app.close());
+
+  registerAoLinksRoutes(app, {
+    pool: db,
+    env: {},
+    authenticateSession: async () => ({ userId }),
+    verifyCsrf: () => {},
+    runWithStore: async (pool, actorId, requestedStoreId, operation) => {
+      await pool.exec('BEGIN');
+      try {
+        await pool.exec('SET LOCAL ROLE slink_app');
+        await pool.query("SELECT set_config('app.store_id', $1, true)", [requestedStoreId]);
+        const out = await operation(pool, { role: 'owner' });
+        await pool.exec('COMMIT');
+        return out;
+      } catch (err) {
+        await pool.exec('ROLLBACK');
+        throw err;
+      }
+    },
+    recordRunLog: async (record) => {
+      const { writeRunLog } = require('../src/observability/run-log');
+      await writeRunLog(record, tmpLogDir);
+    },
+  });
+
+  // 1. Complete batch inserts with mode='dry_run', status='matched'
+  const okRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/automotive-runs`,
+    payload: { runs: 10, mode: 'zero_drift' },
+  });
+  assert.equal(okRes.statusCode, 201, okRes.body);
+
+  // 2. Aborted batch inserts with mode='dry_run', status='not_matched'
+  const abortRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/automotive-runs`,
+    payload: {
+      runs: 5,
+      mode: 'tolerance_controlled',
+      faultInjection: { type: 'tolerance_breach', stationId: 'ST-04', runIndex: 0 },
+    },
+  });
+  assert.equal(abortRes.statusCode, 201, abortRes.body);
+
+  // 3. GET /devices returns both persisted rows from automation_runs
+  const devRes = await app.inject({
+    method: 'GET',
+    url: `/api/stores/${storeId}/aolinks/devices`,
+  });
+  assert.equal(devRes.statusCode, 200, devRes.body);
+  const runs = devRes.json().runs;
+  assert.equal(runs.length, 2);
+  assert.deepEqual(runs.map((r) => r.status).sort(), ['matched', 'not_matched']);
+  assert.ok(runs.every((r) => r.mode === 'dry_run' && r.workflow_id === 'automotive_factory_v1'));
 });

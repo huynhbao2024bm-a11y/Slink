@@ -1,5 +1,5 @@
 use crate::manager::DriverManager;
-use crate::types::TagValue;
+use crate::types::{DriverError, TagValue};
 use aolinks_core::dispatch_json;
 use serde_json::{json, Value};
 
@@ -138,6 +138,16 @@ pub fn dispatch_envelope(
                 "events": events
             })
             .to_string())
+        }
+        ("query", "orchestrator.blueprint") => {
+            dispatch_json(envelope_json).map_err(|e| format!("{}: {}", e.code, e.message))
+        }
+        ("command", "orchestrator.run_automotive") => {
+            if driver_manager.has_emergency_stop() {
+                let err = DriverError::emergency_stop_active();
+                return Err(format!("{}: {}", err.code, err.message));
+            }
+            dispatch_json(envelope_json).map_err(|e| format!("{}: {}", e.code, e.message))
         }
         _ => {
             dispatch_json(envelope_json).map_err(|e| format!("{}: {}", e.code, e.message))

@@ -30,6 +30,9 @@ function wrapEngineError(err) {
     } else if (msg.startsWith('tag_not_found:')) {
       err.statusCode = 404;
       err.code = 'tag_not_found';
+    } else if (msg.startsWith('invalid_dag_cycle:')) {
+      err.statusCode = 400;
+      err.code = 'invalid_dag_cycle';
     } else if (msg.startsWith('invalid_parameter:')) {
       err.statusCode = 400;
       err.code = 'invalid_parameter';
@@ -240,6 +243,117 @@ function registerAoLinksRoutes(app, {
       };
     });
     return reply.code(200).send(result);
+  });
+
+  // 4. Automotive DAG Blueprint Endpoint
+  app.get('/api/stores/:storeId/aolinks/orchestrator/blueprint', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    const storeId = request.params.storeId;
+    if (!UUID_PATTERN.test(storeId)) {
+      throw new HostApiError(400, 'validation_error', 'Cửa hàng không hợp lệ.');
+    }
+    const result = await runWithStore(pool, auth.userId, storeId, async (_client, membership) => {
+      if (!MANAGEMENT_ROLES.has(membership.role)) {
+        throw new HostApiError(403, 'forbidden', 'Chỉ chủ cửa hàng hoặc quản lý được xem sơ đồ dây chuyền.');
+      }
+      let blueprintEnvelope;
+      try {
+        blueprintEnvelope = await dispatchMessage({
+          version: 1,
+          id: randomUUID(),
+          kind: 'query',
+          name: 'orchestrator.blueprint',
+          payload: {},
+        });
+      } catch (err) {
+        throw wrapEngineError(err);
+      }
+      if (blueprintEnvelope?.version !== 1
+        || blueprintEnvelope?.kind !== 'result'
+        || blueprintEnvelope?.name !== 'orchestrator.blueprint.result'
+        || !blueprintEnvelope?.payload) {
+        throw new Error('AoLinks engine returned an invalid blueprint response.');
+      }
+      return blueprintEnvelope.payload;
+    });
+    return reply.code(200).send(result);
+  });
+
+  // 5. Automotive Manufacturing DAG Orchestrator Run Endpoint
+  app.post('/api/stores/:storeId/aolinks/orchestrator/automotive-runs', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    verifyCsrf(request, env);
+    const storeId = request.params.storeId;
+    if (!UUID_PATTERN.test(storeId)) {
+      throw new HostApiError(400, 'validation_error', 'Cửa hàng không hợp lệ.');
+    }
+    if (request.body !== undefined && request.body !== null
+      && (typeof request.body !== 'object' || Array.isArray(request.body))) {
+      throw new HostApiError(400, 'invalid_parameter', 'Dữ liệu đầu vào phải là một đối tượng JSON.');
+    }
+    const payload = request.body && typeof request.body === 'object' ? request.body : {};
+    const runId = randomUUID();
+
+    const result = await runWithStore(pool, auth.userId, storeId, async (client, membership) => {
+      if (!MANAGEMENT_ROLES.has(membership.role)) {
+        throw new HostApiError(403, 'forbidden', 'Chỉ chủ cửa hàng hoặc quản lý được vận hành dây chuyền ô tô.');
+      }
+      let evaluatedEnvelope;
+      try {
+        evaluatedEnvelope = await dispatchMessage({
+          version: 1,
+          id: runId,
+          kind: 'command',
+          name: 'orchestrator.run_automotive',
+          payload,
+        });
+      } catch (err) {
+        throw wrapEngineError(err);
+      }
+
+      if (evaluatedEnvelope?.version !== 1
+        || evaluatedEnvelope?.id !== runId
+        || evaluatedEnvelope?.kind !== 'result'
+        || evaluatedEnvelope?.name !== 'orchestrator.run_automotive.result'
+        || !evaluatedEnvelope?.payload) {
+        throw new Error('AoLinks engine returned an invalid orchestrator response.');
+      }
+
+      const evaluated = evaluatedEnvelope.payload;
+      const occurredAt = new Date().toISOString();
+      const dbStatus = (evaluated.status === 'complete' && evaluated.withinToleranceAllRuns === true)
+        ? 'matched'
+        : 'not_matched';
+      const workflowId = 'automotive_factory_v1';
+      const workflowName = 'Dây chuyền Sản xuất Ô tô (18 Trạm · 6 Phân xưởng)';
+      const eventType = `orchestrator.automotive.${evaluated.mode || 'zero_drift'}`.slice(0, 80);
+
+      await client.query(
+        `INSERT INTO automation_runs
+           (id, store_id, actor_user_id, workflow_id, workflow_name, event_type, mode, status, result, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, 'dry_run', $7, $8::jsonb, $9)`,
+        [
+          runId,
+          storeId,
+          auth.userId,
+          workflowId,
+          workflowName,
+          eventType,
+          dbStatus,
+          JSON.stringify(evaluated),
+          occurredAt,
+        ]
+      );
+      await recordRunLog({
+        runId,
+        workflowId,
+        status: dbStatus,
+        occurredAt,
+      });
+      return evaluated;
+    });
+
+    return reply.code(201).send({ runId, ...result });
   });
 }
 

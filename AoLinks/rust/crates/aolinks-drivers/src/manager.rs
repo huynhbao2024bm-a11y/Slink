@@ -1,8 +1,8 @@
 use crate::types::{DeviceDriver, DeviceEvent, DriverError, DriverStatus, TagValue};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 pub struct DriverManager {
-    drivers: HashMap<String, Box<dyn DeviceDriver>>,
+    drivers: BTreeMap<String, Box<dyn DeviceDriver>>,
 }
 
 impl Default for DriverManager {
@@ -14,7 +14,7 @@ impl Default for DriverManager {
 impl DriverManager {
     pub fn new() -> Self {
         Self {
-            drivers: HashMap::new(),
+            drivers: BTreeMap::new(),
         }
     }
 
@@ -24,6 +24,12 @@ impl DriverManager {
 
     pub fn get_status(&self, driver_id: &str) -> Option<DriverStatus> {
         self.drivers.get(driver_id).map(|d| d.status())
+    }
+
+    pub fn has_emergency_stop(&self) -> bool {
+        self.drivers
+            .values()
+            .any(|d| d.status() == DriverStatus::EmergencyStopped)
     }
 
     pub fn list_drivers(&self) -> Vec<(String, String, DriverStatus, serde_json::Value)> {

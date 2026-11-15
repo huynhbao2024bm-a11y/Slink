@@ -1,6 +1,6 @@
 use crate::types::{DeviceDriver, DeviceEvent, DriverError, DriverStatus, TagValue};
 use serde_json::json;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn now_ms() -> u64 {
@@ -13,13 +13,14 @@ fn now_ms() -> u64 {
 pub struct DigitalTwinSimulator {
     id: String,
     status: DriverStatus,
-    tags: HashMap<String, TagValue>,
+    tags: BTreeMap<String, TagValue>,
     pending_events: VecDeque<DeviceEvent>,
+    event_seq: u64,
 }
 
 impl DigitalTwinSimulator {
     pub fn new(id: impl Into<String>) -> Self {
-        let mut tags = HashMap::new();
+        let mut tags = BTreeMap::new();
         // Initialize default tags
         tags.insert("conveyor.power".to_string(), TagValue::Bool(false));
         tags.insert("conveyor.speed_rpm".to_string(), TagValue::Int(0));
@@ -37,7 +38,13 @@ impl DigitalTwinSimulator {
             status: DriverStatus::Connected,
             tags,
             pending_events: VecDeque::new(),
+            event_seq: 0,
         }
+    }
+
+    fn next_event_id(&mut self) -> String {
+        self.event_seq = self.event_seq.saturating_add(1);
+        format!("{}-evt-{:06}", self.id, self.event_seq)
     }
 
     fn check_safety(&self) -> Result<(), DriverError> {
@@ -57,8 +64,9 @@ impl DigitalTwinSimulator {
         self.tags
             .insert("scanner.barcode".to_string(), TagValue::String(barcode.to_string()));
         let timestamp = now_ms();
+        let event_id = self.next_event_id();
         self.pending_events.push_back(DeviceEvent {
-            id: format!("{}-{timestamp}", self.id),
+            id: event_id,
             device_id: self.id.clone(),
             event_type: "barcode.scanned".to_string(),
             tag: Some("scanner.barcode".to_string()),
@@ -73,8 +81,9 @@ impl DigitalTwinSimulator {
             .insert("scale.weight_grams".to_string(), TagValue::Int(weight_grams));
         self.tags.insert("scale.stable".to_string(), TagValue::Bool(true));
         let timestamp = now_ms();
+        let event_id = self.next_event_id();
         self.pending_events.push_back(DeviceEvent {
-            id: format!("{}-{timestamp}", self.id),
+            id: event_id,
             device_id: self.id.clone(),
             event_type: "scale.weight_updated".to_string(),
             tag: Some("scale.weight_grams".to_string()),
@@ -130,8 +139,9 @@ impl DeviceDriver for DigitalTwinSimulator {
 
         self.tags.insert(tag.to_string(), value.clone());
         let timestamp = now_ms();
+        let event_id = self.next_event_id();
         self.pending_events.push_back(DeviceEvent {
-            id: format!("{}-{timestamp}", self.id),
+            id: event_id,
             device_id: self.id.clone(),
             event_type: "tag.written".to_string(),
             tag: Some(tag.to_string()),
@@ -175,8 +185,9 @@ impl DeviceDriver for DigitalTwinSimulator {
                 }
                 self.tags.insert(tag_name.clone(), TagValue::Bool(true));
                 let timestamp = now_ms();
+                let event_id = self.next_event_id();
                 self.pending_events.push_back(DeviceEvent {
-                    id: format!("{}-{timestamp}", self.id),
+                    id: event_id,
                     device_id: self.id.clone(),
                     event_type: "package.diverted".to_string(),
                     tag: Some(tag_name),
@@ -192,8 +203,9 @@ impl DeviceDriver for DigitalTwinSimulator {
                 self.tags.insert("conveyor.speed_rpm".to_string(), TagValue::Int(0));
                 self.status = DriverStatus::EmergencyStopped;
                 let timestamp = now_ms();
+                let event_id = self.next_event_id();
                 self.pending_events.push_back(DeviceEvent {
-                    id: format!("{}-{timestamp}", self.id),
+                    id: event_id,
                     device_id: self.id.clone(),
                     event_type: "safety.estop_tripped".to_string(),
                     tag: Some("safety.estop_active".to_string()),

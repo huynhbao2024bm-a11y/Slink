@@ -1,6 +1,6 @@
 use crate::types::{DeviceDriver, DeviceEvent, DriverError, DriverStatus, TagValue};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn now_ms() -> u64 {
@@ -46,13 +46,13 @@ pub struct SerialDriver {
     id: String,
     config: SerialPortConfig,
     status: DriverStatus,
-    tags: HashMap<String, TagValue>,
+    tags: BTreeMap<String, TagValue>,
     pending_events: VecDeque<DeviceEvent>,
 }
 
 impl SerialDriver {
     pub fn new(id: impl Into<String>, config: SerialPortConfig) -> Self {
-        let mut tags = HashMap::new();
+        let mut tags = BTreeMap::new();
         match config.profile {
             SerialDeviceProfile::ElectronicScale => {
                 tags.insert("weight_grams".to_string(), TagValue::Int(0));

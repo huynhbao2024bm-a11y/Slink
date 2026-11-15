@@ -1,6 +1,6 @@
 use crate::types::{DeviceDriver, DeviceEvent, DriverError, DriverStatus, TagValue};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -45,7 +45,7 @@ pub struct ModbusTcpDriver {
     id: String,
     config: ModbusTcpConfig,
     status: DriverStatus,
-    tag_cache: HashMap<String, TagValue>,
+    tag_cache: BTreeMap<String, TagValue>,
 }
 
 impl ModbusTcpDriver {
@@ -54,7 +54,7 @@ impl ModbusTcpDriver {
             id: id.into(),
             config,
             status: DriverStatus::Disconnected,
-            tag_cache: HashMap::new(),
+            tag_cache: BTreeMap::new(),
         }
     }
 
