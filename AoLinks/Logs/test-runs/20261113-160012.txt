@@ -1,0 +1,66 @@
+AoLinks test run: 20261113-160012
+Node: v24.22.0
+Rust: rustc 1.99.1 (58cf8f9c3 2026-10-13)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.06s
+     Running unittests src\lib.rs (rust\target\debug\deps\aolinks_core-c651c43df2da3378.exe)
+
+running 3 tests
+test tests::health_query_uses_the_same_transport_neutral_envelope ... ok
+test tests::rejects_bad_contract_versions_and_unsafe_workflow_data ... ok
+test tests::command_returns_result_and_completion_event_without_side_effects ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\main.rs (rust\target\debug\deps\aolinks_daemon-69221c00517c949f.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (rust\target\debug\deps\aolinks_drivers-86cacde00a4e7e69.exe)
+
+running 3 tests
+test tests::test_serial_scale_frame_parser ... ok
+test tests::test_simulator_basic_tags_and_safety_estop ... ok
+test tests::test_driver_manager_routing_and_events ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (rust\target\debug\deps\aolinks_napi-b23c66ea8ff99615.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests aolinks_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests aolinks_drivers
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+Rust test exit code: 0
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.05s
+AoLinks native addon: C:\Users\Serea\.gemini\antigravity\worktrees\6f3dfc1e-72bf-4c22-af57-8ec826f1dc75\swarm-engine-2a302700\AoLinks\rust\target\debug\aolinks_napi.node
+Native build exit code: 0
+✔ dry-run endpoint enforces CSRF, store scope, role, and persists only redacted metadata (72.9991ms)
+✔ dry-run endpoint denies unauthenticated, invalid-CSRF, and cashier requests (8.0685ms)
+✔ invalid workflow input creates no run record (2.4305ms)
+✔ required activity-log failure fails the request instead of reporting success (2.2679ms)
+✔ AoLinks migration creates a tenant-scoped dry-run-only log table (1510.303ms)
+✔ activity file log contains only the approved dry-run metadata (8.9693ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1769.8334
+Node test exit code: 0
+Overall result: PASS

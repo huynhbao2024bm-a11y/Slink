@@ -1,3 +1,4 @@
+pub mod dispatcher;
 pub mod manager;
 pub mod modbus;
 pub mod mqtt;
@@ -5,6 +6,7 @@ pub mod serial;
 pub mod simulator;
 pub mod types;
 
+pub use dispatcher::dispatch_envelope;
 pub use manager::DriverManager;
 pub use modbus::{ModbusTable, ModbusTagDefinition, ModbusTcpConfig, ModbusTcpDriver};
 pub use mqtt::{MqttDriver, MqttDriverConfig};
@@ -88,5 +90,49 @@ mod tests {
         let (grams, stable) = SerialDriver::parse_scale_ascii_frame(unstable_frame).unwrap();
         assert_eq!(grams, 5200);
         assert_eq!(stable, false);
+    }
+
+    #[test]
+    fn test_dispatch_envelope_device_list_and_command() {
+        let mut mgr = DriverManager::new();
+        mgr.register(Box::new(DigitalTwinSimulator::new("sim-warehouse-01")));
+
+        // Test device.list query
+        let query_json = serde_json::json!({
+            "version": 1,
+            "id": "q1",
+            "kind": "query",
+            "name": "device.list",
+            "payload": {}
+        })
+        .to_string();
+        let list_res = dispatch_envelope(&mut mgr, &query_json).unwrap();
+        let parsed_list: serde_json::Value = serde_json::from_str(&list_res).unwrap();
+        assert_eq!(parsed_list["kind"], "result");
+        let drivers = parsed_list["payload"]["drivers"].as_array().unwrap();
+        assert_eq!(drivers.len(), 1);
+        assert_eq!(drivers[0]["id"], "sim-warehouse-01");
+        assert!(drivers[0]["tags"].is_object());
+
+        // Test simulate_scan command
+        let scan_cmd = serde_json::json!({
+            "version": 1,
+            "id": "c1",
+            "kind": "command",
+            "name": "device.command",
+            "payload": {
+                "driverId": "sim-warehouse-01",
+                "command": "simulate_scan",
+                "params": { "barcode": "SP-998877" }
+            }
+        })
+        .to_string();
+        let scan_res = dispatch_envelope(&mut mgr, &scan_cmd).unwrap();
+        let parsed_scan: serde_json::Value = serde_json::from_str(&scan_res).unwrap();
+        assert_eq!(parsed_scan["payload"]["status"], "scanned");
+        assert_eq!(parsed_scan["payload"]["barcode"], "SP-998877");
+        let events = parsed_scan["events"].as_array().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["event_type"], "barcode.scanned");
     }
 }

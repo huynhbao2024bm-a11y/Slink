@@ -193,4 +193,8 @@ impl DeviceDriver for ModbusTcpDriver {
     fn poll_events(&mut self) -> Vec<DeviceEvent> {
         Vec::new()
     }
+
+    fn snapshot_tags(&self) -> serde_json::Value {
+        serde_json::json!(self.tag_cache)
+    }
 }

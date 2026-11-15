@@ -195,4 +195,8 @@ impl DeviceDriver for SerialDriver {
     fn poll_events(&mut self) -> Vec<DeviceEvent> {
         self.pending_events.drain(..).collect()
     }
+
+    fn snapshot_tags(&self) -> serde_json::Value {
+        serde_json::json!(self.tags)
+    }
 }

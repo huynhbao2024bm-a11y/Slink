@@ -26,10 +26,10 @@ impl DriverManager {
         self.drivers.get(driver_id).map(|d| d.status())
     }
 
-    pub fn list_drivers(&self) -> Vec<(String, String, DriverStatus)> {
+    pub fn list_drivers(&self) -> Vec<(String, String, DriverStatus, serde_json::Value)> {
         self.drivers
             .values()
-            .map(|d| (d.id().to_string(), d.protocol().to_string(), d.status()))
+            .map(|d| (d.id().to_string(), d.protocol().to_string(), d.status(), d.snapshot_tags()))
             .collect()
     }
 

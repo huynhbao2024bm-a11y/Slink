@@ -34,9 +34,11 @@ name = "aolinks-napi"
 version = "0.1.0"
 dependencies = [
  "aolinks-core",
+ "aolinks-drivers",
  "napi",
  "napi-build",
  "napi-derive",
+ "serde_json",
 ]
 
 [[package]]

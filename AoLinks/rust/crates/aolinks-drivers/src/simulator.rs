@@ -208,6 +208,26 @@ impl DeviceDriver for DigitalTwinSimulator {
                 self.status = DriverStatus::Connected;
                 Ok(json!({ "estop_active": false, "status": "ready" }))
             }
+            "simulate_scan" => {
+                let barcode = params
+                    .get("barcode")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("8934567890123");
+                self.emit_simulated_scan(barcode);
+                Ok(json!({ "status": "scanned", "barcode": barcode }))
+            }
+            "simulate_weight" => {
+                let weight = params
+                    .get("weight_grams")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(500);
+                self.emit_simulated_weight(weight);
+                Ok(json!({ "status": "weighted", "weight_grams": weight }))
+            }
+            "tare_scale" => {
+                self.emit_simulated_weight(0);
+                Ok(json!({ "status": "tared", "weight_grams": 0 }))
+            }
             _ => Err(DriverError::invalid_parameter(format!(
                 "Unknown command: '{command}'"
             ))),
@@ -216,5 +236,9 @@ impl DeviceDriver for DigitalTwinSimulator {
 
     fn poll_events(&mut self) -> Vec<DeviceEvent> {
         self.pending_events.drain(..).collect()
+    }
+
+    fn snapshot_tags(&self) -> serde_json::Value {
+        json!(self.tags)
     }
 }

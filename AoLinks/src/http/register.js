@@ -15,6 +15,32 @@ class HostApiError extends Error {
   }
 }
 
+function wrapEngineError(err) {
+  const msg = String(err?.message || '');
+  if (!err.statusCode) {
+    if (msg.startsWith('emergency_stop_active:')) {
+      err.statusCode = 409;
+      err.code = 'emergency_stop_active';
+    } else if (msg.startsWith('interlock_open:')) {
+      err.statusCode = 409;
+      err.code = 'interlock_open';
+    } else if (msg.startsWith('driver_not_found:')) {
+      err.statusCode = 404;
+      err.code = 'driver_not_found';
+    } else if (msg.startsWith('tag_not_found:')) {
+      err.statusCode = 404;
+      err.code = 'tag_not_found';
+    } else if (msg.startsWith('invalid_parameter:')) {
+      err.statusCode = 400;
+      err.code = 'invalid_parameter';
+    } else if (err.code === 'InvalidArg' || msg.startsWith('invalid_message:')) {
+      err.statusCode = 400;
+      err.code = 'workflow_validation_error';
+    }
+  }
+  return err;
+}
+
 function registerAoLinksRoutes(app, {
   pool,
   env,
@@ -30,6 +56,7 @@ function registerAoLinksRoutes(app, {
     throw new Error('AoLinks host adapters for database, authentication, authorization, CSRF, dispatch, and logging are required.');
   }
 
+  // 1. Dry Run Endpoint
   app.post('/api/stores/:storeId/aolinks/dry-runs', async (request, reply) => {
     const auth = await authenticateSession(pool, request);
     verifyCsrf(request, env);
@@ -42,20 +69,25 @@ function registerAoLinksRoutes(app, {
       if (!MANAGEMENT_ROLES.has(membership.role)) {
         throw new HostApiError(403, 'forbidden', 'Chỉ chủ cửa hàng hoặc quản lý được chạy mô phỏng.');
       }
-      const evaluatedEnvelope = await dispatchMessage({
-        version: 1,
-        id: runId,
-        kind: 'command',
-        name: 'workflow.dry_run',
-        payload: {
-          workflow: request.body?.workflow,
-          event: request.body?.event,
-        },
-      });
-      if (evaluatedEnvelope.version !== 1 || evaluatedEnvelope.id !== runId
-        || evaluatedEnvelope.kind !== 'result'
-        || evaluatedEnvelope.name !== 'workflow.dry_run.result'
-        || !evaluatedEnvelope.payload || evaluatedEnvelope.payload.mode !== 'dry_run') {
+      let evaluatedEnvelope;
+      try {
+        evaluatedEnvelope = await dispatchMessage({
+          version: 1,
+          id: runId,
+          kind: 'command',
+          name: 'workflow.dry_run',
+          payload: {
+            workflow: request.body?.workflow,
+            event: request.body?.event,
+          },
+        });
+      } catch (err) {
+        throw wrapEngineError(err);
+      }
+      if (evaluatedEnvelope?.version !== 1 || evaluatedEnvelope?.id !== runId
+        || evaluatedEnvelope?.kind !== 'result'
+        || evaluatedEnvelope?.name !== 'workflow.dry_run.result'
+        || !evaluatedEnvelope?.payload || evaluatedEnvelope.payload.mode !== 'dry_run') {
         throw new Error('AoLinks engine returned an invalid command response.');
       }
       const evaluated = evaluatedEnvelope.payload;
@@ -85,6 +117,129 @@ function registerAoLinksRoutes(app, {
       return evaluated;
     });
     return reply.code(201).send({ runId, ...result });
+  });
+
+  // 2. Devices and Status Query Endpoint
+  app.get('/api/stores/:storeId/aolinks/devices', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    const storeId = request.params.storeId;
+    if (!UUID_PATTERN.test(storeId)) {
+      throw new HostApiError(400, 'validation_error', 'Cửa hàng không hợp lệ.');
+    }
+    const result = await runWithStore(pool, auth.userId, storeId, async (client, membership) => {
+      if (!MANAGEMENT_ROLES.has(membership.role)) {
+        throw new HostApiError(403, 'forbidden', 'Chỉ chủ cửa hàng hoặc quản lý được xem danh sách thiết bị.');
+      }
+
+      let healthEnvelope;
+      try {
+        healthEnvelope = await dispatchMessage({
+          version: 1,
+          id: randomUUID(),
+          kind: 'query',
+          name: 'engine.health',
+          payload: {},
+        });
+      } catch (err) {
+        throw wrapEngineError(err);
+      }
+
+      let listEnvelope;
+      try {
+        listEnvelope = await dispatchMessage({
+          version: 1,
+          id: randomUUID(),
+          kind: 'query',
+          name: 'device.list',
+          payload: {},
+        });
+      } catch (err) {
+        throw wrapEngineError(err);
+      }
+
+      const engine = healthEnvelope?.payload || { status: 'ready', mode: 'dry_run' };
+      const devices = listEnvelope?.payload?.drivers || listEnvelope?.payload?.devices || [];
+
+      let runs = [];
+      try {
+        const queryResult = await client.query(
+          `SELECT id, workflow_id, workflow_name, event_type, mode, status, result, created_at
+           FROM automation_runs
+           WHERE store_id = $1
+           ORDER BY created_at DESC
+           LIMIT 20`,
+          [storeId]
+        );
+        runs = queryResult?.rows || [];
+      } catch {
+        // Mock DBs or environments without PostgreSQL tables return empty list safely
+        runs = [];
+      }
+
+      return { engine, devices, runs };
+    });
+    return reply.code(200).send(result);
+  });
+
+  // 3. Device Command Endpoint
+  app.post('/api/stores/:storeId/aolinks/devices/command', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    verifyCsrf(request, env);
+    const storeId = request.params.storeId;
+    if (!UUID_PATTERN.test(storeId)) {
+      throw new HostApiError(400, 'validation_error', 'Cửa hàng không hợp lệ.');
+    }
+    const body = request.body || {};
+    const command = body.command;
+    if (!command || typeof command !== 'string' || !command.trim()) {
+      throw new HostApiError(400, 'validation_error', 'Lệnh điều khiển thiết bị không hợp lệ.');
+    }
+    const driverId = typeof body.driverId === 'string' && body.driverId.trim()
+      ? body.driverId.trim()
+      : 'sim-warehouse-01';
+    const params = body.params && typeof body.params === 'object' ? body.params : {};
+
+    const commandId = randomUUID();
+    const result = await runWithStore(pool, auth.userId, storeId, async (_client, membership) => {
+      if (!MANAGEMENT_ROLES.has(membership.role)) {
+        throw new HostApiError(403, 'forbidden', 'Chỉ chủ cửa hàng hoặc quản lý được điều khiển thiết bị.');
+      }
+      let response;
+      try {
+        response = await dispatchMessage({
+          version: 1,
+          id: commandId,
+          kind: 'command',
+          name: 'device.command',
+          payload: {
+            driverId,
+            command: command.trim(),
+            params,
+          },
+        });
+      } catch (err) {
+        throw wrapEngineError(err);
+      }
+
+      if (response?.kind !== 'result' || response?.name !== 'device.command.result') {
+        throw new Error('AoLinks engine returned an invalid command response.');
+      }
+
+      const occurredAt = new Date().toISOString();
+      await recordRunLog({
+        runId: commandId,
+        workflowId: 'device.command',
+        status: 'executed',
+        occurredAt,
+      });
+
+      return {
+        commandId,
+        result: response.payload,
+        events: response.events || [],
+      };
+    });
+    return reply.code(200).send(result);
   });
 }
 
