@@ -466,7 +466,27 @@ body:not(.legal-body){font-size:16px}
 .dry-run-result{margin-top:14px;padding:14px;border-radius:12px;background:#f8fbf8;border:1px solid #dbe6dc}
 .dry-run-result-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
 
+.automotive-controls-form{display:grid;gap:14px}
+.automotive-controls-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.automotive-tolerance-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:12px 14px;border-radius:12px;background:#f7faf7;border:1px solid #e6eee7}
+.automotive-submit-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-top:4px}
+.automotive-blueprint-meta{display:flex;flex-wrap:wrap;gap:16px;margin-top:14px;padding:12px 14px;border-radius:12px;background:#f7faf7;border:1px solid #e8eee8;color:#3b5245}
+.automotive-kpi-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:16px}
+.automotive-digest-value{font-size:15px;letter-spacing:0;overflow-wrap:anywhere}
+.automotive-packml-details{margin-top:12px;padding:10px 14px;border-radius:11px;border:1px solid #e7ece8;background:#fbfcfa}
+.automotive-packml-details summary{cursor:pointer;font-weight:600;color:#255e47;min-height:34px;display:flex;align-items:center}
+.automotive-transition-list{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.automotive-transition-chip{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;background:#fff;border:1px solid #e1e8e2;color:#2f4438}
+
+@media(max-width:960px){
+  .automotive-controls-grid{grid-template-columns:1fr 1fr}
+  .automotive-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
 @media(max-width:700px){
   .automation-engine-card{flex-direction:column;align-items:stretch;gap:12px}
   .automation-device-grid{grid-template-columns:1fr}
+  .automotive-controls-grid,.automotive-tolerance-grid,.automotive-kpi-grid{grid-template-columns:1fr}
+  .automotive-submit-row{flex-direction:column;align-items:stretch}
+  .automotive-submit-row .btn{width:100%;min-height:44px}
 }

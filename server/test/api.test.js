@@ -3564,3 +3564,203 @@ test('AoLinks automation routes are mounted, role-gated to owner/manager, and de
   });
   assert.equal(cashierDryRun.statusCode, 403, cashierDryRun.body);
 });
+
+test('AoLinks automotive orchestrator routes work for owner, persist under RLS, and deny cashiers', async (t) => {
+  const app = await testApp(t);
+  const owner = await registerAndLogin(app, {
+    email: 'auto-orch-owner@example.com', displayName: 'Chủ điều phối ô tô', storeName: 'Xưởng ô tô số 1',
+  });
+  const storeId = owner.store.id;
+  const ownerHeaders = {
+    cookie: cookieHeader(owner.cookies),
+    origin,
+    'x-csrf-token': owner.cookies.slink_csrf,
+  };
+
+  const cashier = await inviteAndLogin(app, {
+    storeId,
+    ownerHeaders,
+    email: 'auto-orch-cashier@example.com',
+    role: 'cashier',
+  });
+  const cashierHeaders = {
+    cookie: cookieHeader(cashier.cookies),
+    origin,
+    'x-csrf-token': cashier.cookies.slink_csrf,
+  };
+
+  const otherOwner = await registerAndLogin(app, {
+    email: 'auto-orch-other@example.com', displayName: 'Chủ xưởng khác', storeName: 'Xưởng ô tô số 2',
+  });
+  const otherHeaders = {
+    cookie: cookieHeader(otherOwner.cookies),
+    origin,
+    'x-csrf-token': otherOwner.cookies.slink_csrf,
+  };
+
+  // 1. Verify automation_runs privileges and forced RLS policy
+  const rlsBoundary = await app.testDb.query(`
+    SELECT has_table_privilege('slink_app', 'public.automation_runs', 'SELECT') AS can_select,
+           has_table_privilege('slink_app', 'public.automation_runs', 'INSERT') AS can_insert,
+           has_table_privilege('slink_app', 'public.automation_runs', 'UPDATE') AS can_update,
+           has_table_privilege('slink_app', 'public.automation_runs', 'DELETE') AS can_delete,
+           has_table_privilege('slink_app', 'public.automation_runs', 'TRUNCATE') AS can_truncate,
+           (SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = 'public.automation_runs'::regclass) AS forced_rls,
+           EXISTS (
+             SELECT 1 FROM pg_policies
+             WHERE schemaname = 'public' AND tablename = 'automation_runs' AND policyname = 'tenant_scope'
+               AND position('app.store_id' IN coalesce(qual, '')) > 0
+               AND position('app.store_id' IN coalesce(with_check, '')) > 0
+           ) AS has_tenant_policy
+  `);
+  assert.deepEqual(rlsBoundary.rows[0], {
+    can_select: true,
+    can_insert: true,
+    can_update: false,
+    can_delete: false,
+    can_truncate: false,
+    forced_rls: true,
+    has_tenant_policy: true,
+  });
+
+  // 2. Owner fetches 18-station / 6-shop blueprint
+  const blueprintRes = await app.inject({
+    method: 'GET',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/blueprint`,
+    headers: ownerHeaders,
+  });
+  assert.equal(blueprintRes.statusCode, 200, blueprintRes.body);
+  const blueprint = blueprintRes.json();
+  assert.equal(blueprint.pipelineId, 'automotive_factory_v1');
+  assert.equal(blueprint.criticalPathCycleTimeMs, 37300);
+  assert.equal(blueprint.stations.length, 18);
+  const st13Blueprint = blueprint.stations.find((s) => s.stationId === 'ST-13');
+  assert.ok(st13Blueprint, 'ST-13 marriage station exists in blueprint');
+  assert.equal(st13Blueprint.wave, 9);
+  assert.deepEqual(st13Blueprint.dependsOn.slice().sort(), ['ST-11', 'ST-12']);
+
+  // 3. Cashier is denied blueprint access (403)
+  const cashierBlueprintRes = await app.inject({
+    method: 'GET',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/blueprint`,
+    headers: cashierHeaders,
+  });
+  assert.equal(cashierBlueprintRes.statusCode, 403, cashierBlueprintRes.body);
+
+  // 4. Owner executes Zero-Drift automotive production batch (N = 10)
+  const runRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/automotive-runs`,
+    headers: ownerHeaders,
+    payload: {
+      runs: 10,
+      mode: 'zero_drift',
+      seed: 42,
+      disturbanceLevel: 0,
+      faultInjection: null,
+    },
+  });
+  assert.equal(runRes.statusCode, 201, runRes.body);
+  const runData = runRes.json();
+  assert.ok(runData.runId);
+  assert.equal(runData.pipelineId, 'automotive_factory_v1');
+  assert.equal(runData.packmlState, 'Complete');
+  assert.equal(runData.status, 'complete');
+  assert.equal(runData.mode, 'zero_drift');
+  assert.equal(runData.requestedRuns, 10);
+  assert.equal(runData.completedVehicles, 10);
+  assert.equal(runData.maxRepeatabilityError, 0);
+  assert.equal(runData.zeroDriftVerified, true);
+  assert.equal(runData.outOfToleranceCount, 0);
+  assert.equal(runData.withinToleranceAllRuns, true);
+  assert.equal(runData.criticalPathCycleTimeMs, 37300);
+  assert.match(runData.referenceDigest, /^0x[0-9a-f]+$/i);
+  assert.equal(runData.stationSummaries.length, 18);
+
+  // 5. Verify persistence in automation_runs and strict RLS isolation under slink_app
+  const persisted = await app.testDb.query(
+    'SELECT id, workflow_id, mode, status, result FROM automation_runs WHERE store_id = $1 ORDER BY created_at ASC',
+    [storeId]
+  );
+  assert.equal(persisted.rows.length, 1);
+  assert.equal(persisted.rows[0].id, runData.runId);
+  assert.ok(persisted.rows[0].workflow_id && persisted.rows[0].workflow_id.length <= 80);
+  assert.equal(persisted.rows[0].mode, 'dry_run');
+  assert.equal(persisted.rows[0].status, 'matched');
+  assert.equal(persisted.rows[0].result.pipelineId, 'automotive_factory_v1');
+  assert.equal(persisted.rows[0].result.packmlState, 'Complete');
+
+  const otherStoreVisibleRows = await app.testDb.transaction(async (tx) => {
+    await tx.query('SET LOCAL ROLE slink_app');
+    await tx.query("SELECT set_config('app.store_id', $1, true)", [otherOwner.store.id]);
+    return (await tx.query('SELECT id FROM automation_runs')).rows;
+  });
+  assert.equal(otherStoreVisibleRows.length, 0, 'RLS hides automation_runs from another store');
+
+  const ownStoreVisibleRows = await app.testDb.transaction(async (tx) => {
+    await tx.query('SET LOCAL ROLE slink_app');
+    await tx.query("SELECT set_config('app.store_id', $1, true)", [storeId]);
+    return (await tx.query('SELECT id FROM automation_runs')).rows;
+  });
+  assert.deepEqual(ownStoreVisibleRows.map((row) => row.id), [runData.runId]);
+
+  const otherDevicesRes = await app.inject({
+    method: 'GET',
+    url: `/api/stores/${otherOwner.store.id}/aolinks/devices`,
+    headers: otherHeaders,
+  });
+  assert.equal(otherDevicesRes.statusCode, 200, otherDevicesRes.body);
+  assert.equal(otherDevicesRes.json().runs.length, 0);
+
+  // 6. Cross-store and Cashier invocations of automotive-runs are denied (403)
+  const crossStoreRun = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/automotive-runs`,
+    headers: otherHeaders,
+    payload: { runs: 1, mode: 'zero_drift', seed: 42, disturbanceLevel: 0, faultInjection: null },
+  });
+  assert.equal(crossStoreRun.statusCode, 403, crossStoreRun.body);
+
+  const cashierRun = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/automotive-runs`,
+    headers: cashierHeaders,
+    payload: { runs: 1, mode: 'zero_drift', seed: 42, disturbanceLevel: 0, faultInjection: null },
+  });
+  assert.equal(cashierRun.statusCode, 403, cashierRun.body);
+
+  const afterDeniedCount = await app.testDb.query(
+    'SELECT COUNT(*)::int AS total FROM automation_runs WHERE store_id = $1',
+    [storeId]
+  );
+  assert.equal(afterDeniedCount.rows[0].total, 1);
+
+  // 7. Owner runs inline E-Stop drill at ST-13 and persists Aborted -> not_matched
+  const abortRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/automotive-runs`,
+    headers: ownerHeaders,
+    payload: {
+      runs: 10,
+      mode: 'zero_drift',
+      seed: 42,
+      disturbanceLevel: 0,
+      faultInjection: { type: 'estop', stationId: 'ST-13', runIndex: 0 },
+    },
+  });
+  assert.equal(abortRes.statusCode, 201, abortRes.body);
+  const abortData = abortRes.json();
+  assert.equal(abortData.packmlState, 'Aborted');
+  assert.equal(abortData.status, 'aborted');
+  assert.equal(abortData.abortedAtStation, 'ST-13');
+  const st14Summary = abortData.stationSummaries.find((s) => s.stationId === 'ST-14');
+  assert.ok(st14Summary);
+  assert.equal(st14Summary.executions, 0);
+  assert.equal(st14Summary.status, 'skipped');
+
+  const persistedAbort = await app.testDb.query(
+    'SELECT mode, status FROM automation_runs WHERE id = $1',
+    [abortData.runId]
+  );
+  assert.deepEqual(persistedAbort.rows[0], { mode: 'dry_run', status: 'not_matched' });
+});

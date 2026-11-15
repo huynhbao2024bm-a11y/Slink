@@ -70,19 +70,36 @@
   let channelProductSearchTimer = null;
   let auditState = { events: [], total: 0, nextOffset: null, offset: 0, limit: 50, loading: false, error: '', requestNumber: 0, filters: { from: '', to: '', q: '' } };
   let accountSecurityState = { sessions: [], events: [], loading: false, error: '', requestNumber: 0 };
-  let automationState = {
-    loading: false,
-    error: '',
-    engine: null,
-    devices: [],
-    runs: [],
-    requestNumber: 0,
-    selectedTemplate: 'debt_warning',
-    dryRunRunning: false,
-    dryRunResult: null,
-    commandRunning: false,
-    lastCommandResult: null,
-  };
+  function defaultAutomationState(requestNumber, automotiveRequestNumber) {
+    return {
+      loading: false,
+      error: '',
+      engine: null,
+      devices: [],
+      runs: [],
+      blueprint: null,
+      blueprintError: '',
+      requestNumber: requestNumber || 0,
+      automotiveRequestNumber: automotiveRequestNumber || 0,
+      selectedTemplate: 'debt_warning',
+      dryRunRunning: false,
+      dryRunResult: null,
+      commandRunning: false,
+      lastCommandResult: null,
+      automotiveRunning: false,
+      automotiveError: '',
+      automotiveErrorCode: '',
+      automotiveResult: null,
+      automotiveConfig: {
+        runs: 10,
+        mode: 'zero_drift',
+        seed: 42,
+        disturbanceLevel: 25,
+        faultDrill: 'none',
+      },
+    };
+  }
+  let automationState = defaultAutomationState(0, 0);
   let productTotal = 0;
   let productOffset = 0;
   let productNextOffset = null;
@@ -999,8 +1016,10 @@
     auditState = { events: [], total: 0, nextOffset: null, offset: 0, limit: 50, loading: false, error: '', requestNumber: auditState.requestNumber, filters: { from: '', to: '', q: '' } };
     accountSecurityState.requestNumber += 1;
     accountSecurityState = { sessions: [], events: [], loading: false, error: '', requestNumber: accountSecurityState.requestNumber };
-    automationState.requestNumber += 1;
-    automationState = { loading: false, error: '', engine: null, devices: [], runs: [], requestNumber: automationState.requestNumber, selectedTemplate: 'debt_warning', dryRunRunning: false, dryRunResult: null, commandRunning: false, lastCommandResult: null };
+    automationState = defaultAutomationState(
+      automationState.requestNumber + 1,
+      automationState.automotiveRequestNumber + 1
+    );
     authSession = null;
     store = emptyStore();
     page = 'products';
@@ -1036,8 +1055,10 @@
     auditState = { events: [], total: 0, nextOffset: null, offset: 0, limit: 50, loading: false, error: '', requestNumber: auditState.requestNumber, filters: { from: '', to: '', q: '' } };
     accountSecurityState.requestNumber += 1;
     accountSecurityState = { sessions: [], events: [], loading: false, error: '', requestNumber: accountSecurityState.requestNumber };
-    automationState.requestNumber += 1;
-    automationState = { loading: false, error: '', engine: null, devices: [], runs: [], requestNumber: automationState.requestNumber, selectedTemplate: 'debt_warning', dryRunRunning: false, dryRunResult: null, commandRunning: false, lastCommandResult: null };
+    automationState = defaultAutomationState(
+      automationState.requestNumber + 1,
+      automationState.automotiveRequestNumber + 1
+    );
     checkoutIdempotencyKey = '';
     checkoutPendingPayload = null;
     cart = [];
@@ -2457,23 +2478,92 @@
     }
   };
 
+  function readDeviceTagValue(raw) {
+    if (raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'value')) {
+      return raw.value;
+    }
+    return raw;
+  }
+
+  function formatIntMetric(value) {
+    if (value === null || value === undefined || value === '' || Number.isNaN(Number(value))) {
+      return '—';
+    }
+    return esc(number(value));
+  }
+
+  function buildAutomotiveFaultInjection(faultDrill) {
+    if (faultDrill === 'estop_st13') {
+      return { type: 'estop', stationId: 'ST-13', runIndex: 0 };
+    }
+    if (faultDrill === 'tolerance_st04') {
+      return { type: 'tolerance_breach', stationId: 'ST-04', runIndex: 0 };
+    }
+    return null;
+  }
+
+  function syncAutomotiveConfigFromForm(form) {
+    if (!form) return;
+    const data = new FormData(form);
+    const runsVal = Number(data.get('runs'));
+    const modeVal = data.get('mode') === 'tolerance_controlled' ? 'tolerance_controlled' : 'zero_drift';
+    const seedEl = document.getElementById('automotive-seed');
+    const distEl = document.getElementById('automotive-disturbance');
+    const seedRaw = seedEl ? String(seedEl.value).trim() : String(automationState.automotiveConfig.seed ?? 42);
+    const distRaw = distEl ? String(distEl.value).trim() : String(automationState.automotiveConfig.disturbanceLevel ?? 25);
+    const drillVal = String(data.get('faultDrill') || 'none');
+    automationState.automotiveConfig = {
+      runs: [1, 10, 50, 100, 500].includes(runsVal) ? runsVal : (automationState.automotiveConfig.runs || 10),
+      mode: modeVal,
+      seed: seedRaw === '' ? '' : Number(seedRaw),
+      disturbanceLevel: distRaw === '' ? '' : Number(distRaw),
+      faultDrill: ['none', 'estop_st13', 'tolerance_st04'].includes(drillVal) ? drillVal : 'none',
+    };
+    const isToleranceMode = modeVal === 'tolerance_controlled';
+    const tolBox = document.getElementById('automotive-tolerance-fields');
+    if (tolBox) tolBox.hidden = !isToleranceMode;
+    if (seedEl) seedEl.disabled = !isToleranceMode;
+    if (distEl) distEl.disabled = !isToleranceMode;
+  }
+
   async function loadAutomationPage() {
     if (!authSession || !store.id || !canAccessRoute('automation')) return;
     const requestedStoreId = store.id;
     const reqNum = ++automationState.requestNumber;
     automationState.loading = true;
     automationState.error = '';
+    automationState.blueprintError = '';
     if (page === 'automation') render();
     try {
-      const res = await apiRequest(`/api/stores/${encodeURIComponent(store.id)}/aolinks/devices`);
+      const [devicesOutcome, blueprintOutcome] = await Promise.allSettled([
+        apiRequest(`/api/stores/${encodeURIComponent(requestedStoreId)}/aolinks/devices`),
+        apiRequest(`/api/stores/${encodeURIComponent(requestedStoreId)}/aolinks/orchestrator/blueprint`),
+      ]);
       if (reqNum !== automationState.requestNumber || store.id !== requestedStoreId) return;
-      automationState.engine = res.engine || { status: 'healthy', mode: 'n-api' };
-      automationState.devices = Array.isArray(res.devices) ? res.devices : (Array.isArray(res.drivers) ? res.drivers : []);
-      automationState.runs = Array.isArray(res.runs) ? res.runs : [];
+      if (
+        (devicesOutcome.status === 'rejected' && devicesOutcome.reason && devicesOutcome.reason.status === 401) ||
+        (blueprintOutcome.status === 'rejected' && blueprintOutcome.reason && blueprintOutcome.reason.status === 401)
+      ) {
+        automationState.loading = false;
+        return showSignedOut('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.', 'error');
+      }
+      if (devicesOutcome.status === 'fulfilled') {
+        const res = devicesOutcome.value || {};
+        automationState.engine = res.engine || { status: 'ready', mode: 'n-api' };
+        automationState.devices = Array.isArray(res.devices) ? res.devices : (Array.isArray(res.drivers) ? res.drivers : []);
+        automationState.runs = Array.isArray(res.runs) ? res.runs : [];
+      } else {
+        automationState.error = (devicesOutcome.reason && devicesOutcome.reason.message) || 'Không thể tải danh sách thiết bị tự động hóa.';
+      }
+      if (blueprintOutcome.status === 'fulfilled') {
+        automationState.blueprint = blueprintOutcome.value || null;
+      } else {
+        automationState.blueprintError = (blueprintOutcome.reason && blueprintOutcome.reason.message) || 'Không thể tải sơ đồ dây chuyền sản xuất ô tô.';
+      }
       automationState.loading = false;
       if (page === 'automation') render();
     } catch (err) {
-      if (reqNum !== automationState.requestNumber) return;
+      if (reqNum !== automationState.requestNumber || store.id !== requestedStoreId) return;
       automationState.loading = false;
       automationState.error = err.message || 'Không thể tải danh sách thiết bị tự động hóa.';
       if (page === 'automation') render();
@@ -2485,6 +2575,8 @@
     if (!authSession || !store.id || !canAccessRoute('automation')) {
       return toast('Không có quyền truy cập', 'Chỉ chủ cửa hàng hoặc quản lý mới được gửi lệnh thiết bị.', 'error');
     }
+    const requestedStoreId = store.id;
+    const reqNum = automationState.requestNumber;
     automationState.commandRunning = true;
     if (page === 'automation') render();
     try {
@@ -2494,22 +2586,11 @@
         command: command,
         params: params || {}
       };
-      let res;
-      try {
-        res = await apiRequest(`/api/stores/${encodeURIComponent(store.id)}/aolinks/devices/command`, {
-          method: 'POST',
-          body: body
-        });
-      } catch (postErr) {
-        if (postErr.status === 404) {
-          res = await apiRequest(`/api/stores/${encodeURIComponent(store.id)}/aolinks/command`, {
-            method: 'POST',
-            body: body
-          });
-        } else {
-          throw postErr;
-        }
-      }
+      const res = await apiRequest(`/api/stores/${encodeURIComponent(requestedStoreId)}/aolinks/devices/command`, {
+        method: 'POST',
+        body: body
+      });
+      if (reqNum !== automationState.requestNumber || store.id !== requestedStoreId) return;
       automationState.commandRunning = false;
       automationState.lastCommandResult = {
         driverId,
@@ -2521,7 +2602,9 @@
       toast('Đã thực thi lệnh', `Lệnh ${command} gửi tới ${driverId} thành công.`);
       await loadAutomationPage();
     } catch (err) {
+      if (reqNum !== automationState.requestNumber || store.id !== requestedStoreId) return;
       automationState.commandRunning = false;
+      if (err.status === 401) return showSignedOut('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.', 'error');
       automationState.lastCommandResult = {
         driverId,
         command,
@@ -2542,22 +2625,106 @@
     if (!authSession || !store.id || !canAccessRoute('automation')) {
       return toast('Không có quyền truy cập', 'Chỉ chủ cửa hàng hoặc quản lý mới được chạy mô phỏng.', 'error');
     }
+    const requestedStoreId = store.id;
+    const reqNum = automationState.requestNumber;
     automationState.dryRunRunning = true;
     automationState.dryRunResult = null;
     if (page === 'automation') render();
     try {
-      const res = await apiRequest(`/api/stores/${encodeURIComponent(store.id)}/aolinks/dry-runs`, {
+      const res = await apiRequest(`/api/stores/${encodeURIComponent(requestedStoreId)}/aolinks/dry-runs`, {
         method: 'POST',
         body: { workflow, event }
       });
+      if (reqNum !== automationState.requestNumber || store.id !== requestedStoreId) return;
       automationState.dryRunRunning = false;
       automationState.dryRunResult = res;
       toast('Mô phỏng hoàn tất', `Quy trình ${res.workflow ? res.workflow.name : ''}: kết quả ${res.status === 'matched' ? 'Đã khớp' : 'Không khớp'}.`);
       await loadAutomationPage();
     } catch (err) {
+      if (reqNum !== automationState.requestNumber || store.id !== requestedStoreId) return;
       automationState.dryRunRunning = false;
+      if (err.status === 401) return showSignedOut('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.', 'error');
       automationState.dryRunResult = { error: err.message };
       toast('Lỗi mô phỏng', err.message, 'error');
+      if (page === 'automation') render();
+    }
+  }
+
+  async function submitAutomotiveRun(config) {
+    if (!authSession || !store.id || !canAccessRoute('automation') || !['owner', 'manager'].includes(store.role)) {
+      return toast('Không có quyền truy cập', 'Chỉ chủ cửa hàng hoặc quản lý mới được điều phối dây chuyền ô tô.', 'error');
+    }
+    if (automationState.automotiveRunning) return;
+
+    const cfg = Object.assign({}, automationState.automotiveConfig, config || {});
+    const runs = Number(cfg.runs);
+    const mode = cfg.mode === 'tolerance_controlled' ? 'tolerance_controlled' : 'zero_drift';
+    const seed = mode === 'tolerance_controlled'
+      ? (cfg.seed === '' || cfg.seed === null || cfg.seed === undefined ? NaN : Number(cfg.seed))
+      : (Number.isInteger(Number(cfg.seed)) && Number(cfg.seed) >= 0 ? Number(cfg.seed) : 42);
+    const disturbanceLevel = mode === 'tolerance_controlled'
+      ? (cfg.disturbanceLevel === '' || cfg.disturbanceLevel === null || cfg.disturbanceLevel === undefined ? NaN : Number(cfg.disturbanceLevel))
+      : 0;
+    const faultDrill = ['none', 'estop_st13', 'tolerance_st04'].includes(cfg.faultDrill) ? cfg.faultDrill : 'none';
+
+    if (!Number.isInteger(runs) || runs < 1 || runs > 1000) {
+      return toast('Số lượng xe không hợp lệ', 'Số lượng xe sản xuất liên tiếp phải là số nguyên từ 1 đến 1.000.', 'error');
+    }
+    if (!Number.isInteger(seed) || seed < 0) {
+      return toast('Hạt giống không hợp lệ', 'Hạt giống (Seed) phải là số nguyên không âm.', 'error');
+    }
+    if (!Number.isInteger(disturbanceLevel) || disturbanceLevel < 0 || disturbanceLevel > 100) {
+      return toast('Mức nhiễu không hợp lệ', 'Mức nhiễu giả lập phải là số nguyên từ 0 đến 100.', 'error');
+    }
+
+    automationState.automotiveConfig = {
+      runs,
+      mode,
+      seed,
+      disturbanceLevel: mode === 'tolerance_controlled' ? disturbanceLevel : (automationState.automotiveConfig.disturbanceLevel === '' ? 25 : Number(automationState.automotiveConfig.disturbanceLevel ?? 25)),
+      faultDrill,
+    };
+
+    const requestedStoreId = store.id;
+    const reqNum = ++automationState.automotiveRequestNumber;
+    automationState.automotiveRunning = true;
+    automationState.automotiveError = '';
+    automationState.automotiveErrorCode = '';
+    automationState.automotiveResult = null;
+    if (page === 'automation') render();
+
+    try {
+      const res = await apiRequest(`/api/stores/${encodeURIComponent(requestedStoreId)}/aolinks/orchestrator/automotive-runs`, {
+        method: 'POST',
+        body: {
+          runs,
+          mode,
+          seed,
+          disturbanceLevel,
+          faultInjection: buildAutomotiveFaultInjection(faultDrill),
+        },
+      });
+      if (reqNum !== automationState.automotiveRequestNumber || store.id !== requestedStoreId) return;
+      automationState.automotiveRunning = false;
+      automationState.automotiveResult = res;
+      if (res.packmlState === 'Aborted' || res.status === 'aborted') {
+        const stationText = res.abortedAtStation ? ` tại trạm ${res.abortedAtStation}` : '';
+        toast('Dây chuyền dừng an toàn (Aborted)', `PackML chuyển sang trạng thái Aborted${stationText}.`, 'error');
+      } else {
+        toast('Hoàn tất sản xuất ô tô', `Đã xuất xưởng ${number(res.completedVehicles)}/${number(res.requestedRuns)} xe · Sai số lặp lại: ${number(res.maxRepeatabilityError)}.`);
+      }
+      await loadAutomationPage();
+    } catch (err) {
+      if (reqNum !== automationState.automotiveRequestNumber || store.id !== requestedStoreId) return;
+      automationState.automotiveRunning = false;
+      if (err.status === 401) return showSignedOut('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.', 'error');
+      automationState.automotiveError = err.message || 'Không thể chạy điều phối sản xuất ô tô.';
+      automationState.automotiveErrorCode = err.code || '';
+      if (err.status === 409 || err.code === 'emergency_stop_active') {
+        toast('Dừng khẩn cấp phần cứng (E-Stop)', automationState.automotiveError, 'error');
+      } else {
+        toast('Lỗi điều phối dây chuyền', automationState.automotiveError, 'error');
+      }
       if (page === 'automation') render();
     }
   }
@@ -2580,6 +2747,256 @@
     showModal('Gửi lệnh điều khiển thiết bị', 'Lệnh sẽ được AoLinks chuyển tiếp xuống Driver / Simulator.', body, footer);
   }
 
+  function renderAutomotiveOrchestratorSection(isEStopActive) {
+    const cfg = automationState.automotiveConfig || { runs: 10, mode: 'zero_drift', seed: 42, disturbanceLevel: 25, faultDrill: 'none' };
+    const isToleranceMode = cfg.mode === 'tolerance_controlled';
+    const blueprint = automationState.blueprint;
+    const res = automationState.automotiveResult;
+
+    const runOptions = [
+      { value: 1, label: '1 xe (Kiểm tra đơn chiếc)' },
+      { value: 10, label: '10 xe (Lô tiêu chuẩn)' },
+      { value: 50, label: '50 xe (Ca sản xuất)' },
+      { value: 100, label: '100 xe (Kiểm định lặp lại)' },
+      { value: 500, label: '500 xe (Chịu tải cao)' },
+    ].map(function (opt) {
+      return `<option value='${esc(String(opt.value))}' ${Number(cfg.runs) === opt.value ? 'selected' : ''}>${esc(opt.label)}</option>`;
+    }).join('');
+
+    const faultOptions = [
+      { value: 'none', label: 'Không giả lập lỗi — Chuẩn xuất xưởng' },
+      { value: 'estop_st13', label: 'Giả lập E-Stop tại trạm Hợp nhất ST-13' },
+      { value: 'tolerance_st04', label: 'Giả lập vượt dung sai tại trạm Hàn Robot ST-04' },
+    ].map(function (opt) {
+      return `<option value='${esc(opt.value)}' ${cfg.faultDrill === opt.value ? 'selected' : ''}>${esc(opt.label)}</option>`;
+    }).join('');
+
+    const summaryById = new Map();
+    if (res && Array.isArray(res.stationSummaries)) {
+      res.stationSummaries.forEach(function (item) {
+        if (item && item.stationId) summaryById.set(item.stationId, item);
+      });
+    }
+
+    const baseStations = (blueprint && Array.isArray(blueprint.stations) && blueprint.stations.length > 0)
+      ? blueprint.stations
+      : (res && Array.isArray(res.stationSummaries) ? res.stationSummaries : []);
+
+    const orderedStations = baseStations.slice().sort(function (a, b) {
+      const waveDiff = (Number(a.wave) || 0) - (Number(b.wave) || 0);
+      if (waveDiff !== 0) return waveDiff;
+      return String(a.stationId || '').localeCompare(String(b.stationId || ''));
+    });
+
+    const shopCount = blueprint && Array.isArray(blueprint.shops)
+      ? blueprint.shops.length
+      : new Set(orderedStations.map(function (s) { return s.shopId || s.shopName; }).filter(Boolean)).size;
+    const criticalCycleMs = (res && res.criticalPathCycleTimeMs) || (blueprint && blueprint.criticalPathCycleTimeMs) || 0;
+
+    let alertHtml = '';
+    if (automationState.blueprintError) {
+      alertHtml += `<div class='auth-message error' role='alert' style='margin-top:14px'><strong>Chưa tải được sơ đồ dây chuyền:</strong> ${esc(automationState.blueprintError)}</div>`;
+    }
+    if (automationState.automotiveError) {
+      const isHardwareEStopErr = automationState.automotiveErrorCode === 'emergency_stop_active';
+      alertHtml += `<div class='auth-message error' role='alert' style='margin-top:14px'><strong>${isHardwareEStopErr ? 'Khóa liên động E-Stop phần cứng đang kích hoạt (HTTP 409):' : 'Không thể khởi động dây chuyền:'}</strong> ${esc(automationState.automotiveError)}</div>`;
+    } else if (isEStopActive) {
+      alertHtml += `<div class='auth-message error' role='status' style='margin-top:14px'><strong>Cảnh báo khóa liên động phần cứng:</strong> E-Stop trên DriverManager đang kích hoạt. Lệnh sản xuất sẽ bị chặn (HTTP 409) cho đến khi bấm Khôi phục khẩn cấp (Reset).</div>`;
+    }
+
+    let kpiHtml = '';
+    if (res) {
+      const isComplete = res.packmlState === 'Complete';
+      const packmlBadge = isComplete
+        ? `<span class='badge badge-success'><i class='badge-dot'></i>${esc(res.packmlState)}</span>`
+        : `<span class='badge badge-danger'><i class='badge-dot'></i>${esc(res.packmlState || 'Aborted')}</span>`;
+      const abortBanner = !isComplete
+        ? `<div class='auth-message error' role='alert' style='margin-top:14px'><strong>Dây chuyền dừng an toàn (PackML Aborted):</strong> ${res.abortedAtStation ? `Dừng tại trạm <code>${esc(res.abortedAtStation)}</code>.` : 'Chu kỳ đã dừng theo kịch bản lỗi.'} ${res.abortReason ? esc(res.abortReason) : ''} Các trạm kế sau giữ nguyên 0 lượt thực thi.</div>`
+        : '';
+
+      const transitionsHtml = Array.isArray(res.packmlTransitions) && res.packmlTransitions.length > 0
+        ? `<details class='automotive-packml-details'>
+            <summary>Xem nhật ký chuyển trạng thái PackML (${esc(String(res.packmlTransitions.length))} bước · thời gian ảo)</summary>
+            <div class='automotive-transition-list'>
+              ${res.packmlTransitions.map(function (tr) {
+                const fromState = tr.fromState || tr.from || '';
+                const toState = tr.toState || tr.to || tr.state || '';
+                const timeMs = tr.virtualSimTimeMs !== undefined ? tr.virtualSimTimeMs : tr.simTimeMs;
+                const label = fromState && toState ? `${fromState} → ${toState}` : (toState || fromState || '—');
+                return `<span class='automotive-transition-chip'><strong>${esc(label)}</strong> <small>${formatIntMetric(timeMs)} ms${tr.reason ? ` · ${esc(tr.reason)}` : ''}</small></span>`;
+              }).join('')}
+            </div>
+          </details>`
+        : '';
+
+      kpiHtml = `${abortBanner}
+        <div class='automotive-kpi-grid'>
+          <article class='stat-card'>
+            <div class='stat-top'><span class='stat-label'>Trạng thái PackML</span></div>
+            <div class='stat-value'>${packmlBadge}</div>
+            <div class='stat-foot'>${res.abortedAtStation ? `Dừng tại trạm ${esc(res.abortedAtStation)}` : esc(res.mode === 'zero_drift' ? 'Chế độ Zero-Drift' : 'Chế độ Bù nhiễu vòng kín')}</div>
+          </article>
+          <article class='stat-card'>
+            <div class='stat-top'><span class='stat-label'>Xe xuất xưởng</span></div>
+            <div class='stat-value'>${esc(number(res.completedVehicles))} / ${esc(number(res.requestedRuns))}</div>
+            <div class='stat-foot'>Số xe hoàn thành chu kỳ hợp lệ</div>
+          </article>
+          <article class='stat-card'>
+            <div class='stat-top'><span class='stat-label'>Sai số lặp lại cực đại</span></div>
+            <div class='stat-value ${Number(res.maxRepeatabilityError) === 0 ? 'trend-up' : ''}'>${formatIntMetric(res.maxRepeatabilityError)}</div>
+            <div class='stat-foot'>${res.zeroDriftVerified ? 'Đạt chuẩn Zero-Drift (= 0 tuyệt đối)' : 'Độ lệch tối đa giữa các lượt chạy'}</div>
+          </article>
+          <article class='stat-card'>
+            <div class='stat-top'><span class='stat-label'>Tỷ lệ đạt dung sai</span></div>
+            <div class='stat-value ${res.withinToleranceAllRuns ? 'trend-up' : 'trend-down'}'>${res.withinToleranceAllRuns ? '100% Đạt' : `${esc(number(res.outOfToleranceCount))} vượt ngưỡng`}</div>
+            <div class='stat-foot'>Lượt đo ngoài dung sai: ${esc(number(res.outOfToleranceCount))}</div>
+          </article>
+          <article class='stat-card'>
+            <div class='stat-top'><span class='stat-label'>Mã băm trạng thái</span></div>
+            <div class='stat-value automotive-digest-value'><code>${esc(res.referenceDigest || '—')}</code></div>
+            <div class='stat-foot'>Chữ ký FNV-1a 64-bit tất định</div>
+          </article>
+          <article class='stat-card'>
+            <div class='stat-top'><span class='stat-label'>Chu kỳ chuẩn</span></div>
+            <div class='stat-value'>${formatIntMetric(res.criticalPathCycleTimeMs)} ms</div>
+            <div class='stat-foot'>Đường găng DAG 18 trạm · 6 phân xưởng</div>
+          </article>
+        </div>
+        ${transitionsHtml}`;
+    } else if (blueprint) {
+      kpiHtml = `<div class='automotive-blueprint-meta'>
+        <span>Quy trình: <strong>${esc(blueprint.nameVi || blueprint.pipelineId || 'automotive_factory_v1')}</strong></span>
+        <span>Quy mô: <strong>${esc(String(orderedStations.length))} trạm · ${esc(String(shopCount || 6))} phân xưởng</strong></span>
+        <span>Chu kỳ đường găng chuẩn: <strong>${formatIntMetric(criticalCycleMs)} ms</strong></span>
+      </div>`;
+    }
+
+    const stationRowsHtml = orderedStations.map(function (station) {
+      const summary = summaryById.get(station.stationId) || (res && !blueprint ? station : null);
+      const waveVal = station.wave !== undefined ? station.wave : (summary ? summary.wave : 0);
+      const shopLabel = station.shopName || (summary && summary.shopName) || station.shopId || '—';
+      const shopCode = station.shopId && station.shopName && station.shopId !== station.shopName ? station.shopId : '';
+      const deps = Array.isArray(station.dependsOn) ? station.dependsOn : (summary && Array.isArray(summary.dependsOn) ? summary.dependsOn : []);
+      const depsHtml = deps.length > 0
+        ? deps.map(function (dep) { return `<code>${esc(dep)}</code>`; }).join(' ')
+        : `<span class='muted'>Đầu nguồn</span>`;
+      const unitText = station.unit || (summary && summary.unit) || '';
+      const targetVal = station.targetValue !== undefined ? station.targetValue : (summary ? summary.targetValue : null);
+      const minAcc = station.minAcceptable !== undefined ? station.minAcceptable : (summary ? summary.minAcceptable : null);
+      const maxAcc = station.maxAcceptable !== undefined ? station.maxAcceptable : (summary ? summary.maxAcceptable : null);
+      const cycleMs = station.cycleTimeMs !== undefined ? station.cycleTimeMs : (summary ? summary.cycleTimeMs : null);
+      const metricName = station.metricName || (summary && summary.metricName) || '';
+
+      let measuredCell = `<span class='muted'>Chưa chạy</span>`;
+      let errorCell = `<span class='muted'>—</span>`;
+      let statusBadge = `<span class='badge badge-neutral'><i class='badge-dot'></i>Sẵn sàng</span>`;
+
+      if (summary) {
+        const execCount = Number(summary.executions) || 0;
+        if (execCount > 0 && summary.lastMeasured !== null && summary.lastMeasured !== undefined) {
+          measuredCell = `<strong>${formatIntMetric(summary.lastMeasured)}${unitText ? ` ${esc(unitText)}` : ''}</strong><small class='table-secondary'>Cực trị: ${formatIntMetric(summary.minMeasured)} .. ${formatIntMetric(summary.maxMeasured)} (${esc(number(execCount))} lượt)</small>`;
+          errorCell = `<strong>${formatIntMetric(summary.maxAbsError)}</strong><small class='table-secondary'>Bước bù PI: ${formatIntMetric(summary.maxCorrectionSteps)}</small>`;
+        } else {
+          measuredCell = `<span class='muted'>0 lượt thực thi</span>`;
+          errorCell = `<span class='muted'>—</span>`;
+        }
+
+        if (summary.status === 'passed') {
+          statusBadge = `<span class='badge badge-success'><i class='badge-dot'></i>Đạt chuẩn (passed)</span>`;
+        } else if (summary.status === 'aborted') {
+          statusBadge = `<span class='badge badge-danger'><i class='badge-dot'></i>Dừng an toàn (aborted)</span>`;
+        } else if (summary.status === 'skipped') {
+          statusBadge = `<span class='badge badge-warning'><i class='badge-dot'></i>Bỏ qua (skipped)</span>`;
+        } else if (summary.status) {
+          statusBadge = `<span class='badge badge-neutral'><i class='badge-dot'></i>${esc(summary.status)}</span>`;
+        }
+      }
+
+      return `<tr>
+        <td><span class='badge badge-neutral'>Wave ${esc(String(waveVal))}</span></td>
+        <td><strong>${esc(shopLabel)}</strong>${shopCode ? `<small class='table-secondary'><code>${esc(shopCode)}</code></small>` : ''}</td>
+        <td><code>${esc(station.stationId || '—')}</code> <strong style='margin-left:4px'>${esc(station.nameVi || '—')}</strong><small class='table-secondary'>${esc(metricName)}${cycleMs !== null && cycleMs !== undefined ? ` · ${formatIntMetric(cycleMs)} ms` : ''}</small></td>
+        <td>${depsHtml}</td>
+        <td><strong>${formatIntMetric(targetVal)}${unitText ? ` ${esc(unitText)}` : ''}</strong><small class='table-secondary'>[${formatIntMetric(minAcc)} .. ${formatIntMetric(maxAcc)}]${unitText ? ` ${esc(unitText)}` : ''}</small></td>
+        <td>${measuredCell}</td>
+        <td>${errorCell}</td>
+        <td>${statusBadge}</td>
+      </tr>`;
+    }).join('');
+
+    return `<section class='panel automotive-panel' style='padding:20px;margin-bottom:18px'>
+      <div class='panel-header' style='padding:0 0 14px'>
+        <div>
+          <h2>Điều phối Dây chuyền Sản xuất Ô tô (18 Trạm · 6 Phân xưởng)</h2>
+          <p>Điều phối song song theo đồ thị phụ thuộc DAG, máy trạng thái PackML và khóa liên động an toàn AoLinks.</p>
+        </div>
+        <span class='badge badge-info'><i class='badge-dot'></i>${esc(String(orderedStations.length || 18))} trạm · ${esc(String(shopCount || 6))} phân xưởng</span>
+      </div>
+      <form id='automotive-orchestrator-form' data-form='automotive-orchestrator' class='automotive-controls-form'>
+        <div class='automotive-controls-grid'>
+          <div class='form-field'>
+            <label class='input-label' for='automotive-runs'>Số lượng xe sản xuất liên tiếp (N)</label>
+            <div class='select-wrap'>
+              <select class='input' id='automotive-runs' name='runs'>${runOptions}</select>
+            </div>
+          </div>
+          <div class='form-field'>
+            <label class='input-label' for='automotive-mode'>Chế độ điều khiển</label>
+            <div class='select-wrap'>
+              <select class='input' id='automotive-mode' name='mode'>
+                <option value='zero_drift' ${!isToleranceMode ? 'selected' : ''}>Sai số lặp lại = 0 tuyệt đối (Zero-Drift)</option>
+                <option value='tolerance_controlled' ${isToleranceMode ? 'selected' : ''}>Bù nhiễu vòng kín trong dung sai (Closed-Loop Tolerance)</option>
+              </select>
+            </div>
+          </div>
+          <div class='form-field'>
+            <label class='input-label' for='automotive-fault-drill'>Diễn tập lỗi an toàn</label>
+            <div class='select-wrap'>
+              <select class='input' id='automotive-fault-drill' name='faultDrill'>${faultOptions}</select>
+            </div>
+          </div>
+        </div>
+        <div id='automotive-tolerance-fields' class='automotive-tolerance-grid' ${isToleranceMode ? '' : 'hidden'}>
+          <div class='form-field'>
+            <label class='input-label' for='automotive-disturbance'>Mức nhiễu giả lập (0–100)</label>
+            <input class='input' id='automotive-disturbance' name='disturbanceLevel' type='number' min='0' max='100' step='1' value='${esc(String(cfg.disturbanceLevel))}' ${isToleranceMode ? '' : 'disabled'}/>
+          </div>
+          <div class='form-field'>
+            <label class='input-label' for='automotive-seed'>Hạt giống giả lập (Seed)</label>
+            <input class='input' id='automotive-seed' name='seed' type='number' min='0' step='1' value='${esc(String(cfg.seed))}' ${isToleranceMode ? '' : 'disabled'}/>
+          </div>
+        </div>
+        <div class='automotive-submit-row'>
+          <span class='muted'>Dữ liệu chạy điều phối được lưu vào <code>automation_runs</code> theo cửa hàng (RLS).</span>
+          <button class='btn btn-primary' type='submit' ${automationState.automotiveRunning ? 'disabled' : ''}>
+            ${automationState.automotiveRunning ? 'Đang điều phối dây chuyền…' : 'Bấm nút Khởi động Sản xuất Ô tô'}
+          </button>
+        </div>
+      </form>
+      ${alertHtml}
+      ${kpiHtml}
+      <div class='table-wrap' style='margin-top:16px'>
+        <table class='data-table'>
+          <thead>
+            <tr>
+              <th>Nhịp sóng</th>
+              <th>Phân xưởng</th>
+              <th>Mã & Tên trạm</th>
+              <th>Phụ thuộc</th>
+              <th>Mục tiêu & Dung sai</th>
+              <th>Giá trị đo / Cực trị</th>
+              <th>Sai số / Bước hiệu chỉnh</th>
+              <th>Trạng thái</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${stationRowsHtml || `<tr><td colspan='8'><div class='empty-state'><strong>${automationState.loading ? 'Đang tải sơ đồ 18 trạm…' : 'Chưa có dữ liệu trạm điều phối'}</strong><span>Kiểm tra kết nối AoLinks và nhấn Làm mới để tải blueprint.</span></div></td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </section>`;
+  }
+
   function renderAutomation() {
     if (!canAccessRoute('automation') || !['owner', 'manager'].includes(store.role)) {
       return `<section class='panel locked-page'>
@@ -2589,22 +3006,28 @@
       </section>`;
     }
 
-    const engine = automationState.engine || { status: 'healthy', mode: 'n-api' };
-    const engineStatusBadge = engine.status === 'healthy' || engine.status === 'online'
+    const engine = automationState.engine || { status: 'ready', mode: 'n-api' };
+    const isEngineHealthy = engine.status === 'ready' || engine.status === 'healthy' || engine.status === 'online';
+    const engineStatusBadge = isEngineHealthy
       ? `<span class='badge badge-success'><i class='badge-dot'></i>Đang hoạt động</span>`
       : `<span class='badge badge-warning'><i class='badge-dot'></i>${esc(engine.status || 'Chưa sẵn sàng')}</span>`;
-    const modeLabel = engine.mode === 'daemon' ? 'AoLinks Daemon (Port 7100)' : 'Rust Native Engine (N-API)';
+    const isDaemonMode = engine.mode === 'daemon' || engine.transport === 'daemon';
+    const modeLabel = isDaemonMode ? 'AoLinks Daemon (Port 7100)' : 'Rust Native Engine (N-API)';
 
     const firstDriverId = (automationState.devices[0] && (automationState.devices[0].id || automationState.devices[0].driverId)) || 'sim-warehouse-01';
     const isEStopActive = automationState.devices.some(function (d) {
-      return d.tags && (d.tags.e_stop_active === true || d.tags.emergency_stop === true);
+      const tags = d.tags || {};
+      return d.status === 'emergency_stopped'
+        || readDeviceTagValue(tags['safety.estop_active']) === true
+        || readDeviceTagValue(tags.e_stop_active) === true
+        || readDeviceTagValue(tags.emergency_stop) === true;
     });
 
     const engineBanner = `<div class='automation-engine-card'>
       <div class='automation-engine-info'>
         <div class='automation-engine-icon' style='${isEStopActive ? 'background:#ae503c' : ''}'>${icon(isEStopActive ? 'alert' : 'spark', 20)}</div>
         <div class='automation-engine-copy'>
-          <strong>Hệ thống tự động hóa AoLinks · ${modeLabel}</strong>
+          <strong>Hệ thống tự động hóa AoLinks · ${esc(modeLabel)}</strong>
           <small>${isEStopActive ? '⚠️ CẢNH BÁO: Nút dừng khẩn cấp (E-Stop) đang kích hoạt!' : 'Tầng thiết bị và lõi thực thi quy trình hoạt động độc lập với Slink host.'}</small>
         </div>
       </div>
@@ -2617,25 +3040,33 @@
       </div>
     </div>`;
 
+    const orchestratorSection = renderAutomotiveOrchestratorSection(isEStopActive);
+
     const deviceCards = automationState.devices.map(function (device) {
       const devId = device.id || device.driverId || 'device';
       const devProto = device.protocol || 'TwinSimulator';
       const devStatus = device.status || 'ready';
-      const statusBadge = devStatus === 'online' || devStatus === 'ready' || devStatus === 'running'
+      const statusBadge = ['online', 'ready', 'running', 'connected'].includes(devStatus)
         ? `<span class='badge badge-success'><i class='badge-dot'></i>${esc(devStatus)}</span>`
-        : devStatus === 'fault'
-        ? `<span class='badge badge-danger'><i class='badge-dot'></i>Lỗi</span>`
+        : ['fault', 'emergency_stopped', 'error'].includes(devStatus)
+        ? `<span class='badge badge-danger'><i class='badge-dot'></i>${devStatus === 'emergency_stopped' ? 'Dừng khẩn cấp' : 'Lỗi'}</span>`
         : `<span class='badge badge-neutral'><i class='badge-dot'></i>${esc(devStatus)}</span>`;
 
       const tags = device.tags || {};
       const tagEntries = Object.entries(tags);
       const tagsHtml = tagEntries.length > 0
         ? `<div class='automation-tags'>${tagEntries.map(function (pair) {
-            return `<span class='automation-tag'><span>${esc(pair[0])}:</span> <strong>${esc(String(pair[1]))}</strong></span>`;
+            const rawVal = readDeviceTagValue(pair[1]);
+            const displayVal = rawVal === null || rawVal === undefined ? '' : (typeof rawVal === 'object' ? JSON.stringify(rawVal) : String(rawVal));
+            return `<span class='automation-tag'><span>${esc(pair[0])}:</span> <strong>${esc(displayVal)}</strong></span>`;
           }).join('')}</div>`
         : `<div class='automation-tags'><span class='muted' style='font-size:10px'>Chưa có thông số telemetry</span></div>`;
 
-      const isConveyorRunning = Boolean(tags.conveyor_running || tags.running);
+      const isConveyorRunning = Boolean(
+        readDeviceTagValue(tags['conveyor.power'])
+        || readDeviceTagValue(tags.conveyor_running)
+        || readDeviceTagValue(tags.running)
+      );
       return `<article class='automation-device-card'>
         <div class='automation-device-head'>
           <div class='automation-device-meta'>
@@ -2648,7 +3079,7 @@
         <div class='automation-cmd-bar'>
           ${isConveyorRunning
             ? `<button class='btn btn-secondary' data-action='device-cmd' data-device='${esc(devId)}' data-cmd='stop_conveyor'>Dừng băng chuyền</button>`
-            : `<button class='btn btn-secondary' data-action='device-cmd' data-device='${esc(devId)}' data-cmd='start_conveyor' data-params='{"speed":1.0}'>Chạy băng chuyền</button>`
+            : `<button class='btn btn-secondary' data-action='device-cmd' data-device='${esc(devId)}' data-cmd='start_conveyor' data-params='{"speed_rpm":60}'>Chạy băng chuyền</button>`
           }
           <button class='btn btn-secondary' data-action='device-cmd' data-device='${esc(devId)}' data-cmd='divert_package' data-params='{"lane":1}'>Gạt Làn 1</button>
           <button class='btn btn-secondary' data-action='device-cmd' data-device='${esc(devId)}' data-cmd='divert_package' data-params='{"lane":2}'>Gạt Làn 2</button>
@@ -2666,7 +3097,7 @@
           <h2>Thiết bị & Cảm biến phần cứng</h2>
           <p>Danh sách thiết bị kết nối thời gian thực qua AoLinks DriverManager.</p>
         </div>
-        <span class='badge badge-info'><i class='badge-dot'></i>${automationState.devices.length} thiết bị</span>
+        <span class='badge badge-info'><i class='badge-dot'></i>${esc(String(automationState.devices.length))} thiết bị</span>
       </div>
       ${automationState.loading ? `<div class='empty-state'><strong>Đang tải thiết bị…</strong></div>` : deviceCards ? `<div class='automation-device-grid'>${deviceCards}</div>` : `<div class='empty-state'><strong>Chưa có thiết bị nào kết nối</strong><span>Khởi chạy AoLinks Daemon hoặc kiểm tra cấu hình thiết bị mô phỏng.</span></div>`}
     </section>`;
@@ -2689,7 +3120,7 @@
           <div class='dry-run-result-head'>
             <div>
               <strong>Kết quả mô phỏng (Run ID: ${esc(res.runId || 'N/A')})</strong>
-              <small style='display:block;color:#6b7c72'>Chế độ: dry_run · Tác dụng phụ: ${res.sideEffects ? 'Không có' : 'Không có (An toàn)'}</small>
+              <small style='display:block;color:#6b7c72'>Chế độ: dry_run · Tác dụng phụ: ${res.sideEffects ? 'Có' : 'Không có (An toàn)'}</small>
             </div>
             <span class='badge ${isMatched ? 'badge-success' : 'badge-neutral'}'><i class='badge-dot'></i>${isMatched ? 'Đã khớp quy trình (Matched)' : 'Không khớp điều kiện (Not matched)'}</span>
           </div>
@@ -2726,15 +3157,18 @@
 
     const runRows = (automationState.runs || []).map(function (run) {
       const isMatched = run.status === 'matched';
+      const isAutomotive = (run.workflow_id || run.workflowId) === 'automotive_factory_v1'
+        || (run.result && run.result.pipelineId === 'automotive_factory_v1');
       const statusBadge = isMatched
-        ? `<span class='badge badge-success'><i class='badge-dot'></i>Đã khớp</span>`
-        : `<span class='badge badge-neutral'><i class='badge-dot'></i>${esc(run.status || 'not_matched')}</span>`;
+        ? `<span class='badge badge-success'><i class='badge-dot'></i>${isAutomotive ? 'Hoàn tất (Complete)' : 'Đã khớp'}</span>`
+        : `<span class='badge ${isAutomotive ? 'badge-danger' : 'badge-neutral'}'><i class='badge-dot'></i>${isAutomotive ? 'Dừng an toàn (Aborted)' : esc(run.status || 'not_matched')}</span>`;
+      const modeDetail = run.result && run.result.mode ? ` · ${esc(run.result.mode)}` : '';
       return `<tr>
-        <td>${humanDate(run.created_at || run.createdAt, true)}</td>
+        <td>${esc(humanDate(run.created_at || run.createdAt, true))}</td>
         <td><code>${esc(run.workflow_id || run.workflowId || '—')}</code></td>
         <td><strong>${esc(run.workflow_name || run.workflowName || '—')}</strong></td>
         <td>${esc(run.event_type || run.eventType || '—')}</td>
-        <td><span class='badge badge-info'>${esc(run.mode || 'dry_run')}</span></td>
+        <td><span class='badge badge-info'>${esc(run.mode || 'dry_run')}${modeDetail}</span></td>
         <td>${statusBadge}</td>
       </tr>`;
     }).join('');
@@ -2772,6 +3206,7 @@
     return pageHeading('Tự động hóa', 'Bảng điều khiển trạng thái thiết bị và kích hoạt quy trình tự động AoLinks.', `<button class='btn btn-secondary' data-action='reload-automation'>${icon('clock', 15)} Làm mới</button>`) +
       engineBanner +
       (automationState.error ? `<div class='auth-message error' role='alert' style='margin-bottom:16px'>${esc(automationState.error)}</div>` : '') +
+      orchestratorSection +
       devicesSection +
       dryRunSection +
       runsSection +
@@ -6942,6 +7377,7 @@
   });
 
   document.addEventListener('input', function (event) {
+    if (event.target.closest('#automotive-orchestrator-form')) { syncAutomotiveConfigFromForm(event.target.form); return; }
     if (event.target.matches('[data-tender-amount]')) { updateCheckoutTenderSummary(event.target.form); return; }
     if (event.target.matches('[data-purchase-quantity],[data-purchase-cost]')) { updateReceivePurchaseTotal(event.target.form); return; }
     if (event.target.matches('[data-order-quantity],[data-order-cost]')) { updatePurchaseOrderTotal(event.target.form); return; }
@@ -7128,6 +7564,10 @@
   });
 
   document.addEventListener('change', function (event) {
+    if (event.target.closest('#automotive-orchestrator-form')) {
+      syncAutomotiveConfigFromForm(event.target.form);
+      return;
+    }
     if (event.target.id === 'channel-order-profile-id') {
       const search = document.getElementById('channel-order-mapping-search');
       if (search) search.value = '';
@@ -7471,6 +7911,21 @@
       const filters = { from: String(data.get('from') || ''), to: String(data.get('to') || ''), q: String(data.get('q') || '').trim().slice(0, 100) };
       if (filters.from && filters.to && filters.from > filters.to) return toast('Khoảng ngày chưa hợp lệ', 'Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.', 'error');
       loadAuditEvents(filters, 0);
+    }
+    else if (type === 'automotive-orchestrator') {
+      const data = new FormData(form);
+      const mode = data.get('mode') === 'tolerance_controlled' ? 'tolerance_controlled' : 'zero_drift';
+      const seedEl = document.getElementById('automotive-seed');
+      const distEl = document.getElementById('automotive-disturbance');
+      const seedRaw = seedEl ? String(seedEl.value).trim() : String(automationState.automotiveConfig.seed ?? 42);
+      const distRaw = distEl ? String(distEl.value).trim() : String(automationState.automotiveConfig.disturbanceLevel ?? 25);
+      submitAutomotiveRun({
+        runs: Number(data.get('runs')),
+        mode: mode,
+        seed: mode === 'tolerance_controlled' ? (seedRaw === '' ? NaN : Number(seedRaw)) : (Number.isInteger(Number(automationState.automotiveConfig.seed)) ? Number(automationState.automotiveConfig.seed) : 42),
+        disturbanceLevel: mode === 'tolerance_controlled' ? (distRaw === '' ? NaN : Number(distRaw)) : 0,
+        faultDrill: String(data.get('faultDrill') || 'none'),
+      });
     }
     else if (type === 'automation-dry-run') {
       const data = new FormData(form);
