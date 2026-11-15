@@ -2469,7 +2469,7 @@
         name: 'Kiểm tra trọng lượng đơn hàng',
         trigger: { type: 'scale.weight_stable' },
         conditions: [{ path: 'data.weight_grams', operator: 'greater_than', value: 500 }],
-        actions: [{ id: 'run-conveyor', type: 'device.command', config: { driverId: 'sim-warehouse-01', command: 'start_conveyor', params: { speed: 1.0 } } }]
+        actions: [{ id: 'run-conveyor', type: 'device.command', config: { driverId: 'sim-warehouse-01', command: 'start_conveyor', params: { speed_rpm: 60 } } }]
       },
       event: {
         type: 'scale.weight_stable',
@@ -2829,6 +2829,17 @@
           </details>`
         : '';
 
+      const outOfTolCount = Number(res.outOfToleranceCount) || 0;
+      const toleranceCardClass = res.withinToleranceAllRuns ? 'trend-up' : 'trend-down';
+      const toleranceCardValue = res.withinToleranceAllRuns
+        ? '100% Đạt'
+        : (outOfTolCount === 0 ? 'Dừng trước hoàn tất' : `${esc(number(outOfTolCount))} vượt ngưỡng`);
+      const toleranceCardFoot = !res.withinToleranceAllRuns && outOfTolCount === 0
+        ? (res.abortedAtStation
+          ? `Ngắt giữa chu kỳ tại trạm ${esc(res.abortedAtStation)} · ${esc(number(outOfTolCount))} vượt ngưỡng`
+          : `Chưa hoàn tất toàn bộ lô · ${esc(number(outOfTolCount))} vượt ngưỡng`)
+        : `Lượt đo ngoài dung sai: ${esc(number(outOfTolCount))}`;
+
       kpiHtml = `${abortBanner}
         <div class='automotive-kpi-grid'>
           <article class='stat-card'>
@@ -2848,8 +2859,8 @@
           </article>
           <article class='stat-card'>
             <div class='stat-top'><span class='stat-label'>Tỷ lệ đạt dung sai</span></div>
-            <div class='stat-value ${res.withinToleranceAllRuns ? 'trend-up' : 'trend-down'}'>${res.withinToleranceAllRuns ? '100% Đạt' : `${esc(number(res.outOfToleranceCount))} vượt ngưỡng`}</div>
-            <div class='stat-foot'>Lượt đo ngoài dung sai: ${esc(number(res.outOfToleranceCount))}</div>
+            <div class='stat-value ${toleranceCardClass}'>${toleranceCardValue}</div>
+            <div class='stat-foot'>${toleranceCardFoot}</div>
           </article>
           <article class='stat-card'>
             <div class='stat-top'><span class='stat-label'>Mã băm trạng thái</span></div>
@@ -2896,6 +2907,12 @@
         if (execCount > 0 && summary.lastMeasured !== null && summary.lastMeasured !== undefined) {
           measuredCell = `<strong>${formatIntMetric(summary.lastMeasured)}${unitText ? ` ${esc(unitText)}` : ''}</strong><small class='table-secondary'>Cực trị: ${formatIntMetric(summary.minMeasured)} .. ${formatIntMetric(summary.maxMeasured)} (${esc(number(execCount))} lượt)</small>`;
           errorCell = `<strong>${formatIntMetric(summary.maxAbsError)}</strong><small class='table-secondary'>Bước bù PI: ${formatIntMetric(summary.maxCorrectionSteps)}</small>`;
+        } else if (execCount > 0) {
+          const haltLabel = summary.status === 'aborted' ? 'Ngắt E-Stop' : 'Đã dừng';
+          measuredCell = `<strong class='trend-down'>${haltLabel} (${esc(number(execCount))} lượt)</strong><small class='table-secondary'>Chưa hoàn tất phép đo</small>`;
+          errorCell = summary.maxAbsError !== null && summary.maxAbsError !== undefined
+            ? `<strong>${formatIntMetric(summary.maxAbsError)}</strong><small class='table-secondary'>Bước bù PI: ${formatIntMetric(summary.maxCorrectionSteps)}</small>`
+            : `<span class='muted'>—</span>`;
         } else {
           measuredCell = `<span class='muted'>0 lượt thực thi</span>`;
           errorCell = `<span class='muted'>—</span>`;
