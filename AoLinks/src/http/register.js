@@ -555,6 +555,7 @@ function registerAoLinksRoutes(app, {
         'Cần driverId hợp lệ và action là "connect" hoặc "disconnect".',
       );
     }
+    const idempotencyKey = extractIdempotencyKey(request);
     const reqId = randomUUID();
     const commandName = action === 'connect' ? 'driver.connect' : 'driver.disconnect';
 
@@ -569,6 +570,7 @@ function registerAoLinksRoutes(app, {
     const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
       version: 1,
       id: reqId,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
       kind: 'command',
       name: commandName,
       payload: { driverId },
@@ -579,16 +581,21 @@ function registerAoLinksRoutes(app, {
       || !response?.payload) {
       throw new Error('AoLinks engine returned an invalid connection response.');
     }
+    const replayed = Boolean(response.idempotency?.replayed);
+    const effectiveId = replayed && response.id ? response.id : reqId;
     await recordRunLog({
-      runId: reqId,
+      runId: effectiveId,
       workflowId: commandName,
-      status: String(response.payload.status || action),
+      status: replayed ? 'replayed' : String(response.payload.status || action),
       mode: 'commissioning',
       storeId,
       actorUserId: auth.userId,
       occurredAt: new Date().toISOString(),
     });
-    return reply.code(200).send(response.payload);
+    return reply.code(200).send({
+      ...response.payload,
+      ...(response.idempotency ? { idempotency: response.idempotency } : {}),
+    });
   });
 
   // 10. Direct Device Tag Read & Write Endpoints
@@ -957,6 +964,464 @@ function registerAoLinksRoutes(app, {
     };
 
     await pumpOnce();
+  });
+
+  // 13. Statistical Process Control (SPC / Six-Sigma Cp & Cpk) + Edge Predictive Drift Endpoint
+  app.post('/api/stores/:storeId/aolinks/analytics/spc', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    verifyCsrf(request, env);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+    const body = request.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new HostApiError(400, 'validation_error', 'Dữ liệu SPC phải là đối tượng JSON.');
+    }
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được phân tích SPC/Cpk dây chuyền.',
+    );
+
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: randomUUID(),
+      kind: 'command',
+      name: 'analytics.evaluate_spc',
+      payload: body,
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'analytics.evaluate_spc.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid analytics.evaluate_spc response.');
+    }
+    return reply.code(200).send(response.payload);
+  });
+
+  // 14. ISA-95 Unified Namespace (UNS) & Birth Certificate Endpoints
+  app.get('/api/stores/:storeId/aolinks/uns', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được xem Unified Namespace.',
+    );
+
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: randomUUID(),
+      kind: 'query',
+      name: 'uns.list',
+      payload: {},
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'uns.list.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid uns.list response.');
+    }
+    return reply.code(200).send(response.payload);
+  });
+
+  app.post('/api/stores/:storeId/aolinks/uns/bind', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    verifyCsrf(request, env);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+    const body = request.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new HostApiError(400, 'validation_error', 'Cấu hình ánh xạ UNS phải là đối tượng JSON.');
+    }
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được ánh xạ tag vào Unified Namespace.',
+    );
+
+    const idempotencyKey = extractIdempotencyKey(request);
+    const reqId = randomUUID();
+    const bindingSpec = { ...body };
+    delete bindingSpec.idempotencyKey;
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: reqId,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+      kind: 'command',
+      name: 'uns.bind_tag',
+      payload: bindingSpec,
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'uns.bind_tag.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid uns.bind_tag response.');
+    }
+    const replayed = Boolean(response.idempotency?.replayed);
+    const effectiveId = replayed && response.id ? response.id : reqId;
+    await recordRunLog({
+      runId: effectiveId,
+      workflowId: 'uns.bind_tag',
+      status: replayed ? 'replayed' : 'bound',
+      mode: 'commissioning',
+      storeId,
+      actorUserId: auth.userId,
+      occurredAt: new Date().toISOString(),
+    });
+    return reply.code(replayed ? 200 : 201).send({
+      binding: response.payload,
+      ...(response.idempotency ? { idempotency: response.idempotency } : {}),
+    });
+  });
+
+  // 15. Edge RBE Deadband Tag Historian Endpoints
+  app.get('/api/stores/:storeId/aolinks/historian', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+    const sinceSeq = parseNonNegativeSafeInt(request.query?.sinceSeq, 0, {
+      min: 0,
+      max: Number.MAX_SAFE_INTEGER,
+      label: 'sinceSeq',
+    });
+    const limit = parseNonNegativeSafeInt(request.query?.limit, 100, {
+      min: 1,
+      max: 500,
+      label: 'limit',
+    });
+    const unsPath = typeof request.query?.unsPath === 'string' && request.query.unsPath.trim()
+      ? request.query.unsPath.trim()
+      : undefined;
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được truy vấn dữ liệu Historian.',
+    );
+
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: randomUUID(),
+      kind: 'query',
+      name: 'historian.query',
+      payload: { ...(unsPath ? { unsPath } : {}), sinceSeq, limit },
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'historian.query.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid historian.query response.');
+    }
+    return reply.code(200).send(response.payload);
+  });
+
+  app.post('/api/stores/:storeId/aolinks/historian/record', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    verifyCsrf(request, env);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+    const body = request.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new HostApiError(400, 'validation_error', 'Mẫu dữ liệu Historian phải là đối tượng JSON.');
+    }
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được ghi mẫu Historian.',
+    );
+
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: randomUUID(),
+      kind: 'command',
+      name: 'historian.record',
+      payload: body,
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'historian.record.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid historian.record response.');
+    }
+    return reply.code(200).send(response.payload);
+  });
+
+  // 16. ISA-18.2 Industrial Alarm Lifecycle Endpoints
+  app.get('/api/stores/:storeId/aolinks/alarms', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được xem danh sách cảnh báo công nghiệp.',
+    );
+
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: randomUUID(),
+      kind: 'query',
+      name: 'alarm.list',
+      payload: {},
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'alarm.list.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid alarm.list response.');
+    }
+    return reply.code(200).send(response.payload);
+  });
+
+  app.post('/api/stores/:storeId/aolinks/alarms/:alarmId/ack', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    verifyCsrf(request, env);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+    const alarmId = String(request.params.alarmId || '').trim();
+    if (!alarmId) {
+      throw new HostApiError(400, 'validation_error', 'Mã cảnh báo không hợp lệ.');
+    }
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được xác nhận (ACK) cảnh báo.',
+    );
+
+    const idempotencyKey = extractIdempotencyKey(request);
+    const reqId = randomUUID();
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: reqId,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+      kind: 'command',
+      name: 'alarm.acknowledge',
+      payload: { id: alarmId, actor: auth.userId },
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'alarm.acknowledge.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid alarm.acknowledge response.');
+    }
+    const replayed = Boolean(response.idempotency?.replayed);
+    const effectiveId = replayed && response.id ? response.id : reqId;
+    await recordRunLog({
+      runId: effectiveId,
+      workflowId: `alarm:${alarmId}`,
+      status: replayed ? 'replayed' : String(response.payload.state || 'acked'),
+      mode: 'alarm_ops',
+      storeId,
+      actorUserId: auth.userId,
+      occurredAt: new Date().toISOString(),
+    });
+    return reply.code(200).send({
+      alarm: response.payload,
+      ...(response.idempotency ? { idempotency: response.idempotency } : {}),
+    });
+  });
+
+  app.post('/api/stores/:storeId/aolinks/alarms/:alarmId/shelve', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    verifyCsrf(request, env);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+    const alarmId = String(request.params.alarmId || '').trim();
+    if (!alarmId) {
+      throw new HostApiError(400, 'validation_error', 'Mã cảnh báo không hợp lệ.');
+    }
+    const durationSec = parseNonNegativeSafeInt(request.body?.durationSec, 900, {
+      min: 60,
+      max: 86_400,
+      label: 'durationSec',
+    });
+    const idempotencyKey = extractIdempotencyKey(request);
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được tạm hoãn (Shelve) cảnh báo.',
+    );
+
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: randomUUID(),
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+      kind: 'command',
+      name: 'alarm.shelve',
+      payload: { id: alarmId, actor: auth.userId, durationSec },
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'alarm.shelve.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid alarm.shelve response.');
+    }
+    return reply.code(200).send({
+      alarm: response.payload,
+      ...(response.idempotency ? { idempotency: response.idempotency } : {}),
+    });
+  });
+
+  // 17. Edge Store-and-Forward (SnF) Buffer Peek & Flush Ack Endpoints
+  app.get('/api/stores/:storeId/aolinks/snf', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+    const limit = parseNonNegativeSafeInt(request.query?.limit, 100, {
+      min: 1,
+      max: 200,
+      label: 'limit',
+    });
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được xem hàng đợi Store-and-Forward.',
+    );
+
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: randomUUID(),
+      kind: 'query',
+      name: 'snf.peek',
+      payload: { limit },
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'snf.peek.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid snf.peek response.');
+    }
+    return reply.code(200).send(response.payload);
+  });
+
+  app.post('/api/stores/:storeId/aolinks/snf/ack', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    verifyCsrf(request, env);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+    const upToSeq = parseNonNegativeSafeInt(request.body?.upToSeq, undefined, {
+      min: 0,
+      max: Number.MAX_SAFE_INTEGER,
+      label: 'upToSeq',
+    });
+    if (upToSeq === undefined) {
+      throw new HostApiError(400, 'invalid_parameter', 'Thiếu upToSeq hợp lệ.');
+    }
+
+    const idempotencyKey = extractIdempotencyKey(request);
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được xác nhận giải phóng bộ đệm Store-and-Forward.',
+    );
+
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: randomUUID(),
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+      kind: 'command',
+      name: 'snf.ack',
+      payload: { upToSeq },
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'snf.ack.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid snf.ack response.');
+    }
+    return reply.code(200).send({
+      ...response.payload,
+      ...(response.idempotency ? { idempotency: response.idempotency } : {}),
+    });
+  });
+
+  // 18. Read-Only Main Dashboard Overview Endpoint (Zero Physical Actuation)
+  app.get('/api/stores/:storeId/aolinks/overview', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được xem tổng quan tự động hóa.',
+    );
+
+    const overviewEnvelope = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: randomUUID(),
+      kind: 'query',
+      name: 'engine.overview',
+      payload: {},
+    });
+    if (overviewEnvelope?.version !== 1
+      || overviewEnvelope?.kind !== 'result'
+      || overviewEnvelope?.name !== 'engine.overview.result'
+      || !overviewEnvelope?.payload) {
+      throw new Error('AoLinks engine returned an invalid engine.overview response.');
+    }
+
+    const recentRuns = await runWithStore(pool, auth.userId, storeId, async (client, membership) => {
+      assertManagementRole(membership, 'Chỉ chủ cửa hàng hoặc quản lý được xem tổng quan tự động hóa.');
+      try {
+        const res = await client.query(
+          `SELECT id, workflow_id, workflow_name, event_type, status, created_at
+           FROM automation_runs
+           WHERE store_id = $1
+           ORDER BY created_at DESC
+           LIMIT 5`,
+          [storeId],
+        );
+        return res?.rows || [];
+      } catch (err) {
+        if (err?.code === '42P01' || String(err?.message || '').includes('does not exist')) {
+          return [];
+        }
+        throw err;
+      }
+    });
+
+    const payload = overviewEnvelope.payload;
+    return reply.code(200).send({
+      ...payload,
+      engine: {
+        ...(payload.engine || { status: 'ready', executionMode: 'dry_run' }),
+        transport: resolveTransport(env),
+      },
+      recentRuns,
+    });
   });
 }
 

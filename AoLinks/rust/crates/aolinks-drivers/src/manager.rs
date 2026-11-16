@@ -1,5 +1,9 @@
 use crate::modbus::{ModbusTcpConfig, ModbusTcpDriver, ModbusTransportMode};
 use crate::mqtt::{MqttDriver, MqttDriverConfig, MqttTransportMode, valid_mqtt_topic_prefix};
+use crate::opcua::{
+    OpcUaConfig, OpcUaDriver, OpcUaNodeDefinition, OpcUaSecurityPolicy, OpcUaTransportMode,
+    valid_opcua_node_id,
+};
 use crate::rules::{AutomationRule, RuleRegistry, make_rule_event};
 use crate::serial::{SerialDeviceProfile, SerialDriver, SerialPortConfig, valid_serial_port_name};
 use crate::simulator::DigitalTwinSimulator;
@@ -7,6 +11,7 @@ use crate::types::{
     DeviceDriver, DeviceEvent, DriverError, DriverStatus, MAX_DYNAMIC_TAGS, TagValue,
     is_safety_tag, valid_tag_key,
 };
+use crate::uns_historian::{TelemetryPlatform, tag_value_to_milli};
 use crate::wal::{IdempotencyLedger, RecordedEvent, WalRecord, WalStore};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -125,6 +130,7 @@ pub fn valid_network_host(host: &str) -> bool {
 pub struct DriverManager {
     drivers: BTreeMap<String, Box<dyn DeviceDriver>>,
     rules: RuleRegistry,
+    telemetry: TelemetryPlatform,
     event_history: VecDeque<RecordedEvent>,
     next_event_seq: u64,
     rule_event_seq: u64,
@@ -143,6 +149,7 @@ impl DriverManager {
         Self {
             drivers: BTreeMap::new(),
             rules: RuleRegistry::new(),
+            telemetry: TelemetryPlatform::new(),
             event_history: VecDeque::new(),
             next_event_seq: 0,
             rule_event_seq: 0,
@@ -199,7 +206,9 @@ impl DriverManager {
     }
 
     pub fn has_custom_drivers(&self) -> bool {
-        self.drivers.keys().any(|id| id != "sim-warehouse-01") || !self.rules.is_empty()
+        self.drivers.keys().any(|id| id != "sim-warehouse-01")
+            || !self.rules.is_empty()
+            || !self.telemetry.is_empty_state()
     }
 
     pub fn upsert_rule(&mut self, spec: &Value) -> Result<AutomationRule, DriverError> {
@@ -212,6 +221,14 @@ impl DriverManager {
 
     pub fn list_rules(&self) -> Vec<AutomationRule> {
         self.rules.list()
+    }
+
+    pub fn telemetry(&self) -> &TelemetryPlatform {
+        &self.telemetry
+    }
+
+    pub fn telemetry_mut(&mut self) -> &mut TelemetryPlatform {
+        &mut self.telemetry
     }
 
     pub fn get_status(&self, driver_id: &str) -> Option<DriverStatus> {
@@ -299,6 +316,7 @@ impl DriverManager {
             "modbus_tcp" => build_modbus_driver(driver_id, obj)?,
             "mqtt" => build_mqtt_driver(driver_id, obj)?,
             "serial" => build_serial_driver(driver_id, obj)?,
+            "opcua" => build_opcua_driver(driver_id, obj)?,
             _ => {
                 return Err(DriverError::invalid_parameter(format!(
                     "Unsupported driver type '{driver_type}'"
@@ -357,7 +375,14 @@ impl DriverManager {
                 format!("Driver '{driver_id}' not found"),
             )
         })?;
-        driver.write_tag(tag, value)
+        driver.write_tag(tag, value)?;
+        if !self.replaying_wal
+            && let Some(val_milli) = tag_value_to_milli(value)
+        {
+            self.telemetry
+                .record_driver_tag_if_bound(driver_id, tag, val_milli, true);
+        }
+        Ok(())
     }
 
     pub fn execute_command(
@@ -372,7 +397,45 @@ impl DriverManager {
                 format!("Driver '{driver_id}' not found"),
             )
         })?;
-        driver.execute_command(command, params)
+        let res = driver.execute_command(command, params)?;
+        let written_node_sample = if !self.replaying_wal && command == "write_node" {
+            res.get("tag").and_then(Value::as_str).and_then(|tag| {
+                driver
+                    .read_tag(tag)
+                    .ok()
+                    .and_then(|val| tag_value_to_milli(&val))
+                    .map(|val_milli| (tag.to_string(), val_milli))
+            })
+        } else {
+            None
+        };
+        if let Some((tag, val_milli)) = written_node_sample {
+            self.telemetry
+                .record_driver_tag_if_bound(driver_id, &tag, val_milli, true);
+        }
+        if matches!(command, "trip_estop" | "open_safety_door") {
+            let title = if command == "trip_estop" {
+                format!("Dừng khẩn cấp (E-Stop) trên {driver_id}")
+            } else {
+                format!("Cửa an toàn mở trên {driver_id}")
+            };
+            let _ = self.telemetry.raise_alarm(&json!({
+                "id": format!("safety:{driver_id}:{command}"),
+                "source": driver_id,
+                "title": title,
+                "priority": "critical",
+                "details": { "command": command },
+            }));
+        } else if command == "reset_estop" {
+            let _ = self
+                .telemetry
+                .clear_alarm(&format!("safety:{driver_id}:trip_estop"));
+        } else if command == "close_safety_door" {
+            let _ = self
+                .telemetry
+                .clear_alarm(&format!("safety:{driver_id}:open_safety_door"));
+        }
+        Ok(res)
     }
 
     fn record_events_into_history(&mut self, events: &[DeviceEvent], record_history: bool) {
@@ -694,6 +757,90 @@ fn build_serial_driver(
     Ok(Box::new(SerialDriver::new(driver_id, cfg)))
 }
 
+fn build_opcua_driver(
+    driver_id: &str,
+    obj: &serde_json::Map<String, Value>,
+) -> Result<Box<dyn DeviceDriver>, DriverError> {
+    let mut cfg = OpcUaConfig::default();
+    if let Some(host_val) = obj.get("host") {
+        let host = host_val
+            .as_str()
+            .map(str::trim)
+            .filter(|h| valid_network_host(h))
+            .ok_or_else(|| DriverError::invalid_parameter("Invalid OPC UA host"))?;
+        cfg.host = host.to_string();
+    } else if !valid_network_host(&cfg.host) {
+        return Err(DriverError::invalid_parameter(
+            "OPC UA registration requires a valid non-loopback 'host'",
+        ));
+    }
+    if let Some(port) = obj.get("port") {
+        let p = port
+            .as_u64()
+            .and_then(|v| u16::try_from(v).ok())
+            .filter(|&p| p > 0)
+            .ok_or_else(|| DriverError::invalid_parameter("OPC UA port outside 1..=65535"))?;
+        cfg.port = p;
+    }
+    if let Some(ns_val) = obj.get("namespaceUri") {
+        let ns = ns_val
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= 160 && !s.chars().any(char::is_control))
+            .ok_or_else(|| DriverError::invalid_parameter("Invalid OPC UA namespaceUri"))?;
+        cfg.namespace_uri = ns.to_string();
+    }
+    if let Some(pol_val) = obj.get("securityPolicy") {
+        let pol = pol_val.as_str().ok_or_else(|| {
+            DriverError::invalid_parameter("OPC UA securityPolicy must be a string")
+        })?;
+        cfg.security_policy = match pol {
+            "none" => OpcUaSecurityPolicy::None,
+            "basic256sha256_sign_and_encrypt" => OpcUaSecurityPolicy::Basic256Sha256SignAndEncrypt,
+            _ => {
+                return Err(DriverError::invalid_parameter(
+                    "Invalid OPC UA securityPolicy",
+                ));
+            }
+        };
+    }
+    if let Some(mode_val) = obj.get("transportMode") {
+        let mode_str = mode_val.as_str().ok_or_else(|| {
+            DriverError::invalid_parameter("OPC UA transportMode must be a string")
+        })?;
+        cfg.transport_mode = match mode_str {
+            "simulated" => OpcUaTransportMode::Simulated,
+            "tcp_live" => OpcUaTransportMode::TcpLive,
+            _ => {
+                return Err(DriverError::invalid_parameter(
+                    "Invalid OPC UA transportMode (expected 'simulated' or 'tcp_live')",
+                ));
+            }
+        };
+    }
+    if let Some(nodes_val) = obj.get("nodes") {
+        let nodes: Vec<OpcUaNodeDefinition> =
+            serde_json::from_value(nodes_val.clone()).map_err(|e| {
+                DriverError::invalid_parameter(format!("Invalid OPC UA nodes definition: {e}"))
+            })?;
+        if nodes.len() > MAX_DYNAMIC_TAGS {
+            return Err(DriverError::invalid_parameter(format!(
+                "OPC UA nodes definition exceeds maximum {MAX_DYNAMIC_TAGS}"
+            )));
+        }
+        for n in &nodes {
+            if is_safety_tag(&n.tag) || !valid_tag_key(&n.tag) || !valid_opcua_node_id(&n.node_id) {
+                return Err(DriverError::interlock_open(format!(
+                    "OPC UA node '{}' ({}) is invalid or reserved for safety interlocks",
+                    n.tag, n.node_id
+                )));
+            }
+        }
+        cfg.nodes = nodes;
+    }
+    Ok(Box::new(OpcUaDriver::new(driver_id, cfg)))
+}
+
 /// Multi-tenant registry isolating device managers, events, idempotency, and WAL per `storeId`.
 pub struct TenantDriverRegistry {
     stores: RwLock<BTreeMap<String, Arc<Mutex<DriverManager>>>>,
@@ -731,13 +878,28 @@ fn should_replay_wal_record(name: &str, payload: &Value) -> bool {
         | "driver.disconnect"
         | "device.write_tag"
         | "rule.upsert"
-        | "rule.delete" => true,
+        | "rule.delete"
+        | "uns.bind_tag"
+        | "alarm.raise"
+        | "alarm.acknowledge"
+        | "alarm.shelve"
+        | "alarm.clear" => true,
         "device.command" => matches!(
             payload.get("command").and_then(Value::as_str),
             Some("trip_estop" | "reset_estop" | "open_safety_door" | "close_safety_door")
         ),
         _ => false,
     }
+}
+
+#[derive(Default)]
+struct AlarmWalTracker {
+    raise_seq: Option<u64>,
+    ack_seq: Option<u64>,
+    shelve_seq: Option<u64>,
+    clear_seq: Option<u64>,
+    cleared_acked: bool,
+    last_seq: u64,
 }
 
 fn compact_wal_records(records: Vec<WalRecord>) -> Vec<WalRecord> {
@@ -748,6 +910,7 @@ fn compact_wal_records(records: Vec<WalRecord>) -> Vec<WalRecord> {
     let mut latest_tag: BTreeMap<(String, String, String), u64> = BTreeMap::new();
     let mut latest_safety: BTreeMap<(String, String, &str), Option<u64>> = BTreeMap::new();
     let mut latest_rule: BTreeMap<(String, String), Option<u64>> = BTreeMap::new();
+    let mut latest_alarms: BTreeMap<(String, String), AlarmWalTracker> = BTreeMap::new();
     let mut idem_seqs: VecDeque<u64> = VecDeque::new();
 
     for rec in &records {
@@ -760,6 +923,77 @@ fn compact_wal_records(records: Vec<WalRecord>) -> Vec<WalRecord> {
         match rec.name.as_str() {
             "driver.register_profile" => {
                 keep_seqs.insert(rec.seq);
+            }
+            "alarm.raise" => {
+                if let Some(alarm_id) = rec.payload.get("id").and_then(Value::as_str).map(str::trim)
+                    && !alarm_id.is_empty()
+                {
+                    let entry = latest_alarms
+                        .entry((rec.store_id.clone(), alarm_id.to_string()))
+                        .or_default();
+                    entry.raise_seq = Some(rec.seq);
+                    entry.ack_seq = None;
+                    entry.clear_seq = None;
+                    entry.cleared_acked = false;
+                    entry.last_seq = rec.seq;
+                }
+            }
+            "alarm.acknowledge" => {
+                if let Some(alarm_id) = rec.payload.get("id").and_then(Value::as_str).map(str::trim)
+                    && !alarm_id.is_empty()
+                {
+                    let entry = latest_alarms
+                        .entry((rec.store_id.clone(), alarm_id.to_string()))
+                        .or_default();
+                    entry.ack_seq = Some(rec.seq);
+                    if entry.clear_seq.is_some() {
+                        entry.cleared_acked = true;
+                    }
+                    entry.last_seq = rec.seq;
+                }
+            }
+            "alarm.shelve" => {
+                if let Some(alarm_id) = rec.payload.get("id").and_then(Value::as_str).map(str::trim)
+                    && !alarm_id.is_empty()
+                {
+                    let entry = latest_alarms
+                        .entry((rec.store_id.clone(), alarm_id.to_string()))
+                        .or_default();
+                    entry.shelve_seq = Some(rec.seq);
+                    entry.last_seq = rec.seq;
+                }
+            }
+            "alarm.clear" => {
+                if let Some(alarm_id) = rec.payload.get("id").and_then(Value::as_str).map(str::trim)
+                    && !alarm_id.is_empty()
+                {
+                    let entry = latest_alarms
+                        .entry((rec.store_id.clone(), alarm_id.to_string()))
+                        .or_default();
+                    entry.clear_seq = Some(rec.seq);
+                    if entry.ack_seq.is_some() || entry.shelve_seq.is_some() {
+                        entry.cleared_acked = true;
+                    }
+                    entry.last_seq = rec.seq;
+                }
+            }
+            "uns.bind_tag" => {
+                if let Some(uns_path) = rec
+                    .payload
+                    .get("unsPath")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    && !uns_path.is_empty()
+                {
+                    latest_tag.insert(
+                        (
+                            rec.store_id.clone(),
+                            "__uns__".to_string(),
+                            uns_path.to_string(),
+                        ),
+                        rec.seq,
+                    );
+                }
             }
             "rule.upsert" => {
                 if let Some(rule_id) = rec.payload.get("id").and_then(Value::as_str).map(str::trim)
@@ -848,6 +1082,24 @@ fn compact_wal_records(records: Vec<WalRecord>) -> Vec<WalRecord> {
     keep_seqs.extend(latest_tag.into_values());
     keep_seqs.extend(latest_safety.into_values().flatten());
     keep_seqs.extend(latest_rule.into_values().flatten());
+    let mut cleared_alarms: Vec<AlarmWalTracker> = Vec::new();
+    for tracker in latest_alarms.into_values() {
+        if tracker.cleared_acked {
+            cleared_alarms.push(tracker);
+        } else {
+            keep_seqs.extend(tracker.raise_seq);
+            keep_seqs.extend(tracker.ack_seq);
+            keep_seqs.extend(tracker.shelve_seq);
+            keep_seqs.extend(tracker.clear_seq);
+        }
+    }
+    cleared_alarms.sort_by_key(|a| std::cmp::Reverse(a.last_seq));
+    for tracker in cleared_alarms.into_iter().take(256) {
+        keep_seqs.extend(tracker.raise_seq);
+        keep_seqs.extend(tracker.ack_seq);
+        keep_seqs.extend(tracker.shelve_seq);
+        keep_seqs.extend(tracker.clear_seq);
+    }
     keep_seqs.extend(idem_seqs);
 
     records

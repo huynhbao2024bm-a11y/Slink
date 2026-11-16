@@ -1,0 +1,105 @@
+AoLinks test run: 20261116-205433
+Node: v24.22.0
+Rust: rustc 1.99.1 (58cf8f9c3 2026-10-13)
+   Compiling aolinks-drivers v0.1.0 (D:\Slink\AoLinks\rust\crates\aolinks-drivers)
+   Compiling aolinks-napi v0.1.0 (D:\Slink\AoLinks\rust\crates\aolinks-napi)
+   Compiling aolinks-daemon v0.1.0 (D:\Slink\AoLinks\rust\crates\aolinks-daemon)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.36s
+     Running unittests src\lib.rs (rust\target\debug\deps\aolinks_core-c651c43df2da3378.exe)
+
+running 14 tests
+test analytics::tests::spc_fallback_mode_for_small_sample_batch ... ok
+test analytics::tests::spc_zero_drift_yields_six_sigma_grade ... ok
+test analytics::tests::spc_detects_capable_process_drift_and_zscore_anomaly ... ok
+test tests::evaluates_device_event_within_range_and_threshold_operators ... ok
+test tests::command_returns_result_and_completion_event_without_side_effects ... ok
+test tests::health_query_uses_the_same_transport_neutral_envelope ... ok
+test tests::rejects_bad_contract_versions_and_unsafe_workflow_data ... ok
+test orchestrator::tests::test_dag_cycle_detection_rejects_circular_dependencies ... ok
+test orchestrator::tests::test_automotive_dag_parallel_waves_and_marriage_barrier ... ok
+test orchestrator::tests::test_custom_dag_orchestration_zero_drift_tolerance_and_strict_validation ... ok
+test orchestrator::tests::test_automotive_estop_and_tolerance_fault_injection_abort_cleanly ... ok
+test orchestrator::tests::test_automotive_closed_loop_tolerance_100_runs_all_within_bounds ... ok
+test orchestrator::tests::test_automotive_zero_drift_100_runs_exact_zero_error ... ok
+test orchestrator::tests::test_packml_hold_and_pi_exhaustive_asymmetric_bounds ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src\main.rs (rust\target\debug\deps\aolinks_daemon-69221c00517c949f.exe)
+
+running 1 test
+test tests::daemon_http_security_status_mapping_and_tenant_isolation ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (rust\target\debug\deps\aolinks_drivers-86cacde00a4e7e69.exe)
+
+running 12 tests
+test tests::test_serial_scale_frame_parser ... ok
+test tests::test_simulator_basic_tags_and_safety_estop ... ok
+test tests::test_hardware_drivers_safety_interlocks_bounds_and_integer_scale_parsing ... ok
+test tests::test_driver_manager_routing_and_events ... ok
+test tests::test_deterministic_btreemap_ordering_and_monotonic_event_seq ... ok
+test tests::test_dispatch_envelope_device_list_and_command ... ok
+test uns_historian::tests::uns_rebind_evicts_stale_indices_and_alarms_handle_expiry_and_eviction ... ok
+test tests::test_dispatch_envelope_orchestrator_and_hardware_estop_interlock ... ok
+test tests::test_safety_door_interlock_ssrf_guards_wal_safety_and_lru_eviction ... ok
+test tests::test_opcua_handshake_uns_rbe_historian_snf_and_isa18_alarms ... ok
+test tests::test_live_modbus_mbap_mqtt_codecs_serial_ingest_and_rule_reactor ... ok
+test tests::test_multi_tenant_isolation_wal_torn_tail_recovery_and_sha256_idempotency ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src\lib.rs (rust\target\debug\deps\aolinks_napi-86d3702ac538381d.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests aolinks_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests aolinks_drivers
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+Rust test exit code: 0
+   Compiling aolinks-napi v0.1.0 (D:\Slink\AoLinks\rust\crates\aolinks-napi)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.55s
+AoLinks native addon: D:\Slink\AoLinks\rust\target\debug\aolinks_napi.node
+Native build exit code: 0
+✔ dry-run endpoint enforces CSRF, store scope, role, and persists only redacted metadata (91.8936ms)
+✔ dry-run endpoint denies unauthenticated, invalid-CSRF, and cashier requests (15.3314ms)
+✔ invalid workflow input creates no run record (10.1954ms)
+✔ required activity-log failure fails the request instead of reporting success (4.084ms)
+✔ GET /devices returns engine health, connected devices with tags, and recent runs (11.0167ms)
+✔ GET /devices rejects cashier role with 403 (3.188ms)
+✔ POST /devices/command executes high-level commands, logs execution, and rejects cashier (8.1302ms)
+✔ POST /devices/command enforces Emergency Stop (E-Stop) safety interlock with 409 (5.6027ms)
+✔ GET /orchestrator/blueprint returns 6-shop 18-station DAG and rejects cashier (10.5012ms)
+✔ POST /orchestrator/automotive-runs verifies zero-drift, closed-loop tolerance, fault drills, validation, and E-Stop 409 (16.2549ms)
+✔ POST /orchestrator/automotive-runs satisfies real PostgreSQL CHECK constraints and RLS via PGlite (1863.626ms)
+✔ POST /devices/command enforces Idempotency-Key replay and 409 conflict (4.8243ms)
+✔ GET /events and POST /orchestrator/dag-runs support event cursoring, custom DAGs, and role gating (7.0146ms)
+✔ Multi-tenant isolation across stores and dispatchDaemon timeout/auth/error handling (96.729ms)
+✔ workflow.evaluate_device_event, OEE/bottleneck analytics, safety door interlock, and single-trip GET /devices (6.3929ms)
+✔ dispatchDaemon enforces streaming response limit, Keep-Alive socket reuse, and production TLS/token rules (8.865ms)
+✔ Hardware commissioning, tag read/write, rule reactor HTTP APIs, and SSE event stream (124.0628ms)
+✔ OPC UA, ISA-95 UNS with RBE deadband Historian, SnF outbox, ISA-18.2 alarms, and SPC/Cpk ML drift analytics (13.6622ms)
+✔ AoLinks migration creates a tenant-scoped dry-run-only log table (1821.7151ms)
+✔ activity file log contains only the approved dry-run metadata (5.8487ms)
+ℹ tests 20
+ℹ suites 0
+ℹ pass 20
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2980.6621
+Node test exit code: 0
+Overall result: PASS

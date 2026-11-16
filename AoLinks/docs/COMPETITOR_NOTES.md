@@ -41,3 +41,16 @@ capable than this initial module and must not be implied by the current code.
   default.
 - Validate product needs with the owner before selecting the first real
   workflow or provider integration.
+
+---
+
+## Industrial SCADA / IIoT & Edge Benchmark (2026-11-16)
+
+Compared AoLinks against leading industrial automation, SCADA, and edge-AI platforms to close functional gaps cleanly in Rust + Node:
+
+| Reference Platform | Core Capabilities Studied | What AoLinks Implemented to Reach Parity |
+| :--- | :--- | :--- |
+| **Inductive Automation Ignition + Sparkplug B / EMQX** | ISA-95 Unified Namespace (`Enterprise/Site/Area/Line/Cell`), `NBIRTH`/`DBIRTH` lifecycle, Report-by-Exception (RBE) deadband filtering, Store-and-Forward (SnF) disk/ring buffering, Tag Historian | Added `uns_historian.rs` (`uns.bind_tag` ISA-95 path + `DBIRTH`, `deadbandMilli` integer RBE suppression, 4,096-sample ring Historian, and 2,048-entry Store-and-Forward outbox with `snf.peek` / `snf.ack`). |
+| **PTC Kepware / EdgeX Foundry / Apache PLC4X** | Multi-protocol PLC & Edge translation (Modbus TCP, MQTT v3.1.1, RS-232/485, **OPC UA `opc.tcp`** binary HEL/ACK & `ns=..;s=..` NodeIds), SSRF/VLAN allowlists | Added `opcua.rs` (`OpcUaDriver` binary HEL/ACK codec + NodeId read/write allowlists), live MBAP TCP ADU framing in `modbus.rs`, live MQTT v3.1.1 CONNECT/PUBLISH/PUBACK framing in `mqtt.rs`, and Serial `ingest_frame` in `serial.rs` — all keeping hardware safety tags read-only and DNS resolution SSRF-checked. |
+| **QMS / SPC & Edge Predictive ML (`ml-adoption-playbook`)** | Six Sigma $C_p$/$C_{pk}$ process capability, EWMA drift monitoring, Z-Score outlier anomaly alerts, linear slope failure-horizon prediction, deterministic heuristic fallback for small sample sizes | Added `aolinks-core::analytics` (`analytics.evaluate_spc`) using strictly deterministic integer fixed-point math (`u128::isqrt()` — zero floating-point variance across CPUs), `heuristic_fallback` for `< 5` samples, and `ewma_zscore_spc` for `>= 5` samples. |
+| **ISA-18.2 Industrial Alarm Management** | Alarm state machine (`ActiveUnacked -> ActiveAcked -> ClearedAcked` + `Shelved`), priority tiers (`Critical`/`High`/`Medium`/`Low`), operator ACK & time-bounded Shelve | Added `AlarmManager` inside `uns_historian.rs` wired to automatic `Critical` alarm generation on E-Stop / safety door interlocks and WAL persistence across restarts. |

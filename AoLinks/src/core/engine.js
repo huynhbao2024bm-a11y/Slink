@@ -187,7 +187,7 @@ function requestDaemonJson(parsedUrl, payloadJson, headers, timeoutMs, maxBytes)
   });
 }
 
-async function dispatchDaemon(message, env = process.env) {
+async function dispatchDaemonWithTransport(message, env = process.env, transportFn = requestDaemonJson) {
   const daemonUrl = env?.AOLINKS_DAEMON_URL || process.env.AOLINKS_DAEMON_URL || 'http://127.0.0.1:7100';
   const daemonToken = env?.AOLINKS_DAEMON_TOKEN ?? process.env.AOLINKS_DAEMON_TOKEN;
   const timeoutMs = parseDaemonTimeoutMs(env);
@@ -218,7 +218,7 @@ async function dispatchDaemon(message, env = process.env) {
     }
   }
 
-  const response = await requestDaemonJson(
+  const response = await transportFn(
     parsedUrl,
     JSON.stringify(message),
     {
@@ -242,6 +242,10 @@ async function dispatchDaemon(message, env = process.env) {
   return JSON.parse(response.text);
 }
 
+function dispatchDaemon(message, env = process.env) {
+  return dispatchDaemonWithTransport(message, env, requestDaemonJson);
+}
+
 function resolveTransport(env = process.env) {
   const explicit = env?.AOLINKS_TRANSPORT ?? process.env.AOLINKS_TRANSPORT;
   if (explicit) {
@@ -262,6 +266,7 @@ module.exports = {
   dispatch,
   dispatchNapi,
   dispatchDaemon,
+  dispatchDaemonWithTransport,
   normalizeEngineError,
   resolveTransport,
 };

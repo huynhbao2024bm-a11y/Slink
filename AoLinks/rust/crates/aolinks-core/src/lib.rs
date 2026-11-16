@@ -1,6 +1,7 @@
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
+pub mod analytics;
 pub mod orchestrator;
 
 const MAX_MESSAGE_BYTES: usize = 256 * 1024;
@@ -459,6 +460,26 @@ pub fn dispatch_parsed(message: &Value) -> DispatchResult<String> {
                 "workflow.dry_run.result"
             };
             (result_name, evaluated, vec![output_event])
+        }
+        ("command", "analytics.evaluate_spc") => {
+            let evaluated = analytics::evaluate_spc_and_predictive_drift(payload)?;
+            let event_id = format!("{message_id}.completed");
+            let output_event = json!({
+                "version": 1,
+                "id": event_id,
+                "kind": "event",
+                "name": "analytics.evaluate_spc.completed",
+                "payload": {
+                    "metricName": evaluated["metricName"],
+                    "healthStatus": evaluated["healthStatus"],
+                    "capabilityGrade": evaluated["capabilityGrade"],
+                },
+            });
+            (
+                "analytics.evaluate_spc.result",
+                evaluated,
+                vec![output_event],
+            )
         }
         ("command" | "query", _) => {
             return Err(DispatchError::invalid(

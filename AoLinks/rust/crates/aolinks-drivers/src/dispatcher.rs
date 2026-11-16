@@ -129,7 +129,15 @@ fn is_store_local_route(kind: &str, name: &str) -> bool {
         (kind, name),
         (
             "query",
-            "device.list" | "device.read_tag" | "events.poll" | "rule.list"
+            "device.list"
+                | "engine.overview"
+                | "device.read_tag"
+                | "events.poll"
+                | "rule.list"
+                | "uns.list"
+                | "historian.query"
+                | "alarm.list"
+                | "snf.peek"
         ) | (
             "command",
             "driver.register_profile"
@@ -139,6 +147,13 @@ fn is_store_local_route(kind: &str, name: &str) -> bool {
                 | "device.command"
                 | "rule.upsert"
                 | "rule.delete"
+                | "uns.bind_tag"
+                | "historian.record"
+                | "alarm.raise"
+                | "alarm.acknowledge"
+                | "alarm.shelve"
+                | "alarm.clear"
+                | "snf.ack"
         )
     )
 }
@@ -318,7 +333,14 @@ fn dispatch_on_store_manager(
             let drivers_json: Vec<Value> = list
                 .into_iter()
                 .map(|(driver_id, proto, status, tags)| {
-                    json!({ "id": driver_id, "protocol": proto, "status": status, "tags": tags })
+                    let is_sim = proto.starts_with("simulator/");
+                    json!({
+                        "id": driver_id,
+                        "protocol": proto,
+                        "status": status,
+                        "isSimulator": is_sim,
+                        "tags": tags
+                    })
                 })
                 .collect();
             Ok((
@@ -331,6 +353,84 @@ fn dispatch_on_store_manager(
                         "engine": { "status": "ready", "executionMode": "dry_run" },
                         "drivers": drivers_json.clone(),
                         "devices": drivers_json
+                    },
+                    "events": []
+                })
+                .to_string(),
+                false,
+            ))
+        }
+        ("query", "engine.overview") => {
+            let list = driver_manager.list_drivers();
+            let mut has_live_hardware = false;
+            let mut has_simulator = false;
+            let mut connected_count = 0_usize;
+            let devices: Vec<Value> = list
+                .into_iter()
+                .map(|(driver_id, proto, status, tags)| {
+                    let is_sim = proto.starts_with("simulator/");
+                    if is_sim {
+                        has_simulator = true;
+                    } else {
+                        has_live_hardware = true;
+                    }
+                    if format!("{status:?}") == "Connected" {
+                        connected_count += 1;
+                    }
+                    json!({
+                        "id": driver_id,
+                        "protocol": proto,
+                        "status": status,
+                        "isSimulator": is_sim,
+                        "safetyEstop": tags.get("safety.estop_active").and_then(|v| v.get("value")).and_then(Value::as_bool).unwrap_or(false),
+                        "safetyDoorOpen": tags.get("safety.door_open").and_then(|v| v.get("value")).and_then(Value::as_bool).unwrap_or(false),
+                    })
+                })
+                .collect();
+            let operating_mode = match (has_live_hardware, has_simulator) {
+                (true, true) => "mixed",
+                (true, false) => "hardware",
+                _ => "simulated",
+            };
+            let alarms_val = driver_manager.telemetry().list_alarms();
+            let active_alarms: Vec<Value> = alarms_val["alarms"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter(|a| {
+                            matches!(
+                                a["state"].as_str(),
+                                Some("active_unacked" | "active_acked" | "cleared_unacked")
+                            )
+                        })
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+            let snf_val = driver_manager.telemetry().peek_snf(1);
+            let safety_interlock = driver_manager.safety_interlock_error();
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "engine.overview.result",
+                    "payload": {
+                        "engine": {
+                            "status": "ready",
+                            "executionMode": "dry_run",
+                            "operatingMode": operating_mode,
+                            "safetyInterlockActive": safety_interlock.is_some(),
+                            "safetyInterlockCode": safety_interlock.as_ref().map(|e| e.code.as_str()),
+                        },
+                        "deviceCount": devices.len(),
+                        "connectedCount": connected_count,
+                        "devices": devices,
+                        "alarmSummary": alarms_val["summary"],
+                        "activeAlarms": active_alarms,
+                        "ruleCount": driver_manager.list_rules().len(),
+                        "unsBindingCount": driver_manager.telemetry().list_uns_bindings().len(),
+                        "snfBufferedCount": snf_val["bufferedCount"],
                     },
                     "events": []
                 })
@@ -457,6 +557,231 @@ fn dispatch_on_store_manager(
                 })
                 .to_string(),
                 true,
+            ))
+        }
+        ("query", "uns.list") => {
+            let bindings = driver_manager.telemetry().list_uns_bindings();
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "uns.list.result",
+                    "payload": { "bindings": bindings, "count": bindings.len() },
+                    "events": []
+                })
+                .to_string(),
+                false,
+            ))
+        }
+        ("command", "uns.bind_tag") => {
+            let binding = driver_manager
+                .telemetry_mut()
+                .bind_uns_tag(payload)
+                .map_err(|e| format!("{}: {}", e.code, e.message))?;
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "uns.bind_tag.result",
+                    "payload": binding,
+                    "events": []
+                })
+                .to_string(),
+                true,
+            ))
+        }
+        ("command", "historian.record") => {
+            let out = driver_manager
+                .telemetry_mut()
+                .record_explicit_sample(payload)
+                .map_err(|e| format!("{}: {}", e.code, e.message))?;
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "historian.record.result",
+                    "payload": out,
+                    "events": []
+                })
+                .to_string(),
+                false,
+            ))
+        }
+        ("query", "historian.query") => {
+            let uns_path = payload.get("unsPath").and_then(Value::as_str);
+            let since_seq = payload.get("sinceSeq").and_then(Value::as_u64).unwrap_or(0);
+            let limit = payload
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(100)
+                .clamp(1, 500) as usize;
+            let out = driver_manager
+                .telemetry()
+                .query_historian(uns_path, since_seq, limit);
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "historian.query.result",
+                    "payload": out,
+                    "events": []
+                })
+                .to_string(),
+                false,
+            ))
+        }
+        ("query", "alarm.list") => {
+            let out = driver_manager.telemetry().list_alarms();
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "alarm.list.result",
+                    "payload": out,
+                    "events": []
+                })
+                .to_string(),
+                false,
+            ))
+        }
+        ("command", "alarm.raise") => {
+            let alarm = driver_manager
+                .telemetry_mut()
+                .raise_alarm(payload)
+                .map_err(|e| format!("{}: {}", e.code, e.message))?;
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "alarm.raise.result",
+                    "payload": alarm,
+                    "events": []
+                })
+                .to_string(),
+                true,
+            ))
+        }
+        ("command", "alarm.acknowledge") => {
+            let alarm_id = payload
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "invalid_message: Missing alarm id".to_string())?;
+            let actor = payload
+                .get("actor")
+                .and_then(Value::as_str)
+                .unwrap_or("operator");
+            let alarm = driver_manager
+                .telemetry_mut()
+                .acknowledge_alarm(alarm_id, actor)
+                .map_err(|e| format!("{}: {}", e.code, e.message))?;
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "alarm.acknowledge.result",
+                    "payload": alarm,
+                    "events": []
+                })
+                .to_string(),
+                true,
+            ))
+        }
+        ("command", "alarm.shelve") => {
+            let alarm_id = payload
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "invalid_message: Missing alarm id".to_string())?;
+            let actor = payload
+                .get("actor")
+                .and_then(Value::as_str)
+                .unwrap_or("operator");
+            let duration_sec = payload
+                .get("durationSec")
+                .and_then(Value::as_u64)
+                .unwrap_or(900);
+            let alarm = driver_manager
+                .telemetry_mut()
+                .shelve_alarm(alarm_id, actor, duration_sec)
+                .map_err(|e| format!("{}: {}", e.code, e.message))?;
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "alarm.shelve.result",
+                    "payload": alarm,
+                    "events": []
+                })
+                .to_string(),
+                true,
+            ))
+        }
+        ("command", "alarm.clear") => {
+            let alarm_id = payload
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "invalid_message: Missing alarm id".to_string())?;
+            let alarm = driver_manager
+                .telemetry_mut()
+                .clear_alarm(alarm_id)
+                .map_err(|e| format!("{}: {}", e.code, e.message))?;
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "alarm.clear.result",
+                    "payload": alarm,
+                    "events": []
+                })
+                .to_string(),
+                true,
+            ))
+        }
+        ("query", "snf.peek") => {
+            let limit = payload
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(100)
+                .clamp(1, 200) as usize;
+            let out = driver_manager.telemetry().peek_snf(limit);
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "snf.peek.result",
+                    "payload": out,
+                    "events": []
+                })
+                .to_string(),
+                false,
+            ))
+        }
+        ("command", "snf.ack") => {
+            let up_to_seq = payload
+                .get("upToSeq")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| "invalid_parameter: Missing upToSeq".to_string())?;
+            let out = driver_manager.telemetry_mut().ack_snf(up_to_seq);
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "snf.ack.result",
+                    "payload": out,
+                    "events": []
+                })
+                .to_string(),
+                false,
             ))
         }
         ("command", "driver.register_profile") => {

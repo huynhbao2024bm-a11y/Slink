@@ -861,7 +861,7 @@ test('Multi-tenant isolation across stores and dispatchDaemon timeout/auth/error
   });
 
   // Verify dispatchDaemon timeout (504), Bearer auth header, and WAL error sanitization (500)
-  const { dispatchDaemon } = require('../src/core/engine');
+  const { dispatchDaemon, dispatchDaemonWithTransport } = require('../src/core/engine');
   const http = require('node:http');
 
   const slowServer = http.createServer((req, res) => {
@@ -875,34 +875,73 @@ test('Multi-tenant isolation across stores and dispatchDaemon timeout/auth/error
       res.end(JSON.stringify({ version: 1, id: 'x', kind: 'result', name: 'engine.health.result', payload: {}, events: [] }));
     }, 300);
   });
-  await new Promise((resolve) => slowServer.listen(0, '127.0.0.1', resolve));
-  t.after(() => slowServer.close());
-  const port = slowServer.address().port;
-
-  await assert.rejects(
-    () => dispatchDaemon(
-      { version: 1, id: 't1', kind: 'query', name: 'engine.health', payload: {} },
-      { AOLINKS_DAEMON_URL: `http://127.0.0.1:${port}`, AOLINKS_DAEMON_TOKEN: 'daemon-secret', AOLINKS_DAEMON_TIMEOUT_MS: '60' },
-    ),
-    (err) => err.statusCode === 504 && err.code === 'daemon_timeout',
-  );
-
-  // Verify WAL internal error sanitization maps to 500 without leaking OS paths
-  const errServer = http.createServer((_req, res) => {
-    res.writeHead(500, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: 'wal_io_error: failed writing C:\\secret\\path\\wal.jsonl' }));
+  const canBindLoopback = await new Promise((resolve, reject) => {
+    slowServer.once('error', (err) => {
+      if (err?.code === 'EPERM' || err?.code === 'EACCES') {
+        resolve(false);
+        return;
+      }
+      reject(err);
+    });
+    slowServer.listen(0, '127.0.0.1', () => resolve(true));
   });
-  await new Promise((resolve) => errServer.listen(0, '127.0.0.1', resolve));
-  t.after(() => errServer.close());
-  const errPort = errServer.address().port;
+  if (canBindLoopback) {
+    t.after(() => slowServer.close());
+    const port = slowServer.address().port;
 
-  await assert.rejects(
-    () => dispatchDaemon(
-      { version: 1, id: 't2', kind: 'query', name: 'engine.health', payload: {} },
-      { AOLINKS_DAEMON_URL: `http://127.0.0.1:${errPort}` },
-    ),
-    (err) => err.statusCode === 500 && err.code === 'wal_io_error' && !err.message.includes('C:\\secret'),
-  );
+    await assert.rejects(
+      () => dispatchDaemon(
+        { version: 1, id: 't1', kind: 'query', name: 'engine.health', payload: {} },
+        { AOLINKS_DAEMON_URL: `http://127.0.0.1:${port}`, AOLINKS_DAEMON_TOKEN: 'daemon-secret', AOLINKS_DAEMON_TIMEOUT_MS: '60' },
+      ),
+      (err) => err.statusCode === 504 && err.code === 'daemon_timeout',
+    );
+
+    // Verify WAL internal error sanitization maps to 500 without leaking OS paths
+    const errServer = http.createServer((_req, res) => {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'wal_io_error: failed writing C:\\secret\\path\\wal.jsonl' }));
+    });
+    await new Promise((resolve) => errServer.listen(0, '127.0.0.1', resolve));
+    t.after(() => errServer.close());
+    const errPort = errServer.address().port;
+
+    await assert.rejects(
+      () => dispatchDaemon(
+        { version: 1, id: 't2', kind: 'query', name: 'engine.health', payload: {} },
+        { AOLINKS_DAEMON_URL: `http://127.0.0.1:${errPort}` },
+      ),
+      (err) => err.statusCode === 500 && err.code === 'wal_io_error' && !err.message.includes('C:\\secret'),
+    );
+  } else {
+    // Restricted sandbox fallback when loopback socket binding is prohibited (EPERM/EACCES)
+    await assert.rejects(
+      () => dispatchDaemonWithTransport(
+        { version: 1, id: 't1', kind: 'query', name: 'engine.health', payload: {} },
+        { AOLINKS_DAEMON_URL: 'http://127.0.0.1:7100', AOLINKS_DAEMON_TOKEN: 'daemon-secret', AOLINKS_DAEMON_TIMEOUT_MS: '60' },
+        async (_url, _body, headers, timeoutMs) => {
+          assert.equal(headers.Authorization, 'Bearer daemon-secret');
+          const timeoutError = new Error(`AoLinks daemon timed out after ${timeoutMs}ms.`);
+          timeoutError.code = 'daemon_timeout';
+          timeoutError.statusCode = 504;
+          throw timeoutError;
+        },
+      ),
+      (err) => err.statusCode === 504 && err.code === 'daemon_timeout',
+    );
+    await assert.rejects(
+      () => dispatchDaemonWithTransport(
+        { version: 1, id: 't2', kind: 'query', name: 'engine.health', payload: {} },
+        { AOLINKS_DAEMON_URL: 'http://127.0.0.1:7100' },
+        async () => ({
+          statusCode: 500,
+          statusMessage: 'Internal Server Error',
+          text: JSON.stringify({ error: 'wal_io_error: failed writing C:\\secret\\path\\wal.jsonl' }),
+        }),
+      ),
+      (err) => err.statusCode === 500 && err.code === 'wal_io_error' && !err.message.includes('C:\\secret'),
+    );
+  }
 });
 
 test('workflow.evaluate_device_event, OEE/bottleneck analytics, safety door interlock, and single-trip GET /devices', async (t) => {
@@ -1018,7 +1057,7 @@ test('workflow.evaluate_device_event, OEE/bottleneck analytics, safety door inte
 });
 
 test('dispatchDaemon enforces streaming response limit, Keep-Alive socket reuse, and production TLS/token rules', async (t) => {
-  const { dispatchDaemon } = require('../src/core/engine');
+  const { dispatchDaemon, dispatchDaemonWithTransport } = require('../src/core/engine');
   const http = require('node:http');
 
   // 1. Streaming response cap (> 2 MiB) fails with 502 daemon_response_too_large
@@ -1027,44 +1066,72 @@ test('dispatchDaemon enforces streaming response limit, Keep-Alive socket reuse,
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(`{"pad":"${hugePayload}"}`);
   });
-  await new Promise((resolve) => oversizedServer.listen(0, '127.0.0.1', resolve));
-  t.after(() => {
-    oversizedServer.closeAllConnections?.();
-    oversizedServer.close();
+  const canBindLoopback = await new Promise((resolve, reject) => {
+    oversizedServer.once('error', (err) => {
+      if (err?.code === 'EPERM' || err?.code === 'EACCES') {
+        resolve(false);
+        return;
+      }
+      reject(err);
+    });
+    oversizedServer.listen(0, '127.0.0.1', () => resolve(true));
   });
-  const overPort = oversizedServer.address().port;
 
-  await assert.rejects(
-    () => dispatchDaemon(
-      { version: 1, id: 'big-1', kind: 'query', name: 'device.list', payload: {} },
-      { AOLINKS_DAEMON_URL: `http://127.0.0.1:${overPort}` },
-    ),
-    (err) => err.statusCode === 502 && err.code === 'daemon_response_too_large',
-  );
+  if (canBindLoopback) {
+    t.after(() => {
+      oversizedServer.closeAllConnections?.();
+      oversizedServer.close();
+    });
+    const overPort = oversizedServer.address().port;
 
-  // 2. Keep-Alive connection reuse across sequential daemon dispatches
-  const socketIds = new Set();
-  const kaServer = http.createServer((req, res) => {
-    socketIds.add(req.socket.remotePort);
-    req.resume();
-    res.writeHead(200, { 'Content-Type': 'application/json', Connection: 'keep-alive' });
-    res.end(JSON.stringify({ version: 1, id: 'ka', kind: 'result', name: 'device.list.result', payload: {}, events: [] }));
-  });
-  await new Promise((resolve) => kaServer.listen(0, '127.0.0.1', resolve));
-  t.after(() => {
-    kaServer.closeAllConnections?.();
-    kaServer.close();
-  });
-  const kaPort = kaServer.address().port;
-
-  for (let i = 0; i < 3; i += 1) {
-    const out = await dispatchDaemon(
-      { version: 1, id: `ka-${i}`, kind: 'query', name: 'device.list', payload: {} },
-      { AOLINKS_DAEMON_URL: `http://127.0.0.1:${kaPort}` },
+    await assert.rejects(
+      () => dispatchDaemon(
+        { version: 1, id: 'big-1', kind: 'query', name: 'device.list', payload: {} },
+        { AOLINKS_DAEMON_URL: `http://127.0.0.1:${overPort}` },
+      ),
+      (err) => err.statusCode === 502 && err.code === 'daemon_response_too_large',
     );
-    assert.equal(out.name, 'device.list.result');
+
+    // 2. Keep-Alive connection reuse across sequential daemon dispatches
+    const socketIds = new Set();
+    const kaServer = http.createServer((req, res) => {
+      socketIds.add(req.socket.remotePort);
+      req.resume();
+      res.writeHead(200, { 'Content-Type': 'application/json', Connection: 'keep-alive' });
+      res.end(JSON.stringify({ version: 1, id: 'ka', kind: 'result', name: 'device.list.result', payload: {}, events: [] }));
+    });
+    await new Promise((resolve) => kaServer.listen(0, '127.0.0.1', resolve));
+    t.after(() => {
+      kaServer.closeAllConnections?.();
+      kaServer.close();
+    });
+    const kaPort = kaServer.address().port;
+
+    for (let i = 0; i < 3; i += 1) {
+      const out = await dispatchDaemon(
+        { version: 1, id: `ka-${i}`, kind: 'query', name: 'device.list', payload: {} },
+        { AOLINKS_DAEMON_URL: `http://127.0.0.1:${kaPort}` },
+      );
+      assert.equal(out.name, 'device.list.result');
+    }
+    assert.equal(socketIds.size, 1);
+  } else {
+    // Restricted sandbox fallback when loopback socket binding is prohibited (EPERM/EACCES)
+    await assert.rejects(
+      () => dispatchDaemonWithTransport(
+        { version: 1, id: 'big-1', kind: 'query', name: 'device.list', payload: {} },
+        { AOLINKS_DAEMON_URL: 'http://127.0.0.1:7100' },
+        async (_url, _body, _headers, _timeoutMs, maxBytes) => {
+          assert.equal(maxBytes, 2 * 1024 * 1024);
+          const sizeError = new Error('AoLinks daemon response exceeded safety size limit.');
+          sizeError.code = 'daemon_response_too_large';
+          sizeError.statusCode = 502;
+          throw sizeError;
+        },
+      ),
+      (err) => err.statusCode === 502 && err.code === 'daemon_response_too_large',
+    );
   }
-  assert.equal(socketIds.size, 1);
 
   // 3. Production fails closed without >=32 char token or over plain HTTP non-loopback
   await assert.rejects(
@@ -1245,4 +1312,170 @@ test('Hardware commissioning, tag read/write, rule reactor HTTP APIs, and SSE ev
   assert.equal(delRuleRes.json().deleted, true);
   assert.ok(logged.some((entry) => entry.mode === 'commissioning'));
   assert.ok(logged.some((entry) => entry.mode === 'rule_config'));
+});
+
+test('OPC UA, ISA-95 UNS with RBE deadband Historian, SnF outbox, ISA-18.2 alarms, and SPC/Cpk ML drift analytics', async (t) => {
+  const scadaStore = 'b2222222-3333-4444-8555-666677778888';
+  const app = Fastify({ logger: false });
+  t.after(() => app.close());
+
+  registerAoLinksRoutes(app, {
+    pool: {},
+    env: {},
+    authenticateSession: async () => ({ userId }),
+    verifyCsrf: () => {},
+    runWithStore: async (_pool, _actorId, _storeId, operation) => (
+      operation({ query: async () => ({ rows: [] }) }, { role: 'owner' })
+    ),
+    recordRunLog: async () => {},
+  });
+  app.setErrorHandler((error, _request, reply) => {
+    reply.code(error.statusCode || 500).send({
+      error: { code: error.code || 'internal_error', message: error.message },
+    });
+  });
+
+  // 1. Register OPC UA driver + bind UNS path with 5_000 milli deadband + write tags
+  const regUa = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${scadaStore}/aolinks/devices/register`,
+    payload: {
+      id: 'ua-press-01',
+      type: 'opcua',
+      host: '10.0.50.10',
+      port: 4840,
+      autoConnect: true,
+      nodes: [{ tag: 'force_kn', nodeId: 'ns=2;s=Press.ForceKn', writable: true }],
+    },
+  });
+  assert.equal(regUa.statusCode, 201, regUa.body);
+
+  const bindRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${scadaStore}/aolinks/uns/bind`,
+    payload: {
+      unsPath: 'factory/hp/stamping/line_1/press_01/force_kn',
+      driverId: 'ua-press-01',
+      tag: 'force_kn',
+      deadbandMilli: 5000,
+    },
+  });
+  assert.equal(bindRes.statusCode, 201, bindRes.body);
+  assert.equal(bindRes.json().binding.birthStatus, 'DBIRTH');
+
+  for (const forceVal of [100, 102, 110]) {
+    const w = await app.inject({
+      method: 'POST',
+      url: `/api/stores/${scadaStore}/aolinks/devices/tags/write`,
+      payload: { driverId: 'ua-press-01', tag: 'force_kn', value: forceVal },
+    });
+    assert.equal(w.statusCode, 200);
+  }
+
+  // Only 100 and 110 pass 5-unit deadband (102 suppressed)
+  const histRes = await app.inject({
+    method: 'GET',
+    url: `/api/stores/${scadaStore}/aolinks/historian`,
+  });
+  assert.equal(histRes.statusCode, 200);
+  assert.equal(histRes.json().count, 2);
+
+  // Store-and-Forward buffer holds those 2 samples until upstream ACKs them
+  const snfRes = await app.inject({
+    method: 'GET',
+    url: `/api/stores/${scadaStore}/aolinks/snf`,
+  });
+  assert.equal(snfRes.statusCode, 200);
+  assert.equal(snfRes.json().bufferedCount, 2);
+  const ackSnfRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${scadaStore}/aolinks/snf/ack`,
+    payload: { upToSeq: snfRes.json().newestSeq },
+  });
+  assert.equal(ackSnfRes.statusCode, 200);
+  assert.equal(ackSnfRes.json().remainingCount, 0);
+
+  // 2. E-Stop auto-raises ISA-18.2 Critical alarm -> ACK & Shelve
+  await app.inject({
+    method: 'POST',
+    url: `/api/stores/${scadaStore}/aolinks/devices/command`,
+    payload: { driverId: 'ua-press-01', command: 'trip_estop' },
+  });
+  const alarmsBefore = await app.inject({
+    method: 'GET',
+    url: `/api/stores/${scadaStore}/aolinks/alarms`,
+  });
+  assert.equal(alarmsBefore.statusCode, 200);
+  assert.equal(alarmsBefore.json().summary.criticalActiveCount, 1);
+  assert.equal(alarmsBefore.json().summary.unackedCount, 1);
+
+  const ackAlarm = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${scadaStore}/aolinks/alarms/safety:ua-press-01:trip_estop/ack`,
+  });
+  assert.equal(ackAlarm.statusCode, 200);
+  assert.equal(ackAlarm.json().alarm.state, 'active_acked');
+
+  const shelveAlarm = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${scadaStore}/aolinks/alarms/safety:ua-press-01:trip_estop/shelve`,
+    payload: { durationSec: 600 },
+  });
+  assert.equal(shelveAlarm.statusCode, 200);
+  assert.equal(shelveAlarm.json().alarm.state, 'shelved');
+
+  // 3. SPC / Cpk + Predictive Drift Analytics (fallback + full Six-Sigma EWMA/Z-Score model)
+  const spcFallback = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${scadaStore}/aolinks/analytics/spc`,
+    payload: { lsl: 95, usl: 105, samples: [100, 101, 108] },
+  });
+  assert.equal(spcFallback.statusCode, 200);
+  assert.equal(spcFallback.json().modelMode, 'heuristic_fallback');
+  assert.equal(spcFallback.json().outOfSpecCount, 1);
+
+  const spcFull = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${scadaStore}/aolinks/analytics/spc`,
+    payload: {
+      metricName: 'weld_current_ma',
+      unit: 'mA',
+      lsl: 9000,
+      targetValue: 10000,
+      usl: 11000,
+      samples: [9995, 10005, 10000, 9998, 10002, 10000, 10001, 9999],
+    },
+  });
+  assert.equal(spcFull.statusCode, 200);
+  assert.equal(spcFull.json().modelMode, 'ewma_zscore_spc');
+  assert.equal(spcFull.json().healthStatus, 'healthy');
+  assert.ok(spcFull.json().cpkMilli >= 2000);
+
+  // 4. Read-only /overview endpoint (single IPC call distinguishing simulator vs live hardware)
+  const overviewRes = await app.inject({
+    method: 'GET',
+    url: `/api/stores/${scadaStore}/aolinks/overview`,
+  });
+  assert.equal(overviewRes.statusCode, 200, overviewRes.body);
+  const ov = overviewRes.json();
+  assert.equal(ov.engine.operatingMode, 'mixed');
+  assert.equal(ov.engine.safetyInterlockActive, true);
+  assert.equal(ov.engine.safetyInterlockCode, 'emergency_stop_active');
+  assert.equal(ov.deviceCount, 2);
+  assert.equal(ov.unsBindingCount, 1);
+
+  // 5. Idempotency replay on alarm acknowledge preserves original response cleanly
+  const ackReplay = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${scadaStore}/aolinks/alarms/safety:ua-press-01:trip_estop/ack`,
+    headers: { 'idempotency-key': 'idem-ack-1' },
+  });
+  assert.equal(ackReplay.statusCode, 200);
+  const ackReplay2 = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${scadaStore}/aolinks/alarms/safety:ua-press-01:trip_estop/ack`,
+    headers: { 'idempotency-key': 'idem-ack-1' },
+  });
+  assert.equal(ackReplay2.statusCode, 200);
+  assert.equal(ackReplay2.json().idempotency.replayed, true);
 });

@@ -2,10 +2,12 @@ pub mod dispatcher;
 pub mod manager;
 pub mod modbus;
 pub mod mqtt;
+pub mod opcua;
 pub mod rules;
 pub mod serial;
 pub mod simulator;
 pub mod types;
+pub mod uns_historian;
 pub mod wal;
 
 pub use dispatcher::{dispatch_envelope, dispatch_registry_envelope};
@@ -17,10 +19,17 @@ pub use mqtt::{
     MqttDriver, MqttDriverConfig, MqttTransportMode, build_mqtt_connect_packet,
     build_mqtt_publish_packet, parse_mqtt_connack, valid_mqtt_topic_prefix,
 };
+pub use opcua::{
+    OpcUaConfig, OpcUaDriver, OpcUaNodeDefinition, OpcUaSecurityPolicy, OpcUaTransportMode,
+    build_opcua_hello_frame, parse_opcua_ack_frame, valid_opcua_node_id,
+};
 pub use rules::{AutomationRule, RuleRegistry};
 pub use serial::{SerialDeviceProfile, SerialDriver, SerialPortConfig, valid_serial_port_name};
 pub use simulator::DigitalTwinSimulator;
 pub use types::{DeviceDriver, DeviceEvent, DriverError, DriverStatus, TagValue};
+pub use uns_historian::{
+    AlarmPriority, AlarmState, HistorianSample, TelemetryPlatform, UnsNodeBinding,
+};
 pub use wal::{IdempotencyLedger, RecordedEvent, WalRecord, WalStore, crc32_ieee, sha256_hex};
 
 #[cfg(test)]
@@ -939,6 +948,264 @@ mod tests {
                 .iter()
                 .any(|e| e["event_type"] == "rule.matched")
         );
+
+        let _ = std::fs::remove_file(&wal_path);
+        let _ = std::fs::remove_dir(&wal_dir);
+    }
+
+    #[test]
+    fn test_opcua_handshake_uns_rbe_historian_snf_and_isa18_alarms() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::thread;
+
+        // 1. OPC UA Binary HELF/ACKF loopback handshake + writable node validation
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf = [0_u8; 64];
+            let n = sock.read(&mut buf).unwrap();
+            assert!(n >= 28);
+            assert_eq!(&buf[0..4], b"HELF");
+            let mut ack = Vec::with_capacity(28);
+            ack.extend_from_slice(b"ACKF");
+            ack.extend_from_slice(&28_u32.to_le_bytes());
+            ack.extend_from_slice(&0_u32.to_le_bytes());
+            ack.extend_from_slice(&65_536_u32.to_le_bytes());
+            ack.extend_from_slice(&65_536_u32.to_le_bytes());
+            ack.extend_from_slice(&(16_u32 * 1024 * 1024).to_le_bytes());
+            ack.extend_from_slice(&4096_u32.to_le_bytes());
+            sock.write_all(&ack).unwrap();
+        });
+
+        let mut ua = OpcUaDriver::new(
+            "opcua-weld-01",
+            OpcUaConfig {
+                host: "127.0.0.1".to_string(),
+                port,
+                transport_mode: OpcUaTransportMode::TcpLive,
+                allow_loopback: true,
+                nodes: vec![
+                    OpcUaNodeDefinition {
+                        tag: "weld.current_ma".to_string(),
+                        node_id: "ns=2;s=Weld.CurrentMa".to_string(),
+                        writable: true,
+                    },
+                    OpcUaNodeDefinition {
+                        tag: "weld.readonly_counter".to_string(),
+                        node_id: "ns=2;i=1001".to_string(),
+                        writable: false,
+                    },
+                ],
+                ..OpcUaConfig::default()
+            },
+        );
+        ua.connect().unwrap();
+        handle.join().unwrap();
+        ua.write_tag("weld.current_ma", &TagValue::Int(10000))
+            .unwrap();
+        assert_eq!(
+            ua.read_tag("weld.current_ma").unwrap(),
+            TagValue::Int(10000)
+        );
+        assert_eq!(
+            ua.write_tag("weld.readonly_counter", &TagValue::Int(5))
+                .unwrap_err()
+                .code,
+            "invalid_parameter"
+        );
+
+        // 2. ISA-95 UNS binding, Deadband RBE Historian, SnF Outbox, and ISA-18.2 Alarms + WAL
+        let wal_dir = std::env::temp_dir().join("aolinks-scada-platform-test");
+        let _ = std::fs::create_dir_all(&wal_dir);
+        let wal_path = wal_dir.join("scada.jsonl");
+        let _ = std::fs::remove_file(&wal_path);
+
+        {
+            let mut reg = TenantDriverRegistry::new();
+            reg.enable_wal(wal_path.clone()).unwrap();
+
+            let reg_ua = json!({
+                "version": 1, "id": "reg-ua", "storeId": "factory-vn",
+                "kind": "command", "name": "driver.register_profile",
+                "payload": {
+                    "id": "ua-bodyshop-01",
+                    "type": "opcua",
+                    "host": "10.0.40.15",
+                    "port": 4840,
+                    "autoConnect": true,
+                    "nodes": [
+                        { "tag": "temp_c", "nodeId": "ns=2;s=Oven.TempC", "writable": true }
+                    ]
+                }
+            })
+            .to_string();
+            dispatch_registry_envelope(&reg, &reg_ua).unwrap();
+
+            // Bind UNS path with 2_000 milli (2 units) RBE deadband
+            let bind_uns = json!({
+                "version": 1, "id": "uns-1", "storeId": "factory-vn",
+                "kind": "command", "name": "uns.bind_tag",
+                "payload": {
+                    "unsPath": "vinfast/hp/paint/oven_1/temp_c",
+                    "driverId": "ua-bodyshop-01",
+                    "tag": "temp_c",
+                    "deadbandMilli": 2000
+                }
+            })
+            .to_string();
+            let bind_res: serde_json::Value =
+                serde_json::from_str(&dispatch_registry_envelope(&reg, &bind_uns).unwrap())
+                    .unwrap();
+            assert_eq!(bind_res["payload"]["birthStatus"], "DBIRTH");
+
+            // Write 180 -> published; 181 (delta 1000 < 2000) -> RBE suppressed; 185 -> published!
+            for (idx, val) in [180_i64, 181, 185].into_iter().enumerate() {
+                let w = json!({
+                    "version": 1, "id": format!("w-{idx}"), "storeId": "factory-vn",
+                    "kind": "command", "name": "device.write_tag",
+                    "payload": { "driverId": "ua-bodyshop-01", "tag": "temp_c", "value": val }
+                })
+                .to_string();
+                dispatch_registry_envelope(&reg, &w).unwrap();
+            }
+
+            // OPC UA execute_command("write_node") also feeds UNS Historian & SnF (190 - 185 = 5 >= 2)
+            let wn_ok = json!({
+                "version": 1, "id": "wn-ok", "storeId": "factory-vn",
+                "kind": "command", "name": "device.command",
+                "payload": {
+                    "driverId": "ua-bodyshop-01",
+                    "command": "write_node",
+                    "params": { "nodeId": "ns=2;s=Oven.TempC", "value": 190 }
+                }
+            })
+            .to_string();
+            dispatch_registry_envelope(&reg, &wn_ok).unwrap();
+
+            let hist = json!({
+                "version": 1, "id": "hq-1", "storeId": "factory-vn",
+                "kind": "query", "name": "historian.query",
+                "payload": { "unsPath": "vinfast/hp/paint/oven_1/temp_c" }
+            })
+            .to_string();
+            let hist_res: serde_json::Value =
+                serde_json::from_str(&dispatch_registry_envelope(&reg, &hist).unwrap()).unwrap();
+            assert_eq!(hist_res["payload"]["count"], 3);
+
+            let snf_peek = json!({
+                "version": 1, "id": "snf-p", "storeId": "factory-vn",
+                "kind": "query", "name": "snf.peek", "payload": { "limit": 10 }
+            })
+            .to_string();
+            let snf_res: serde_json::Value =
+                serde_json::from_str(&dispatch_registry_envelope(&reg, &snf_peek).unwrap())
+                    .unwrap();
+            assert_eq!(snf_res["payload"]["bufferedCount"], 3);
+            let max_seq = snf_res["payload"]["newestSeq"].as_u64().unwrap();
+
+            let snf_ack = json!({
+                "version": 1, "id": "snf-a", "storeId": "factory-vn",
+                "kind": "command", "name": "snf.ack",
+                "payload": { "upToSeq": max_seq }
+            })
+            .to_string();
+            let ack_res: serde_json::Value =
+                serde_json::from_str(&dispatch_registry_envelope(&reg, &snf_ack).unwrap()).unwrap();
+            assert_eq!(ack_res["payload"]["acked"], 3);
+            assert_eq!(ack_res["payload"]["remainingCount"], 0);
+
+            // Trip E-Stop auto-raises Critical ISA-18.2 alarm -> acknowledge -> shelve stays valid on active
+            let trip = json!({
+                "version": 1, "id": "trip-ua", "storeId": "factory-vn",
+                "kind": "command", "name": "device.command",
+                "payload": { "driverId": "ua-bodyshop-01", "command": "trip_estop", "params": {} }
+            })
+            .to_string();
+            dispatch_registry_envelope(&reg, &trip).unwrap();
+
+            let ack_alarm = json!({
+                "version": 1, "id": "ack-al", "storeId": "factory-vn",
+                "kind": "command", "name": "alarm.acknowledge",
+                "payload": { "id": "safety:ua-bodyshop-01:trip_estop", "actor": "manager-01" }
+            })
+            .to_string();
+            let al_res: serde_json::Value =
+                serde_json::from_str(&dispatch_registry_envelope(&reg, &ack_alarm).unwrap())
+                    .unwrap();
+            assert_eq!(al_res["payload"]["state"], "active_acked");
+        }
+
+        // Verify UNS bindings & acknowledged safety alarm survive WAL restart cleanly!
+        let mut recovered = TenantDriverRegistry::new();
+        recovered.enable_wal(wal_path.clone()).unwrap();
+        let uns_q = json!({
+            "version": 1, "id": "uns-q", "storeId": "factory-vn",
+            "kind": "query", "name": "uns.list", "payload": {}
+        })
+        .to_string();
+        let uns_res: serde_json::Value =
+            serde_json::from_str(&dispatch_registry_envelope(&recovered, &uns_q).unwrap()).unwrap();
+        assert_eq!(uns_res["payload"]["count"], 1);
+
+        let alarms_q = json!({
+            "version": 1, "id": "al-q", "storeId": "factory-vn",
+            "kind": "query", "name": "alarm.list", "payload": {}
+        })
+        .to_string();
+        let alarms_res: serde_json::Value =
+            serde_json::from_str(&dispatch_registry_envelope(&recovered, &alarms_q).unwrap())
+                .unwrap();
+        assert_eq!(alarms_res["payload"]["summary"]["activeCount"], 1);
+        assert_eq!(alarms_res["payload"]["alarms"][0]["state"], "active_acked");
+
+        // Clear acknowledged OPC UA safety alarm cleanly -> ClearedAcked (and shelve must be rejected)
+        let clear_ua_alarm = json!({
+            "version": 1, "id": "clr-ua", "storeId": "factory-vn",
+            "kind": "command", "name": "alarm.clear",
+            "payload": { "id": "safety:ua-bodyshop-01:trip_estop" }
+        })
+        .to_string();
+        dispatch_registry_envelope(&recovered, &clear_ua_alarm).unwrap();
+
+        let alarms_after: serde_json::Value =
+            serde_json::from_str(&dispatch_registry_envelope(&recovered, &alarms_q).unwrap())
+                .unwrap();
+        assert_eq!(alarms_after["payload"]["summary"]["activeCount"], 0);
+        assert_eq!(
+            alarms_after["payload"]["alarms"][0]["state"],
+            "cleared_acked"
+        );
+
+        let shelve_cleared = json!({
+            "version": 1, "id": "sh-cleared", "storeId": "factory-vn",
+            "kind": "command", "name": "alarm.shelve",
+            "payload": { "id": "safety:ua-bodyshop-01:trip_estop", "actor": "manager-01", "durationSec": 120 }
+        })
+        .to_string();
+        assert!(dispatch_registry_envelope(&recovered, &shelve_cleared).is_err());
+
+        // Simulator reset_estop auto-clears its associated safety alarm cleanly
+        for (id, cmd) in [("trip-sim", "trip_estop"), ("reset-sim", "reset_estop")] {
+            let env = json!({
+                "version": 1, "id": id, "storeId": "factory-vn",
+                "kind": "command", "name": "device.command",
+                "payload": { "driverId": "sim-warehouse-01", "command": cmd, "params": {} }
+            })
+            .to_string();
+            dispatch_registry_envelope(&recovered, &env).unwrap();
+        }
+        let alarms_sim: serde_json::Value =
+            serde_json::from_str(&dispatch_registry_envelope(&recovered, &alarms_q).unwrap())
+                .unwrap();
+        let sim_alarm = alarms_sim["payload"]["alarms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["id"] == "safety:sim-warehouse-01:trip_estop")
+            .unwrap();
+        assert_eq!(sim_alarm["state"], "cleared_unacked");
 
         let _ = std::fs::remove_file(&wal_path);
         let _ = std::fs::remove_dir(&wal_dir);
