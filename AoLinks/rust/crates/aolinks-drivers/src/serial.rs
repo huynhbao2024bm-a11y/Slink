@@ -168,8 +168,16 @@ impl SerialDriver {
             }
 
             let tail = upper[cursor..].trim_start();
-            let unit_is_kg = tail.starts_with("KG") || tail.starts_with("(KG)");
-            let unit_is_g = !unit_is_kg && (tail.starts_with('G') || tail.starts_with("(G)"));
+            let unit_is_kg = if let Some(rest) = tail.strip_prefix("KG") {
+                !rest.starts_with(|c: char| c.is_ascii_alphabetic())
+            } else {
+                tail.starts_with("(KG)")
+            };
+            let unit_is_g = if !unit_is_kg && let Some(rest) = tail.strip_prefix('G') {
+                !rest.starts_with(|c: char| c.is_ascii_alphabetic())
+            } else {
+                !unit_is_kg && tail.starts_with("(G)")
+            };
             if !unit_is_kg && !unit_is_g {
                 cursor += 1;
                 continue;
@@ -373,6 +381,101 @@ impl DeviceDriver for SerialDriver {
                     serde_json::json!({ "relay": relay, "state": state }),
                 );
                 Ok(serde_json::json!({ "relay": relay, "state": state }))
+            }
+            "ingest_frame" => {
+                self.safety.check_operational(&self.id, &self.tags, true)?;
+                let raw = params
+                    .get("frame")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| DriverError::invalid_parameter("Missing ASCII serial frame"))?;
+                if raw.is_empty() || raw.len() > 512 || raw.contains('\0') {
+                    return Err(DriverError::invalid_parameter(
+                        "Serial ASCII frame must be 1..=512 non-null bytes",
+                    ));
+                }
+                match self.config.profile {
+                    SerialDeviceProfile::ElectronicScale => {
+                        let (weight_grams, stable) = Self::parse_scale_ascii_frame(raw)
+                            .ok_or_else(|| {
+                                DriverError::invalid_parameter(
+                                    "Invalid ASCII scale weight frame (expected kg or g reading)",
+                                )
+                            })?;
+                        self.tags
+                            .insert("weight_grams".to_string(), TagValue::Int(weight_grams));
+                        self.tags
+                            .insert("stable".to_string(), TagValue::Bool(stable));
+                        push_bounded_event(
+                            &mut self.pending_events,
+                            &mut self.event_seq,
+                            &self.id,
+                            "scale.weight_measured",
+                            Some("weight_grams".to_string()),
+                            Some(TagValue::Int(weight_grams)),
+                            serde_json::json!({
+                                "weight_grams": weight_grams,
+                                "stable": stable
+                            }),
+                        );
+                        Ok(serde_json::json!({
+                            "profile": "electronic_scale",
+                            "weight_grams": weight_grams,
+                            "stable": stable
+                        }))
+                    }
+                    SerialDeviceProfile::BarcodeScanner => {
+                        let clean = raw.trim();
+                        if clean.is_empty()
+                            || clean.len() > 128
+                            || !clean.chars().all(|c| c.is_ascii_graphic() || c == ' ')
+                        {
+                            return Err(DriverError::invalid_parameter(
+                                "Barcode serial frame contains unsupported control characters",
+                            ));
+                        }
+                        let val = TagValue::String(clean.to_string());
+                        self.tags.insert("last_barcode".to_string(), val.clone());
+                        push_bounded_event(
+                            &mut self.pending_events,
+                            &mut self.event_seq,
+                            &self.id,
+                            "barcode.scanned",
+                            Some("last_barcode".to_string()),
+                            Some(val),
+                            serde_json::json!({ "barcode": clean }),
+                        );
+                        Ok(serde_json::json!({
+                            "profile": "barcode_scanner",
+                            "barcode": clean
+                        }))
+                    }
+                    SerialDeviceProfile::GenericAscii | SerialDeviceProfile::RelayBoard => {
+                        let clean = raw.trim();
+                        if clean.is_empty()
+                            || clean.len() > 256
+                            || clean.chars().any(char::is_control)
+                        {
+                            return Err(DriverError::invalid_parameter(
+                                "Serial frame must contain printable non-control characters (1..=256)",
+                            ));
+                        }
+                        let val = TagValue::String(clean.to_string());
+                        self.tags.insert("last_frame".to_string(), val.clone());
+                        push_bounded_event(
+                            &mut self.pending_events,
+                            &mut self.event_seq,
+                            &self.id,
+                            "serial.frame_received",
+                            Some("last_frame".to_string()),
+                            Some(val),
+                            serde_json::json!({ "frame": clean }),
+                        );
+                        Ok(serde_json::json!({
+                            "profile": "ascii",
+                            "frame": clean
+                        }))
+                    }
+                }
             }
             _ => Err(DriverError::invalid_parameter(format!(
                 "Unsupported serial command: {command}"

@@ -481,6 +481,483 @@ function registerAoLinksRoutes(app, {
     }
     return reply.code(200).send(eventsEnvelope.payload);
   });
+
+  // 8. Register Hardware / Simulator Device Profile Endpoint
+  app.post('/api/stores/:storeId/aolinks/devices/register', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    verifyCsrf(request, env);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+    const body = request.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new HostApiError(400, 'validation_error', 'Cấu hình thiết bị phải là đối tượng JSON.');
+    }
+    const idempotencyKey = extractIdempotencyKey(request);
+    const reqId = randomUUID();
+    const spec = { ...body };
+    delete spec.idempotencyKey;
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được khai báo cấu hình thiết bị.',
+    );
+
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: reqId,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+      kind: 'command',
+      name: 'driver.register_profile',
+      payload: spec,
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'driver.register_profile.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid register_profile response.');
+    }
+    const replayed = Boolean(response.idempotency?.replayed);
+    const effectiveId = replayed && response.id ? response.id : reqId;
+    await recordRunLog({
+      runId: effectiveId,
+      workflowId: 'driver.register_profile',
+      status: replayed ? 'replayed' : 'registered',
+      mode: 'commissioning',
+      storeId,
+      actorUserId: auth.userId,
+      occurredAt: new Date().toISOString(),
+    });
+    return reply.code(replayed ? 200 : 201).send({
+      profile: response.payload,
+      ...(response.idempotency ? { idempotency: response.idempotency } : {}),
+    });
+  });
+
+  // 9. Connect / Disconnect Device Driver Endpoint
+  app.post('/api/stores/:storeId/aolinks/devices/connection', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    verifyCsrf(request, env);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+    const body = request.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new HostApiError(400, 'validation_error', 'Yêu cầu kết nối phải là đối tượng JSON.');
+    }
+    const driverId = typeof body.driverId === 'string' ? body.driverId.trim() : '';
+    const action = typeof body.action === 'string' ? body.action.trim() : '';
+    if (!driverId || (action !== 'connect' && action !== 'disconnect')) {
+      throw new HostApiError(
+        400,
+        'validation_error',
+        'Cần driverId hợp lệ và action là "connect" hoặc "disconnect".',
+      );
+    }
+    const reqId = randomUUID();
+    const commandName = action === 'connect' ? 'driver.connect' : 'driver.disconnect';
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được đóng/ngắt kết nối thiết bị.',
+    );
+
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: reqId,
+      kind: 'command',
+      name: commandName,
+      payload: { driverId },
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== `${commandName}.result`
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid connection response.');
+    }
+    await recordRunLog({
+      runId: reqId,
+      workflowId: commandName,
+      status: String(response.payload.status || action),
+      mode: 'commissioning',
+      storeId,
+      actorUserId: auth.userId,
+      occurredAt: new Date().toISOString(),
+    });
+    return reply.code(200).send(response.payload);
+  });
+
+  // 10. Direct Device Tag Read & Write Endpoints
+  app.post('/api/stores/:storeId/aolinks/devices/tags/read', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    verifyCsrf(request, env);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+    const body = request.body || {};
+    const driverId = typeof body.driverId === 'string' ? body.driverId.trim() : '';
+    const tag = typeof body.tag === 'string' ? body.tag.trim() : '';
+    if (!driverId || !tag) {
+      throw new HostApiError(400, 'validation_error', 'Thiếu driverId hoặc tag.');
+    }
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được đọc tag thiết bị.',
+    );
+
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: randomUUID(),
+      kind: 'query',
+      name: 'device.read_tag',
+      payload: { driverId, tag },
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'device.read_tag.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid read_tag response.');
+    }
+    return reply.code(200).send(response.payload);
+  });
+
+  app.post('/api/stores/:storeId/aolinks/devices/tags/write', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    verifyCsrf(request, env);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+    const body = request.body || {};
+    const driverId = typeof body.driverId === 'string' ? body.driverId.trim() : '';
+    const tag = typeof body.tag === 'string' ? body.tag.trim() : '';
+    if (!driverId || !tag || body.value === undefined) {
+      throw new HostApiError(400, 'validation_error', 'Thiếu driverId, tag hoặc value.');
+    }
+    const idempotencyKey = extractIdempotencyKey(request);
+    const reqId = randomUUID();
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được ghi tag thiết bị.',
+    );
+
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: reqId,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+      kind: 'command',
+      name: 'device.write_tag',
+      payload: { driverId, tag, value: body.value },
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'device.write_tag.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid write_tag response.');
+    }
+    const replayed = Boolean(response.idempotency?.replayed);
+    const effectiveId = replayed && response.id ? response.id : reqId;
+    await recordRunLog({
+      runId: effectiveId,
+      workflowId: 'device.write_tag',
+      status: replayed ? 'replayed' : 'written',
+      mode: 'device_command',
+      storeId,
+      actorUserId: auth.userId,
+      occurredAt: new Date().toISOString(),
+    });
+    return reply.code(200).send({
+      ...response.payload,
+      events: response.events || [],
+      ...(response.idempotency ? { idempotency: response.idempotency } : {}),
+    });
+  });
+
+  // 11. Automation Rule Reactor Management & Event Evaluation Endpoints
+  app.get('/api/stores/:storeId/aolinks/rules', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được xem quy tắc tự động hóa.',
+    );
+
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: randomUUID(),
+      kind: 'query',
+      name: 'rule.list',
+      payload: {},
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'rule.list.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid rule.list response.');
+    }
+    return reply.code(200).send(response.payload);
+  });
+
+  app.post('/api/stores/:storeId/aolinks/rules', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    verifyCsrf(request, env);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+    const body = request.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new HostApiError(400, 'validation_error', 'Quy tắc tự động phải là đối tượng JSON.');
+    }
+    const idempotencyKey = extractIdempotencyKey(request);
+    const reqId = randomUUID();
+    const ruleSpec = { ...body };
+    delete ruleSpec.idempotencyKey;
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được cấu hình quy tắc tự động hóa.',
+    );
+
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: reqId,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+      kind: 'command',
+      name: 'rule.upsert',
+      payload: ruleSpec,
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'rule.upsert.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid rule.upsert response.');
+    }
+    const replayed = Boolean(response.idempotency?.replayed);
+    const effectiveId = replayed && response.id ? response.id : reqId;
+    await recordRunLog({
+      runId: effectiveId,
+      workflowId: `rule:${response.payload.id}`,
+      status: replayed ? 'replayed' : 'saved',
+      mode: 'rule_config',
+      storeId,
+      actorUserId: auth.userId,
+      occurredAt: new Date().toISOString(),
+    });
+    return reply.code(replayed ? 200 : 201).send({
+      rule: response.payload,
+      ...(response.idempotency ? { idempotency: response.idempotency } : {}),
+    });
+  });
+
+  app.delete('/api/stores/:storeId/aolinks/rules/:ruleId', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    verifyCsrf(request, env);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+    const ruleId = String(request.params.ruleId || '').trim();
+    if (!ruleId) {
+      throw new HostApiError(400, 'validation_error', 'Mã quy tắc không hợp lệ.');
+    }
+    const reqId = randomUUID();
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được xóa quy tắc tự động hóa.',
+    );
+
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: reqId,
+      kind: 'command',
+      name: 'rule.delete',
+      payload: { id: ruleId },
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'rule.delete.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid rule.delete response.');
+    }
+    await recordRunLog({
+      runId: reqId,
+      workflowId: `rule:${ruleId}`,
+      status: response.payload.deleted ? 'deleted' : 'not_found',
+      mode: 'rule_config',
+      storeId,
+      actorUserId: auth.userId,
+      occurredAt: new Date().toISOString(),
+    });
+    return reply.code(200).send(response.payload);
+  });
+
+  app.post('/api/stores/:storeId/aolinks/rules/evaluate-event', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    verifyCsrf(request, env);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+    const body = request.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new HostApiError(400, 'validation_error', 'Dữ liệu kiểm tra sự kiện phải là đối tượng JSON.');
+    }
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được kiểm thử điều kiện sự kiện.',
+    );
+
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: randomUUID(),
+      kind: 'command',
+      name: 'workflow.evaluate_device_event',
+      payload: {
+        workflow: body.workflow,
+        event: body.event,
+      },
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'workflow.evaluate_device_event.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid evaluate_device_event response.');
+    }
+    return reply.code(200).send(response.payload);
+  });
+
+  // 12. Real-Time Server-Sent Events (SSE) Stream for Hardware & Rule Telemetry
+  app.get('/api/stores/:storeId/aolinks/events/stream', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+
+    const rawSince = request.query?.sinceSeq ?? request.headers?.['last-event-id'];
+    let cursorSeq = parseNonNegativeSafeInt(rawSince, 0, {
+      min: 0,
+      max: Number.MAX_SAFE_INTEGER,
+      label: 'sinceSeq',
+    });
+    const pollMs = parseNonNegativeSafeInt(request.query?.pollMs, 1000, {
+      min: 100,
+      max: 5000,
+      label: 'pollMs',
+    });
+    const maxDurationMs = parseNonNegativeSafeInt(request.query?.maxDurationMs, 30_000, {
+      min: 100,
+      max: 300_000,
+      label: 'maxDurationMs',
+    });
+    const maxPolls = request.query?.maxPolls !== undefined
+      ? parseNonNegativeSafeInt(request.query.maxPolls, 1, {
+        min: 1,
+        max: 600,
+        label: 'maxPolls',
+      })
+      : null;
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được theo dõi luồng sự kiện thời gian thực.',
+    );
+
+    reply.hijack();
+    const raw = reply.raw;
+    raw.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-store, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+
+    let closed = false;
+    let pollCount = 0;
+    let timer = null;
+    const deadlineAt = Date.now() + maxDurationMs;
+
+    const closeStream = () => {
+      if (closed) return;
+      closed = true;
+      if (timer) clearTimeout(timer);
+      if (!raw.writableEnded) {
+        raw.end();
+      }
+    };
+
+    request.raw.on('close', closeStream);
+    raw.on('error', closeStream);
+
+    const pumpOnce = async () => {
+      if (closed || raw.writableEnded || raw.destroyed) return;
+      pollCount += 1;
+      try {
+        const pollRes = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+          version: 1,
+          id: randomUUID(),
+          kind: 'query',
+          name: 'events.poll',
+          payload: { sinceSeq: cursorSeq, limit: 100 },
+        });
+        if (closed || raw.writableEnded || raw.destroyed) return;
+
+        const events = pollRes?.payload?.events || [];
+        const latestSeq = Number(pollRes?.payload?.latestSeq || cursorSeq);
+        if (pollCount === 1) {
+          raw.write(`event: snapshot\nid: ${cursorSeq}\ndata: ${JSON.stringify({ sinceSeq: cursorSeq, latestSeq, count: events.length })}\n\n`);
+        }
+        for (const item of events) {
+          if (closed || raw.writableEnded || raw.destroyed) return;
+          raw.write(`event: device_event\nid: ${item.seq}\ndata: ${JSON.stringify(item)}\n\n`);
+          if (item.seq > cursorSeq) {
+            cursorSeq = item.seq;
+          }
+        }
+        if (events.length < 100 && latestSeq > cursorSeq) {
+          cursorSeq = latestSeq;
+        }
+        if (events.length === 0 && pollCount > 1 && !raw.writableEnded && !raw.destroyed) {
+          raw.write(`: heartbeat ${latestSeq}\n\n`);
+        }
+      } catch (err) {
+        if (!closed && !raw.writableEnded && !raw.destroyed) {
+          raw.write(`event: stream_error\ndata: ${JSON.stringify({ code: err?.code || 'stream_error', message: err?.message || 'Event poll failed' })}\n\n`);
+        }
+        closeStream();
+        return;
+      }
+
+      if (closed || raw.writableEnded || raw.destroyed || (maxPolls !== null && pollCount >= maxPolls) || Date.now() >= deadlineAt) {
+        closeStream();
+        return;
+      }
+      timer = setTimeout(pumpOnce, pollMs);
+    };
+
+    await pumpOnce();
+  });
 }
 
 module.exports = { HostApiError, registerAoLinksRoutes };

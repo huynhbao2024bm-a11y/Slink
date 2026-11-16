@@ -127,15 +127,19 @@ fn is_orchestrator_route(kind: &str, name: &str) -> bool {
 fn is_store_local_route(kind: &str, name: &str) -> bool {
     matches!(
         (kind, name),
-        ("query", "device.list" | "device.read_tag" | "events.poll")
-            | (
-                "command",
-                "driver.register_profile"
-                    | "driver.connect"
-                    | "driver.disconnect"
-                    | "device.write_tag"
-                    | "device.command"
-            )
+        (
+            "query",
+            "device.list" | "device.read_tag" | "events.poll" | "rule.list"
+        ) | (
+            "command",
+            "driver.register_profile"
+                | "driver.connect"
+                | "driver.disconnect"
+                | "device.write_tag"
+                | "device.command"
+                | "rule.upsert"
+                | "rule.delete"
+        )
     )
 }
 
@@ -360,7 +364,7 @@ fn dispatch_on_store_manager(
             ))
         }
         ("query", "events.poll") => {
-            let _ = driver_manager.poll_all_events_internal(record_history);
+            let emitted = driver_manager.poll_all_events_internal(record_history);
             let since_seq = match payload.get("sinceSeq") {
                 None | Some(Value::Null) => 0_u64,
                 Some(v) => v.as_u64().ok_or_else(|| {
@@ -393,10 +397,66 @@ fn dispatch_on_store_manager(
                         "latestSeq": latest_seq,
                         "events": events,
                     },
+                    "events": emitted
+                })
+                .to_string(),
+                false,
+            ))
+        }
+        ("query", "rule.list") => {
+            let rules = driver_manager.list_rules();
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "rule.list.result",
+                    "payload": {
+                        "rules": rules,
+                        "count": rules.len(),
+                    },
                     "events": []
                 })
                 .to_string(),
                 false,
+            ))
+        }
+        ("command", "rule.upsert") => {
+            let saved = driver_manager
+                .upsert_rule(payload)
+                .map_err(|e| format!("{}: {}", e.code, e.message))?;
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "rule.upsert.result",
+                    "payload": saved,
+                    "events": []
+                })
+                .to_string(),
+                true,
+            ))
+        }
+        ("command", "rule.delete") => {
+            let rule_id = payload
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "invalid_message: Missing rule id".to_string())?;
+            let deleted = driver_manager
+                .delete_rule(rule_id)
+                .map_err(|e| format!("{}: {}", e.code, e.message))?;
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "rule.delete.result",
+                    "payload": { "id": rule_id.trim(), "deleted": deleted },
+                    "events": []
+                })
+                .to_string(),
+                true,
             ))
         }
         ("command", "driver.register_profile") => {

@@ -1082,3 +1082,167 @@ test('dispatchDaemon enforces streaming response limit, Keep-Alive socket reuse,
     (err) => err.statusCode === 500 && err.code === 'daemon_misconfigured',
   );
 });
+
+test('Hardware commissioning, tag read/write, rule reactor HTTP APIs, and SSE event stream', async (t) => {
+  const commissionStore = 'a1111111-2222-4333-8444-555566667777';
+  const logged = [];
+  const app = Fastify({ logger: false });
+  t.after(() => app.close());
+
+  registerAoLinksRoutes(app, {
+    pool: {},
+    env: {},
+    authenticateSession: async () => ({ userId }),
+    verifyCsrf: () => {},
+    runWithStore: async (_pool, _actorId, _storeId, operation) => (
+      operation({ query: async () => ({ rows: [] }) }, { role: 'owner' })
+    ),
+    recordRunLog: async (entry) => { logged.push(entry); },
+  });
+  app.setErrorHandler((error, _request, reply) => {
+    reply.code(error.statusCode || 500).send({
+      error: { code: error.code || 'internal_error', message: error.message },
+    });
+  });
+
+  // 1. Register Serial Scale profile + connect + verify SSRF protection on Modbus host
+  const ssrfRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${commissionStore}/aolinks/devices/register`,
+    payload: { id: 'bad-plc', type: 'modbus_tcp', host: '127.0.0.1', port: 502 },
+  });
+  assert.equal(ssrfRes.statusCode, 400);
+
+  const regScaleRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${commissionStore}/aolinks/devices/register`,
+    headers: { 'idempotency-key': 'reg-scale-01' },
+    payload: {
+      id: 'scale-com4',
+      type: 'serial',
+      portName: 'COM4',
+      baudRate: 9600,
+      profile: 'electronic_scale',
+      autoConnect: false,
+    },
+  });
+  assert.equal(regScaleRes.statusCode, 201, regScaleRes.body);
+  assert.equal(regScaleRes.json().profile.status, 'disconnected');
+
+  // Connect device
+  const connRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${commissionStore}/aolinks/devices/connection`,
+    payload: { driverId: 'scale-com4', action: 'connect' },
+  });
+  assert.equal(connRes.statusCode, 200);
+  assert.equal(connRes.json().status, 'connected');
+
+  // 2. Write & read tag on Modbus simulated PLC (safety tags must remain read-only 409)
+  await app.inject({
+    method: 'POST',
+    url: `/api/stores/${commissionStore}/aolinks/devices/register`,
+    payload: {
+      id: 'plc-pack-01',
+      type: 'modbus_tcp',
+      host: '10.0.20.50',
+      port: 502,
+      autoConnect: true,
+      tags: [{ name: 'belt.speed_rpm', table: 'holding_register', address: 40010 }],
+    },
+  });
+  const safetyWriteErr = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${commissionStore}/aolinks/devices/tags/write`,
+    payload: { driverId: 'plc-pack-01', tag: 'safety.estop_active', value: false },
+  });
+  assert.equal(safetyWriteErr.statusCode, 409);
+  assert.equal(safetyWriteErr.json().error.code, 'interlock_open');
+
+  const writeTagRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${commissionStore}/aolinks/devices/tags/write`,
+    payload: { driverId: 'plc-pack-01', tag: 'belt.speed_rpm', value: 145 },
+  });
+  assert.equal(writeTagRes.statusCode, 200);
+  const readTagRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${commissionStore}/aolinks/devices/tags/read`,
+    payload: { driverId: 'plc-pack-01', tag: 'belt.speed_rpm' },
+  });
+  assert.equal(readTagRes.statusCode, 200);
+  assert.equal(readTagRes.json().value.value, 145);
+
+  // 3. Upsert auto-actuate rule + evaluate-event test + trigger via serial ingest_frame
+  const ruleRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${commissionStore}/aolinks/rules`,
+    payload: {
+      id: 'auto-lane-3',
+      name: 'Kiện nặng > 3kg sang làn 3',
+      eventType: 'scale.weight_measured',
+      conditions: [{ path: 'data.weight_grams', operator: 'greater_or_equal', value: 3000 }],
+      autoActuate: true,
+      targetDriverId: 'sim-warehouse-01',
+      targetCommand: 'divert_package',
+      targetParams: { lane: 3 },
+    },
+  });
+  assert.equal(ruleRes.statusCode, 201, ruleRes.body);
+
+  const listRulesRes = await app.inject({
+    method: 'GET',
+    url: `/api/stores/${commissionStore}/aolinks/rules`,
+  });
+  assert.equal(listRulesRes.statusCode, 200);
+  assert.equal(listRulesRes.json().count, 1);
+
+  const evalRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${commissionStore}/aolinks/rules/evaluate-event`,
+    payload: {
+      workflow: {
+        id: 'test-eval',
+        name: 'Probe',
+        trigger: { type: 'scale.weight_measured' },
+        conditions: [{ path: 'data.weight_grams', operator: 'within_range', value: { min: 2500, max: 5000 } }],
+        actions: [],
+      },
+      event: { type: 'scale.weight_measured', data: { weight_grams: 3500 } },
+    },
+  });
+  assert.equal(evalRes.statusCode, 200);
+  assert.equal(evalRes.json().status, 'matched');
+
+  const ingestRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${commissionStore}/aolinks/devices/command`,
+    payload: { driverId: 'scale-com4', command: 'ingest_frame', params: { frame: 'ST,GS,+003.80kg' } },
+  });
+  assert.equal(ingestRes.statusCode, 200, ingestRes.body);
+  const ingestEvents = ingestRes.json().events.map((e) => e.event_type);
+  assert.ok(ingestEvents.includes('scale.weight_measured'));
+  assert.ok(ingestEvents.includes('rule.actuated'));
+  assert.ok(ingestEvents.includes('package.diverted'));
+
+  // 4. SSE Real-Time Event Stream receives buffered events and stops cleanly at maxPolls=2
+  const sseRes = await app.inject({
+    method: 'GET',
+    url: `/api/stores/${commissionStore}/aolinks/events/stream?sinceSeq=0&pollMs=100&maxPolls=2`,
+  });
+  assert.equal(sseRes.statusCode, 200);
+  assert.ok(sseRes.headers['content-type'].startsWith('text/event-stream'));
+  assert.ok(sseRes.body.includes('event: snapshot'));
+  assert.ok(sseRes.body.includes('event: device_event'));
+  assert.ok(sseRes.body.includes('package.diverted'));
+
+  // 5. Delete rule cleans up properly & run-log captured commissioning actions
+  const delRuleRes = await app.inject({
+    method: 'DELETE',
+    url: `/api/stores/${commissionStore}/aolinks/rules/auto-lane-3`,
+  });
+  assert.equal(delRuleRes.statusCode, 200);
+  assert.equal(delRuleRes.json().deleted, true);
+  assert.ok(logged.some((entry) => entry.mode === 'commissioning'));
+  assert.ok(logged.some((entry) => entry.mode === 'rule_config'));
+});

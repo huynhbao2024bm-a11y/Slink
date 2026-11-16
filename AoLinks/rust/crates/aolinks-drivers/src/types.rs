@@ -128,6 +128,7 @@ pub trait DeviceDriver: Send + Sync {
         params: &serde_json::Value,
     ) -> Result<serde_json::Value, DriverError>;
     fn poll_events(&mut self) -> Vec<DeviceEvent>;
+    fn set_offline_replay(&mut self, _replaying: bool) {}
     fn snapshot_tags(&self) -> serde_json::Value {
         serde_json::json!({})
     }

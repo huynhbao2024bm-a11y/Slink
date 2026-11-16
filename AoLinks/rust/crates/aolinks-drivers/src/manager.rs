@@ -1,8 +1,12 @@
-use crate::modbus::{ModbusTcpConfig, ModbusTcpDriver};
-use crate::mqtt::{MqttDriver, MqttDriverConfig, valid_mqtt_topic_prefix};
+use crate::modbus::{ModbusTcpConfig, ModbusTcpDriver, ModbusTransportMode};
+use crate::mqtt::{MqttDriver, MqttDriverConfig, MqttTransportMode, valid_mqtt_topic_prefix};
+use crate::rules::{AutomationRule, RuleRegistry, make_rule_event};
 use crate::serial::{SerialDeviceProfile, SerialDriver, SerialPortConfig, valid_serial_port_name};
 use crate::simulator::DigitalTwinSimulator;
-use crate::types::{DeviceDriver, DeviceEvent, DriverError, DriverStatus, TagValue};
+use crate::types::{
+    DeviceDriver, DeviceEvent, DriverError, DriverStatus, MAX_DYNAMIC_TAGS, TagValue,
+    is_safety_tag, valid_tag_key,
+};
 use crate::wal::{IdempotencyLedger, RecordedEvent, WalRecord, WalStore};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -36,12 +40,25 @@ fn is_disallowed_ipv4(v4: Ipv4Addr) -> bool {
 }
 
 fn is_disallowed_ipv6(v6: Ipv6Addr) -> bool {
-    if let Some(v4) = v6.to_ipv4_mapped() {
+    if let Some(v4) = v6.to_ipv4_mapped().or_else(|| v6.to_ipv4()) {
         return is_disallowed_ipv4(v4);
     }
     let seg0 = v6.segments()[0];
     let is_link_local_unicast = (seg0 & 0xffc0) == 0xfe80;
-    v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() || is_link_local_unicast
+    let is_unique_local = (seg0 & 0xfe00) == 0xfc00;
+    v6.is_loopback()
+        || v6.is_unspecified()
+        || v6.is_multicast()
+        || is_link_local_unicast
+        || is_unique_local
+}
+
+/// Validates resolved IP addresses before opening outbound PLC/MQTT TCP sockets.
+pub fn is_allowed_resolved_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => !is_disallowed_ipv4(v4),
+        IpAddr::V6(v6) => !is_disallowed_ipv6(v6),
+    }
 }
 
 /// Validates PLC / broker hostnames or IP literals while blocking SSRF targets.
@@ -58,10 +75,7 @@ pub fn valid_network_host(host: &str) -> bool {
     };
 
     if let Ok(ip) = unbracketed.parse::<IpAddr>() {
-        return match ip {
-            IpAddr::V4(v4) => !is_disallowed_ipv4(v4),
-            IpAddr::V6(v6) => !is_disallowed_ipv6(v6),
-        };
+        return is_allowed_resolved_ip(ip);
     }
 
     if trimmed.contains(':') || trimmed.starts_with('.') || trimmed.ends_with('.') {
@@ -110,8 +124,11 @@ pub fn valid_network_host(host: &str) -> bool {
 /// Per-store isolated device, event, and idempotency coordinator.
 pub struct DriverManager {
     drivers: BTreeMap<String, Box<dyn DeviceDriver>>,
+    rules: RuleRegistry,
     event_history: VecDeque<RecordedEvent>,
     next_event_seq: u64,
+    rule_event_seq: u64,
+    replaying_wal: bool,
     idempotency: IdempotencyLedger,
 }
 
@@ -125,9 +142,19 @@ impl DriverManager {
     pub fn new() -> Self {
         Self {
             drivers: BTreeMap::new(),
+            rules: RuleRegistry::new(),
             event_history: VecDeque::new(),
             next_event_seq: 0,
+            rule_event_seq: 0,
+            replaying_wal: false,
             idempotency: IdempotencyLedger::new(),
+        }
+    }
+
+    pub(crate) fn set_replaying_wal(&mut self, replaying: bool) {
+        self.replaying_wal = replaying;
+        for driver in self.drivers.values_mut() {
+            driver.set_offline_replay(replaying);
         }
     }
 
@@ -172,7 +199,19 @@ impl DriverManager {
     }
 
     pub fn has_custom_drivers(&self) -> bool {
-        self.drivers.keys().any(|id| id != "sim-warehouse-01")
+        self.drivers.keys().any(|id| id != "sim-warehouse-01") || !self.rules.is_empty()
+    }
+
+    pub fn upsert_rule(&mut self, spec: &Value) -> Result<AutomationRule, DriverError> {
+        self.rules.upsert(spec)
+    }
+
+    pub fn delete_rule(&mut self, rule_id: &str) -> Result<bool, DriverError> {
+        self.rules.delete(rule_id)
+    }
+
+    pub fn list_rules(&self) -> Vec<AutomationRule> {
+        self.rules.list()
     }
 
     pub fn get_status(&self, driver_id: &str) -> Option<DriverStatus> {
@@ -267,6 +306,7 @@ impl DriverManager {
             }
         };
 
+        driver.set_offline_replay(self.replaying_wal);
         if auto_connect {
             driver.connect()?;
         }
@@ -351,6 +391,95 @@ impl DriverManager {
         }
     }
 
+    fn evaluate_and_record_events(
+        &mut self,
+        raw_events: Vec<DeviceEvent>,
+        record_history: bool,
+    ) -> Vec<DeviceEvent> {
+        let mut combined = Vec::with_capacity(raw_events.len());
+        for evt in raw_events {
+            combined.push(evt.clone());
+            if !record_history || self.rules.is_empty() {
+                continue;
+            }
+            let matching = self.rules.matching_rules_for(&evt.event_type);
+            for rule in matching {
+                let matched = RuleRegistry::evaluate_event(&rule, &evt).unwrap_or(false);
+                if !matched {
+                    continue;
+                }
+                combined.push(make_rule_event(
+                    &mut self.rule_event_seq,
+                    &rule,
+                    "rule.matched",
+                    json!({
+                        "ruleId": rule.id,
+                        "ruleName": rule.name,
+                        "sourceEventId": evt.id,
+                        "sourceDeviceId": evt.device_id,
+                        "autoActuate": rule.auto_actuate,
+                    }),
+                ));
+                if rule.auto_actuate
+                    && let (Some(driver_id), Some(cmd)) = (
+                        rule.target_driver_id.as_deref(),
+                        rule.target_command.as_deref(),
+                    )
+                {
+                    if let Some(interlock) = self.safety_interlock_error() {
+                        combined.push(make_rule_event(
+                            &mut self.rule_event_seq,
+                            &rule,
+                            "rule.actuation_blocked",
+                            json!({
+                                "ruleId": rule.id,
+                                "targetDriverId": driver_id,
+                                "targetCommand": cmd,
+                                "code": interlock.code,
+                                "message": interlock.message,
+                            }),
+                        ));
+                        continue;
+                    }
+                    match self.execute_command(driver_id, cmd, &rule.target_params) {
+                        Ok(actuation_res) => {
+                            combined.push(make_rule_event(
+                                &mut self.rule_event_seq,
+                                &rule,
+                                "rule.actuated",
+                                json!({
+                                    "ruleId": rule.id,
+                                    "targetDriverId": driver_id,
+                                    "targetCommand": cmd,
+                                    "result": actuation_res,
+                                }),
+                            ));
+                            if let Some(driver) = self.drivers.get_mut(driver_id) {
+                                combined.extend(driver.poll_events());
+                            }
+                        }
+                        Err(err) => {
+                            combined.push(make_rule_event(
+                                &mut self.rule_event_seq,
+                                &rule,
+                                "rule.actuation_failed",
+                                json!({
+                                    "ruleId": rule.id,
+                                    "targetDriverId": driver_id,
+                                    "targetCommand": cmd,
+                                    "code": err.code,
+                                    "message": err.message,
+                                }),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        self.record_events_into_history(&combined, record_history);
+        combined
+    }
+
     pub fn poll_driver_events(
         &mut self,
         driver_id: &str,
@@ -360,8 +489,7 @@ impl DriverManager {
             return Vec::new();
         };
         let events = driver.poll_events();
-        self.record_events_into_history(&events, record_history);
-        events
+        self.evaluate_and_record_events(events, record_history)
     }
 
     pub fn poll_all_events(&mut self) -> Vec<DeviceEvent> {
@@ -373,8 +501,7 @@ impl DriverManager {
         for driver in self.drivers.values_mut() {
             all_events.extend(driver.poll_events());
         }
-        self.record_events_into_history(&all_events, record_history);
-        all_events
+        self.evaluate_and_record_events(all_events, record_history)
     }
 
     pub fn query_events_since(&self, since_seq: u64, limit: usize) -> Vec<RecordedEvent> {
@@ -400,6 +527,10 @@ fn build_modbus_driver(
             .filter(|h| valid_network_host(h))
             .ok_or_else(|| DriverError::invalid_parameter("Invalid Modbus host"))?;
         cfg.host = host.to_string();
+    } else if !valid_network_host(&cfg.host) {
+        return Err(DriverError::invalid_parameter(
+            "Modbus registration requires a valid non-loopback 'host'",
+        ));
     }
     if let Some(port) = obj.get("port") {
         let p = port
@@ -420,6 +551,33 @@ fn build_modbus_driver(
         cfg.tags = serde_json::from_value(tags_val.clone()).map_err(|e| {
             DriverError::invalid_parameter(format!("Invalid Modbus tags definition: {e}"))
         })?;
+        if cfg.tags.len() > MAX_DYNAMIC_TAGS {
+            return Err(DriverError::invalid_parameter(format!(
+                "Modbus tags definition exceeds maximum {MAX_DYNAMIC_TAGS} tags"
+            )));
+        }
+        for t in &cfg.tags {
+            if is_safety_tag(&t.name) || !valid_tag_key(&t.name) {
+                return Err(DriverError::interlock_open(format!(
+                    "Modbus tag '{}' is invalid or reserved for safety interlocks",
+                    t.name
+                )));
+            }
+        }
+    }
+    if let Some(mode_val) = obj.get("transportMode") {
+        let mode_str = mode_val.as_str().ok_or_else(|| {
+            DriverError::invalid_parameter("Modbus transportMode must be a string")
+        })?;
+        cfg.transport_mode = match mode_str {
+            "simulated" => ModbusTransportMode::Simulated,
+            "tcp_live" => ModbusTransportMode::TcpLive,
+            _ => {
+                return Err(DriverError::invalid_parameter(
+                    "Invalid Modbus transportMode (expected 'simulated' or 'tcp_live')",
+                ));
+            }
+        };
     }
     Ok(Box::new(ModbusTcpDriver::new(driver_id, cfg)))
 }
@@ -436,6 +594,10 @@ fn build_mqtt_driver(
             .filter(|h| valid_network_host(h))
             .ok_or_else(|| DriverError::invalid_parameter("Invalid MQTT brokerHost"))?;
         cfg.broker_host = host.to_string();
+    } else if !valid_network_host(&cfg.broker_host) {
+        return Err(DriverError::invalid_parameter(
+            "MQTT registration requires a valid non-loopback 'brokerHost'",
+        ));
     }
     if let Some(port) = obj.get("brokerPort") {
         let p = port
@@ -468,6 +630,20 @@ fn build_mqtt_driver(
             .filter(|p| valid_mqtt_topic_prefix(p))
             .ok_or_else(|| DriverError::invalid_parameter("Invalid MQTT commandPrefix"))?;
         cfg.command_topic_prefix = prefix.to_string();
+    }
+    if let Some(mode_val) = obj.get("transportMode") {
+        let mode_str = mode_val
+            .as_str()
+            .ok_or_else(|| DriverError::invalid_parameter("MQTT transportMode must be a string"))?;
+        cfg.transport_mode = match mode_str {
+            "simulated" => MqttTransportMode::Simulated,
+            "tcp_live" => MqttTransportMode::TcpLive,
+            _ => {
+                return Err(DriverError::invalid_parameter(
+                    "Invalid MQTT transportMode (expected 'simulated' or 'tcp_live')",
+                ));
+            }
+        };
     }
     Ok(Box::new(MqttDriver::new(driver_id, cfg)))
 }
@@ -550,12 +726,15 @@ fn touch_store_lru(lru: &Mutex<VecDeque<String>>, store_id: &str) {
 
 fn should_replay_wal_record(name: &str, payload: &Value) -> bool {
     match name {
-        "driver.register_profile" | "driver.connect" | "driver.disconnect" | "device.write_tag" => {
-            true
-        }
+        "driver.register_profile"
+        | "driver.connect"
+        | "driver.disconnect"
+        | "device.write_tag"
+        | "rule.upsert"
+        | "rule.delete" => true,
         "device.command" => matches!(
             payload.get("command").and_then(Value::as_str),
-            Some("trip_estop" | "open_safety_door")
+            Some("trip_estop" | "reset_estop" | "open_safety_door" | "close_safety_door")
         ),
         _ => false,
     }
@@ -564,8 +743,11 @@ fn should_replay_wal_record(name: &str, payload: &Value) -> bool {
 fn compact_wal_records(records: Vec<WalRecord>) -> Vec<WalRecord> {
     let mut keep_seqs: BTreeSet<u64> = BTreeSet::new();
     let mut latest_conn: BTreeMap<(String, String), u64> = BTreeMap::new();
+    let mut first_connect_before_write: BTreeMap<(String, String), u64> = BTreeMap::new();
+    let mut has_tag_write: BTreeSet<(String, String)> = BTreeSet::new();
     let mut latest_tag: BTreeMap<(String, String, String), u64> = BTreeMap::new();
     let mut latest_safety: BTreeMap<(String, String, &str), Option<u64>> = BTreeMap::new();
+    let mut latest_rule: BTreeMap<(String, String), Option<u64>> = BTreeMap::new();
     let mut idem_seqs: VecDeque<u64> = VecDeque::new();
 
     for rec in &records {
@@ -579,7 +761,30 @@ fn compact_wal_records(records: Vec<WalRecord>) -> Vec<WalRecord> {
             "driver.register_profile" => {
                 keep_seqs.insert(rec.seq);
             }
-            "driver.connect" | "driver.disconnect" => {
+            "rule.upsert" => {
+                if let Some(rule_id) = rec.payload.get("id").and_then(Value::as_str).map(str::trim)
+                    && !rule_id.is_empty()
+                {
+                    latest_rule.insert((rec.store_id.clone(), rule_id.to_string()), Some(rec.seq));
+                }
+            }
+            "rule.delete" => {
+                if let Some(rule_id) = rec.payload.get("id").and_then(Value::as_str).map(str::trim)
+                    && !rule_id.is_empty()
+                {
+                    latest_rule.insert((rec.store_id.clone(), rule_id.to_string()), None);
+                }
+            }
+            "driver.connect" => {
+                if let Some(driver_id) = rec.payload.get("driverId").and_then(Value::as_str) {
+                    let key = (rec.store_id.clone(), driver_id.to_string());
+                    first_connect_before_write
+                        .entry(key.clone())
+                        .or_insert(rec.seq);
+                    latest_conn.insert(key, rec.seq);
+                }
+            }
+            "driver.disconnect" => {
                 if let Some(driver_id) = rec.payload.get("driverId").and_then(Value::as_str) {
                     latest_conn.insert((rec.store_id.clone(), driver_id.to_string()), rec.seq);
                 }
@@ -589,6 +794,7 @@ fn compact_wal_records(records: Vec<WalRecord>) -> Vec<WalRecord> {
                     rec.payload.get("driverId").and_then(Value::as_str),
                     rec.payload.get("tag").and_then(Value::as_str),
                 ) {
+                    has_tag_write.insert((rec.store_id.clone(), driver_id.to_string()));
                     latest_tag.insert(
                         (rec.store_id.clone(), driver_id.to_string(), tag.to_string()),
                         rec.seq,
@@ -634,8 +840,14 @@ fn compact_wal_records(records: Vec<WalRecord>) -> Vec<WalRecord> {
     }
 
     keep_seqs.extend(latest_conn.into_values());
+    for key in has_tag_write {
+        if let Some(seq) = first_connect_before_write.get(&key) {
+            keep_seqs.insert(*seq);
+        }
+    }
     keep_seqs.extend(latest_tag.into_values());
     keep_seqs.extend(latest_safety.into_values().flatten());
+    keep_seqs.extend(latest_rule.into_values().flatten());
     keep_seqs.extend(idem_seqs);
 
     records
@@ -859,6 +1071,11 @@ impl TenantDriverRegistry {
             max_seq = max_seq.max(record.seq);
             let store_id = record.store_id.clone();
             if should_replay_wal_record(&record.name, &record.payload) {
+                if let Ok(store_arc) = staged.get_or_init_store(&store_id)
+                    && let Ok(mut mgr) = store_arc.lock()
+                {
+                    mgr.set_replaying_wal(true);
+                }
                 let replay_envelope = json!({
                     "version": 1,
                     "id": format!("wal-replay-{}", record.seq),
@@ -867,10 +1084,15 @@ impl TenantDriverRegistry {
                     "name": record.name,
                     "payload": record.payload,
                 });
-                crate::dispatcher::dispatch_registry_envelope(
+                if let Err(err) = crate::dispatcher::dispatch_registry_envelope(
                     &staged,
                     &replay_envelope.to_string(),
-                )?;
+                ) {
+                    eprintln!(
+                        "AoLinks WAL replay skipped non-fatal entry seq {}: {err}",
+                        record.seq
+                    );
+                }
             }
             if let (Some(key), Some(digest_hex), Some(resp)) = (
                 record.idempotency_key,
@@ -891,6 +1113,7 @@ impl TenantDriverRegistry {
         if let Ok(stores_guard) = staged.stores.read() {
             for arc in stores_guard.values() {
                 if let Ok(mut mgr) = arc.lock() {
+                    mgr.set_replaying_wal(false);
                     let _ = mgr.poll_all_events_internal(false);
                 }
             }

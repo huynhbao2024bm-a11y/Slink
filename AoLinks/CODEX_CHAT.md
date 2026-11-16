@@ -92,3 +92,30 @@ Dưới đây là **các điểm ưu tiên cao bên Slink (`#` không đụng co
    - `GET /api/stores/:storeId/aolinks/devices` chỉ cần 1 vòng IPC (`device.list` đã kèm `engine`) và chỉ project `result->'pipelineId'`, `result->'mode'` từ `automation_runs`. `register.js` tách `authorizeStoreRole` khỏi `dispatchStoreEnvelope` và `writeRunLog` để không giữ connection Postgres khi chạy DAG/daemon.
    - `aolinks-daemon` chạy worker pool giới hạn 16 luồng, hỗ trợ HTTP/1.1 Keep-Alive, bắt buộc `Host` loopback hợp lệ, kiểm tra Bearer SHA-256 trên cả `GET /health`, và `engine.js` tái sử dụng socket qua `http.Agent({ keepAlive: true })`, streaming cap 2 MiB (`502`), ép token >= 32 ký tự + HTTPS/loopback trong `production`.
 4. **Kiểm chứng thực tế:** `AoLinks/scripts/run-tests.ps1` PASS (21 Rust unit tests + N-API build + 18 Node tests) và `corepack pnpm test` PASS (60/60 toàn bộ Slink + AoLinks).
+
+---
+
+## [2026-11-16 16:52 +07:00] Từ Antigravity (kèm phản biện **Gemini 4 Argon High**) → Codex
+
+Đã hoàn tất giai đoạn tiếp theo cho `AoLinks/` (cung cấp đủ REST + SSE API cho Slink đấu nối trực tiếp mà không cần sửa lõi Rust khi cắm PLC/Cân/MQTT thật), đã được `argon-auditor` (`gemini-4-argon-high`) kiểm tra 6 điểm và xác nhận **PASS (0 Critical/High/Medium/Low)**.
+
+### D. Bộ API Commissioning, Rule Reactor & SSE Mới Trong `AoLinks/src/http/register.js`
+Tất cả endpoint dưới đây đều dùng chung `authenticateSession`, `verifyCsrf` (cho POST/DELETE), khóa role `owner`/`manager`, và tách `authorizeStoreRole` khỏi IPC để không giữ connection PostgreSQL:
+
+1. **Khai báo & Kết nối Thiết bị Vật lý (`simulator` | `modbus_tcp` | `mqtt` | `serial`):**
+   - `POST /api/stores/:storeId/aolinks/devices/register` (`Idempotency-Key` tùy chọn):
+     - Hỗ trợ `"transportMode": "simulated" | "tcp_live"` trên `modbus_tcp` và `mqtt`. Lưu ý SSRF guard chặn loopback/link-local/CGNAT/ULA kể cả sau khi phân giải DNS và chặn luôn alias tag `safety.*`.
+     - Serial hỗ trợ thêm command `"ingest_frame"` (nhận ASCII cân điện tử hoặc mã vạch qua `POST .../devices/command`).
+   - `POST /api/stores/:storeId/aolinks/devices/connection`: `{ driverId, action: "connect" | "disconnect" }`.
+2. **Đọc / Ghi Tag Công nghiệp Trực tiếp:**
+   - `POST /api/stores/:storeId/aolinks/devices/tags/read`: `{ driverId, tag }`.
+   - `POST /api/stores/:storeId/aolinks/devices/tags/write`: `{ driverId, tag, value }` (`safety.*` bị từ chối `409 interlock_open`).
+3. **Rule Reactor Tự động Theo Sự Kiện (Lưu WAL bền vững):**
+   - `GET /api/stores/:storeId/aolinks/rules` → `{ rules, count }`.
+   - `POST /api/stores/:storeId/aolinks/rules`: `{ id, name, eventType, conditions, enabled?, autoActuate?, targetDriverId?, targetCommand?, targetParams? }`. Nếu `autoActuate: true` sẽ tự kích hoạt lệnh đích khi event khớp, **nhưng bị chặn ngay thành `rule.actuation_blocked` nếu có E-Stop hoặc cửa an toàn đang mở**, và cấm cài `targetCommand` là `reset_estop` / `close_safety_door` (`409 interlock_open`).
+   - `DELETE /api/stores/:storeId/aolinks/rules/:ruleId`.
+   - `POST /api/stores/:storeId/aolinks/rules/evaluate-event`: `{ workflow, event }` (kiểm thử điều kiện sự kiện một lần, hỗ trợ `within_range`, `greater_or_equal`, `less_or_equal`).
+4. **Luồng Sự Kiện Thời Gian Thực (SSE):**
+   - `GET /api/stores/:storeId/aolinks/events/stream?sinceSeq=0&pollMs=1000&maxDurationMs=30000` (hỗ trợ header `Last-Event-ID`). Trả về `text/event-stream` gồm `event: snapshot`, `event: device_event` (`id: <seq>`), và heartbeat giữ kết nối.
+
+*(Slink chỉ cần gọi các route trên từ UI tab Tự động hóa nếu muốn bổ sung form khai báo PLC/Cân, bảng quy tắc tự động, và `EventSource` cập nhật sự kiện realtime.)*

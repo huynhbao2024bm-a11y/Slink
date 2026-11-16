@@ -2,6 +2,7 @@ pub mod dispatcher;
 pub mod manager;
 pub mod modbus;
 pub mod mqtt;
+pub mod rules;
 pub mod serial;
 pub mod simulator;
 pub mod types;
@@ -9,8 +10,14 @@ pub mod wal;
 
 pub use dispatcher::{dispatch_envelope, dispatch_registry_envelope};
 pub use manager::{DriverManager, TenantDriverRegistry};
-pub use modbus::{ModbusTable, ModbusTagDefinition, ModbusTcpConfig, ModbusTcpDriver};
-pub use mqtt::{MqttDriver, MqttDriverConfig, valid_mqtt_topic_prefix};
+pub use modbus::{
+    ModbusTable, ModbusTagDefinition, ModbusTcpConfig, ModbusTcpDriver, ModbusTransportMode,
+};
+pub use mqtt::{
+    MqttDriver, MqttDriverConfig, MqttTransportMode, build_mqtt_connect_packet,
+    build_mqtt_publish_packet, parse_mqtt_connack, valid_mqtt_topic_prefix,
+};
+pub use rules::{AutomationRule, RuleRegistry};
 pub use serial::{SerialDeviceProfile, SerialDriver, SerialPortConfig, valid_serial_port_name};
 pub use simulator::DigitalTwinSimulator;
 pub use types::{DeviceDriver, DeviceEvent, DriverError, DriverStatus, TagValue};
@@ -605,6 +612,335 @@ mod tests {
 
         let _ = std::fs::remove_file(&unframed_path);
         let _ = std::fs::remove_file(&safe_wal_path);
+        let _ = std::fs::remove_dir(&wal_dir);
+    }
+
+    #[test]
+    fn test_live_modbus_mbap_mqtt_codecs_serial_ingest_and_rule_reactor() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::thread;
+
+        // 1. Live Modbus TCP MBAP server loopback test (connect + 0x05 write_coil + 0x03 poll_holding_registers + 0x85 exception)
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server_handle = thread::spawn(move || {
+            for idx in 0..4 {
+                let (mut sock, _) = listener.accept().unwrap();
+                if idx == 0 {
+                    // Initial connect() TCP probe closes immediately
+                    continue;
+                }
+                let mut hdr = [0_u8; 7];
+                sock.read_exact(&mut hdr).unwrap();
+                let mbap_len = u16::from_be_bytes([hdr[4], hdr[5]]) as usize;
+                let mut pdu = vec![0_u8; mbap_len - 1];
+                sock.read_exact(&mut pdu).unwrap();
+                let resp_pdu: Vec<u8> = match (idx, pdu[0]) {
+                    (1, 0x05) => pdu.clone(), // Echo 0x05 Write Single Coil
+                    (2, 0x03) => vec![0x03, 0x04, 0x04, 0xD2, 0x00, 0x2A], // 2 regs: 1234, 42
+                    (_, fn_code) => vec![fn_code | 0x80, 0x02], // Illegal Data Address exception
+                };
+                let resp_frame = ModbusTcpDriver::build_mbap_frame(
+                    u16::from_be_bytes([hdr[0], hdr[1]]),
+                    hdr[6],
+                    &resp_pdu,
+                )
+                .unwrap();
+                sock.write_all(&resp_frame).unwrap();
+            }
+        });
+
+        let mut modbus_live = ModbusTcpDriver::new(
+            "plc-live-01",
+            ModbusTcpConfig {
+                host: "127.0.0.1".to_string(),
+                port,
+                unit_id: 1,
+                timeout_ms: 1500,
+                transport_mode: ModbusTransportMode::TcpLive,
+                allow_loopback: true,
+                tags: vec![
+                    ModbusTagDefinition {
+                        name: "valve.open".to_string(),
+                        table: ModbusTable::Coil,
+                        address: 10,
+                        bit_offset: None,
+                        scale_milli: None,
+                    },
+                    ModbusTagDefinition {
+                        name: "oven.temp_c".to_string(),
+                        table: ModbusTable::HoldingRegister,
+                        address: 100,
+                        bit_offset: None,
+                        scale_milli: None,
+                    },
+                ],
+            },
+        );
+        // Polling while disconnected must fail cleanly before connect()
+        assert_eq!(
+            modbus_live
+                .execute_command(
+                    "poll_holding_registers",
+                    &json!({ "address": 100, "quantity": 1 }),
+                )
+                .unwrap_err()
+                .code,
+            "driver_disconnected"
+        );
+        modbus_live.connect().unwrap();
+        let coil_res = modbus_live
+            .execute_command("write_coil", &json!({ "address": 10, "value": true }))
+            .unwrap();
+        assert_eq!(coil_res["written"], true);
+
+        let poll_res = modbus_live
+            .execute_command(
+                "poll_holding_registers",
+                &json!({ "address": 100, "quantity": 2 }),
+            )
+            .unwrap();
+        assert_eq!(poll_res["registers"], json!([1234, 42]));
+        assert_eq!(
+            modbus_live.read_tag("oven.temp_c").unwrap(),
+            TagValue::Int(1234)
+        );
+
+        let exc_err = modbus_live
+            .execute_command("write_register", &json!({ "address": 100, "value": 99 }))
+            .unwrap_err();
+        assert_eq!(exc_err.code, "connection_failed");
+        assert!(exc_err.message.contains("0x02"));
+        server_handle.join().unwrap();
+
+        // 2. MQTT v3.1.1 CONNECT / PUBLISH codec + TcpLive broker handshake
+        let conn_pkt = build_mqtt_connect_packet("edge-01", 60).unwrap();
+        assert_eq!(conn_pkt[0], 0x10);
+        let pub_pkt =
+            build_mqtt_publish_packet("aolinks/commands/sort", b"{\"lane\":1}", 1, 7).unwrap();
+        assert_eq!(pub_pkt[0], 0x32);
+        assert!(parse_mqtt_connack(&[0x20, 0x02, 0x00, 0x00]).is_ok());
+        assert!(parse_mqtt_connack(&[0x20, 0x02, 0x00, 0x05]).is_err());
+
+        // 3. Autonomous RuleReactor + Safety Interlock blocking + Serial ingest_frame + WAL persistence
+        let wal_dir = std::env::temp_dir().join("aolinks-rule-reactor-test");
+        let _ = std::fs::create_dir_all(&wal_dir);
+        let wal_path = wal_dir.join("rules.jsonl");
+        let _ = std::fs::remove_file(&wal_path);
+
+        {
+            let mut reg = TenantDriverRegistry::new();
+            reg.enable_wal(wal_path.clone()).unwrap();
+
+            let reg_scale = json!({
+                "version": 1, "id": "reg-scale", "storeId": "factory-1",
+                "kind": "command", "name": "driver.register_profile",
+                "payload": {
+                    "id": "scale-line-1",
+                    "type": "serial",
+                    "portName": "COM3",
+                    "baudRate": 9600,
+                    "profile": "electronic_scale",
+                    "autoConnect": true
+                }
+            })
+            .to_string();
+            dispatch_registry_envelope(&reg, &reg_scale).unwrap();
+
+            // Rule rejecting reset_estop as targetCommand must fail with interlock_open
+            let unsafe_rule = json!({
+                "version": 1, "id": "bad-rule", "storeId": "factory-1",
+                "kind": "command", "name": "rule.upsert",
+                "payload": {
+                    "id": "never-reset-estop",
+                    "name": "Bad rule",
+                    "eventType": "scale.weight_measured",
+                    "conditions": [],
+                    "autoActuate": true,
+                    "targetDriverId": "sim-warehouse-01",
+                    "targetCommand": "reset_estop"
+                }
+            })
+            .to_string();
+            assert!(
+                dispatch_registry_envelope(&reg, &unsafe_rule)
+                    .unwrap_err()
+                    .starts_with("interlock_open:")
+            );
+
+            // Register heavy parcel diversion rule (1000..=5000g -> lane 2)
+            let upsert_rule = json!({
+                "version": 1, "id": "rule-1", "storeId": "factory-1",
+                "kind": "command", "name": "rule.upsert",
+                "payload": {
+                    "id": "heavy-parcel-lane-2",
+                    "name": "Phân làn kiện 1-5kg",
+                    "eventType": "scale.weight_measured",
+                    "conditions": [
+                        { "path": "data.weight_grams", "operator": "within_range", "value": { "min": 1000, "max": 5000 } },
+                        { "path": "data.stable", "operator": "equals", "value": true }
+                    ],
+                    "autoActuate": true,
+                    "targetDriverId": "sim-warehouse-01",
+                    "targetCommand": "divert_package",
+                    "targetParams": { "lane": 2 }
+                }
+            })
+            .to_string();
+            dispatch_registry_envelope(&reg, &upsert_rule).unwrap();
+
+            // While E-Stop is active on simulator, scale weight triggers rule.matched + rule.actuation_blocked (NO movement)
+            let trip = json!({
+                "version": 1, "id": "t-1", "storeId": "factory-1",
+                "kind": "command", "name": "device.command",
+                "payload": { "driverId": "sim-warehouse-01", "command": "trip_estop", "params": {} }
+            })
+            .to_string();
+            dispatch_registry_envelope(&reg, &trip).unwrap();
+
+            let ingest_blocked = json!({
+                "version": 1, "id": "ing-1", "storeId": "factory-1",
+                "kind": "command", "name": "device.command",
+                "payload": { "driverId": "scale-line-1", "command": "ingest_frame", "params": { "frame": "ST,GS,+002.45kg" } }
+            })
+            .to_string();
+            let blocked_res: serde_json::Value =
+                serde_json::from_str(&dispatch_registry_envelope(&reg, &ingest_blocked).unwrap())
+                    .unwrap();
+            let ev_types_blocked: Vec<&str> = blocked_res["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|e| e["event_type"].as_str())
+                .collect();
+            assert!(ev_types_blocked.contains(&"scale.weight_measured"));
+            assert!(ev_types_blocked.contains(&"rule.matched"));
+            assert!(ev_types_blocked.contains(&"rule.actuation_blocked"));
+            assert!(!ev_types_blocked.contains(&"package.diverted"));
+
+            // Reset E-Stop -> next weight frame automatically actuates divert_package lane 2
+            let reset = json!({
+                "version": 1, "id": "r-1", "storeId": "factory-1",
+                "kind": "command", "name": "device.command",
+                "payload": { "driverId": "sim-warehouse-01", "command": "reset_estop", "params": {} }
+            })
+            .to_string();
+            dispatch_registry_envelope(&reg, &reset).unwrap();
+
+            let ingest_ok = json!({
+                "version": 1, "id": "ing-2", "storeId": "factory-1",
+                "kind": "command", "name": "device.command",
+                "payload": { "driverId": "scale-line-1", "command": "ingest_frame", "params": { "frame": "ST,GS,+002.50kg" } }
+            })
+            .to_string();
+            let ok_res: serde_json::Value =
+                serde_json::from_str(&dispatch_registry_envelope(&reg, &ingest_ok).unwrap())
+                    .unwrap();
+            let ev_types_ok: Vec<&str> = ok_res["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|e| e["event_type"].as_str())
+                .collect();
+            assert!(ev_types_ok.contains(&"rule.actuated"));
+            assert!(ev_types_ok.contains(&"package.diverted"));
+        }
+
+        // Verify rule survives WAL restart cleanly
+        let mut recovered = TenantDriverRegistry::new();
+        recovered.enable_wal(wal_path.clone()).unwrap();
+        let list_rules = json!({
+            "version": 1, "id": "rl-1", "storeId": "factory-1",
+            "kind": "query", "name": "rule.list", "payload": {}
+        })
+        .to_string();
+        let rules_res: serde_json::Value =
+            serde_json::from_str(&dispatch_registry_envelope(&recovered, &list_rules).unwrap())
+                .unwrap();
+        assert_eq!(rules_res["payload"]["count"], 1);
+        assert_eq!(
+            rules_res["payload"]["rules"][0]["id"],
+            "heavy-parcel-lane-2"
+        );
+
+        // 4. Regression checks from Argon adversarial audit:
+        // - Numeric prefix before "GS" does not false-match 'G' unit
+        assert_eq!(
+            SerialDriver::parse_scale_ascii_frame("01 GS +003.80kg"),
+            Some((3800, true))
+        );
+        // - Omitted host/brokerHost defaults must NOT silently connect to 127.0.0.1 SSRF
+        let omitted_host_modbus = json!({
+            "version": 1, "id": "ssrf-mod", "storeId": "sec-store",
+            "kind": "command", "name": "driver.register_profile",
+            "payload": { "id": "plc-omit", "type": "modbus_tcp", "transportMode": "tcp_live", "port": 7100 }
+        })
+        .to_string();
+        assert!(
+            dispatch_registry_envelope(&recovered, &omitted_host_modbus)
+                .unwrap_err()
+                .starts_with("invalid_parameter:")
+        );
+        // - Custom Modbus tag definition cannot alias safety.door_open
+        let bad_safety_tag = json!({
+            "version": 1, "id": "mod-safety-tag", "storeId": "sec-store",
+            "kind": "command", "name": "driver.register_profile",
+            "payload": {
+                "id": "plc-bad-tag",
+                "type": "modbus_tcp",
+                "host": "10.0.10.22",
+                "tags": [{ "name": "safety.door_open", "table": "coil", "address": 1 }]
+            }
+        })
+        .to_string();
+        assert!(
+            dispatch_registry_envelope(&recovered, &bad_safety_tag)
+                .unwrap_err()
+                .starts_with("interlock_open:")
+        );
+        // - Scalar MQTT telemetry matches data.value condition and enforces connected check
+        let reg_mqtt = json!({
+            "version": 1, "id": "reg-mqtt", "storeId": "mqtt-store",
+            "kind": "command", "name": "driver.register_profile",
+            "payload": { "id": "sensor-1", "type": "mqtt", "brokerHost": "10.0.20.10", "autoConnect": true }
+        })
+        .to_string();
+        dispatch_registry_envelope(&recovered, &reg_mqtt).unwrap();
+        let mqtt_rule = json!({
+            "version": 1, "id": "rule-mqtt", "storeId": "mqtt-store",
+            "kind": "command", "name": "rule.upsert",
+            "payload": {
+                "id": "temp-high-alert",
+                "name": "Temp >= 80",
+                "eventType": "mqtt.telemetry_received",
+                "conditions": [{ "path": "data.value", "operator": "greater_or_equal", "value": 80 }]
+            }
+        })
+        .to_string();
+        dispatch_registry_envelope(&recovered, &mqtt_rule).unwrap();
+        let mqtt_ingest = json!({
+            "version": 1, "id": "ing-mqtt", "storeId": "mqtt-store",
+            "kind": "command", "name": "device.command",
+            "payload": {
+                "driverId": "sensor-1",
+                "command": "ingest_telemetry",
+                "params": { "topic": "aolinks/telemetry/furnace.temp", "value": 92 }
+            }
+        })
+        .to_string();
+        let mqtt_res: serde_json::Value =
+            serde_json::from_str(&dispatch_registry_envelope(&recovered, &mqtt_ingest).unwrap())
+                .unwrap();
+        assert!(
+            mqtt_res["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["event_type"] == "rule.matched")
+        );
+
+        let _ = std::fs::remove_file(&wal_path);
         let _ = std::fs::remove_dir(&wal_dir);
     }
 }
