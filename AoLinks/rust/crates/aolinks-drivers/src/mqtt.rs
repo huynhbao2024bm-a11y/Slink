@@ -184,25 +184,17 @@ impl DeviceDriver for MqttDriver {
                 );
                 Ok(serde_json::json!({ "estop_active": true }))
             }
-            "reset_estop" => {
-                let status = self.safety.reset_estop(
-                    &self.id,
-                    &mut self.tag_cache,
-                    &mut self.pending_events,
-                    &mut self.event_seq,
-                )?;
-                Ok(serde_json::json!({ "estop_active": false, "status": status }))
-            }
+            "reset_estop" => Err(DriverError::interlock_open(
+                "Hardware E-Stop on MQTT field device must be reset physically.",
+            )),
             "open_safety_door" => {
                 self.tag_cache
                     .insert("safety.door_open".to_string(), TagValue::Bool(true));
                 Ok(serde_json::json!({ "door_open": true }))
             }
-            "close_safety_door" => {
-                self.tag_cache
-                    .insert("safety.door_open".to_string(), TagValue::Bool(false));
-                Ok(serde_json::json!({ "door_open": false }))
-            }
+            "close_safety_door" => Err(DriverError::interlock_open(
+                "Physical safety door interlock cannot be cleared via MQTT software command.",
+            )),
             _ => {
                 self.safety
                     .check_operational(&self.id, &self.tag_cache, true)?;

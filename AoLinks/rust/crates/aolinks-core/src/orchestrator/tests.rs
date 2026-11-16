@@ -23,6 +23,12 @@ fn test_automotive_zero_drift_100_runs_exact_zero_error() {
     assert_eq!(res["outOfToleranceCount"], 0);
     assert_eq!(res["criticalPathCycleTimeMs"], 37300);
     assert_eq!(res["virtualSimTimeMs"], 3_730_000);
+    assert_eq!(res["oeeBps"], 10_000);
+    assert_eq!(res["availabilityBps"], 10_000);
+    assert_eq!(res["qualityBps"], 10_000);
+    assert_eq!(res["bottleneckStationId"], "ST-04");
+    assert_eq!(res["bottleneckShopId"], "SHOP-BIW");
+    assert_eq!(res["shopMetrics"].as_array().unwrap().len(), 6);
     let digest = res["referenceDigest"].as_str().unwrap();
     assert!(digest.starts_with("0x") && digest.len() == 18);
 

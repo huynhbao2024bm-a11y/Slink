@@ -1,12 +1,12 @@
 use aolinks_drivers::{TenantDriverRegistry, dispatch_registry_envelope};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
-static DRIVER_REGISTRY: OnceLock<std::result::Result<Mutex<TenantDriverRegistry>, String>> =
+static DRIVER_REGISTRY: OnceLock<std::result::Result<TenantDriverRegistry, String>> =
     OnceLock::new();
 
-fn get_driver_registry() -> &'static std::result::Result<Mutex<TenantDriverRegistry>, String> {
+fn get_driver_registry() -> &'static std::result::Result<TenantDriverRegistry, String> {
     DRIVER_REGISTRY.get_or_init(|| {
         let mut registry = TenantDriverRegistry::new();
         if let Ok(wal_path) = std::env::var("AOLINKS_WAL_PATH") {
@@ -15,24 +15,45 @@ fn get_driver_registry() -> &'static std::result::Result<Mutex<TenantDriverRegis
                 registry.enable_wal(std::path::PathBuf::from(trimmed))?;
             }
         }
-        Ok(Mutex::new(registry))
+        Ok(registry)
     })
 }
 
-#[napi(js_name = "dispatch")]
-pub fn dispatch(message_json: String) -> Result<String> {
-    let lock = get_driver_registry().as_ref().map_err(|err| {
+fn dispatch_internal(message_json: &str) -> Result<String> {
+    let registry = get_driver_registry().as_ref().map_err(|err| {
         Error::new(
             Status::GenericFailure,
             format!("internal_error: WAL initialization failed: {err}"),
         )
     })?;
-    let mut registry = lock.lock().map_err(|_| {
-        Error::new(
-            Status::GenericFailure,
-            "internal_error: Registry lock poisoned",
-        )
-    })?;
-    dispatch_registry_envelope(&mut registry, &message_json)
+    dispatch_registry_envelope(registry, message_json)
         .map_err(|error| Error::new(Status::InvalidArg, error))
+}
+
+#[napi(js_name = "dispatch")]
+pub fn dispatch(message_json: String) -> Result<String> {
+    dispatch_internal(&message_json)
+}
+
+pub struct DispatchTask {
+    message_json: String,
+}
+
+#[napi]
+impl Task for DispatchTask {
+    type Output = String;
+    type JsValue = String;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        dispatch_internal(&self.message_json)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+#[napi(js_name = "dispatchAsync")]
+pub fn dispatch_async(message_json: String) -> AsyncTask<DispatchTask> {
+    AsyncTask::new(DispatchTask { message_json })
 }

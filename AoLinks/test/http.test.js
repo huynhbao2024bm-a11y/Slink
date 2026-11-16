@@ -904,3 +904,181 @@ test('Multi-tenant isolation across stores and dispatchDaemon timeout/auth/error
     (err) => err.statusCode === 500 && err.code === 'wal_io_error' && !err.message.includes('C:\\secret'),
   );
 });
+
+test('workflow.evaluate_device_event, OEE/bottleneck analytics, safety door interlock, and single-trip GET /devices', async (t) => {
+  const { dispatch } = require('../src/core/engine');
+
+  // 1. workflow.evaluate_device_event with within_range & inclusive threshold operators
+  const evalMatched = await dispatch({
+    version: 1,
+    id: 'eval-dev-1',
+    kind: 'command',
+    name: 'workflow.evaluate_device_event',
+    payload: {
+      workflow: {
+        id: 'paint-temp-guard',
+        name: 'Paint Booth Guard',
+        trigger: { type: 'telemetry.sample' },
+        conditions: [
+          { path: 'data.tempC', operator: 'within_range', value: { min: 20, max: 26 } },
+          { path: 'data.humidityPct', operator: 'less_or_equal', value: 65 },
+        ],
+        actions: [{ id: 'ok', type: 'message.preview', config: { body: 'stable' } }],
+      },
+      event: { type: 'telemetry.sample', data: { tempC: 24, humidityPct: 65 } },
+    },
+  });
+  assert.equal(evalMatched.name, 'workflow.evaluate_device_event.result');
+  assert.equal(evalMatched.payload.status, 'matched');
+
+  const evalMissed = await dispatch({
+    version: 1,
+    id: 'eval-dev-2',
+    kind: 'command',
+    name: 'workflow.evaluate_device_event',
+    payload: {
+      workflow: {
+        id: 'paint-temp-guard',
+        name: 'Paint Booth Guard',
+        trigger: { type: 'telemetry.sample' },
+        conditions: [{ path: 'data.tempC', operator: 'within_range', value: { min: 20, max: 26 } }],
+        actions: [],
+      },
+      event: { type: 'telemetry.sample', data: { tempC: 29 } },
+    },
+  });
+  assert.equal(evalMissed.payload.status, 'not_matched');
+
+  // 2. Integer OEE basis points & bottleneck metadata + safety door 409 interlock + 1-trip GET /devices
+  const dispatchedNames = [];
+  const app = Fastify({ logger: false });
+  t.after(() => app.close());
+
+  registerAoLinksRoutes(app, {
+    pool: {},
+    env: {},
+    authenticateSession: async () => ({ userId }),
+    verifyCsrf: () => {},
+    runWithStore: async (_pool, _actorId, _storeId, operation) => (
+      operation({ query: async () => ({ rows: [] }) }, { role: 'owner' })
+    ),
+    dispatchMessage: async (msg, envArg) => {
+      dispatchedNames.push(msg.name);
+      return dispatch(msg, envArg);
+    },
+    recordRunLog: async () => {},
+  });
+  app.setErrorHandler((error, _request, reply) => {
+    reply.code(error.statusCode || 500).send({
+      error: { code: error.code || 'internal_error', message: error.message },
+    });
+  });
+
+  const doorStore = 'f83d9e10-2c10-4b2a-9a1b-111122223333';
+  await app.inject({
+    method: 'POST',
+    url: `/api/stores/${doorStore}/aolinks/devices/command`,
+    payload: { command: 'open_safety_door' },
+  });
+  const blockedByDoor = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${doorStore}/aolinks/orchestrator/automotive-runs`,
+    payload: { runs: 2, mode: 'zero_drift' },
+  });
+  assert.equal(blockedByDoor.statusCode, 409);
+  assert.equal(blockedByDoor.json().error.code, 'interlock_open');
+
+  await app.inject({
+    method: 'POST',
+    url: `/api/stores/${doorStore}/aolinks/devices/command`,
+    payload: { command: 'close_safety_door' },
+  });
+
+  const autoRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${doorStore}/aolinks/orchestrator/automotive-runs`,
+    payload: { runs: 4, mode: 'zero_drift' },
+  });
+  assert.equal(autoRes.statusCode, 201, autoRes.body);
+  const autoJson = autoRes.json();
+  assert.equal(autoJson.oeeBps, 10000);
+  assert.equal(autoJson.bottleneckStationId, 'ST-04');
+  assert.equal(autoJson.bottleneckShopId, 'SHOP-BIW');
+  assert.equal(autoJson.shopMetrics.length, 6);
+
+  // Verify GET /devices performs 1 IPC call (device.list), not 2 (engine.health + device.list)
+  const beforeLen = dispatchedNames.length;
+  const devRes = await app.inject({
+    method: 'GET',
+    url: `/api/stores/${doorStore}/aolinks/devices`,
+  });
+  assert.equal(devRes.statusCode, 200);
+  assert.deepEqual(dispatchedNames.slice(beforeLen), ['device.list']);
+  assert.equal(devRes.json().engine.status, 'ready');
+});
+
+test('dispatchDaemon enforces streaming response limit, Keep-Alive socket reuse, and production TLS/token rules', async (t) => {
+  const { dispatchDaemon } = require('../src/core/engine');
+  const http = require('node:http');
+
+  // 1. Streaming response cap (> 2 MiB) fails with 502 daemon_response_too_large
+  const hugePayload = 'x'.repeat(2 * 1024 * 1024 + 512);
+  const oversizedServer = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(`{"pad":"${hugePayload}"}`);
+  });
+  await new Promise((resolve) => oversizedServer.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    oversizedServer.closeAllConnections?.();
+    oversizedServer.close();
+  });
+  const overPort = oversizedServer.address().port;
+
+  await assert.rejects(
+    () => dispatchDaemon(
+      { version: 1, id: 'big-1', kind: 'query', name: 'device.list', payload: {} },
+      { AOLINKS_DAEMON_URL: `http://127.0.0.1:${overPort}` },
+    ),
+    (err) => err.statusCode === 502 && err.code === 'daemon_response_too_large',
+  );
+
+  // 2. Keep-Alive connection reuse across sequential daemon dispatches
+  const socketIds = new Set();
+  const kaServer = http.createServer((req, res) => {
+    socketIds.add(req.socket.remotePort);
+    req.resume();
+    res.writeHead(200, { 'Content-Type': 'application/json', Connection: 'keep-alive' });
+    res.end(JSON.stringify({ version: 1, id: 'ka', kind: 'result', name: 'device.list.result', payload: {}, events: [] }));
+  });
+  await new Promise((resolve) => kaServer.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    kaServer.closeAllConnections?.();
+    kaServer.close();
+  });
+  const kaPort = kaServer.address().port;
+
+  for (let i = 0; i < 3; i += 1) {
+    const out = await dispatchDaemon(
+      { version: 1, id: `ka-${i}`, kind: 'query', name: 'device.list', payload: {} },
+      { AOLINKS_DAEMON_URL: `http://127.0.0.1:${kaPort}` },
+    );
+    assert.equal(out.name, 'device.list.result');
+  }
+  assert.equal(socketIds.size, 1);
+
+  // 3. Production fails closed without >=32 char token or over plain HTTP non-loopback
+  await assert.rejects(
+    () => dispatchDaemon(
+      { version: 1, id: 'prod-1', kind: 'query', name: 'device.list', payload: {} },
+      { NODE_ENV: 'production', AOLINKS_DAEMON_URL: 'http://daemon.internal:7100', AOLINKS_DAEMON_TOKEN: 'a'.repeat(32) },
+    ),
+    (err) => err.statusCode === 500 && err.code === 'daemon_misconfigured',
+  );
+  await assert.rejects(
+    () => dispatchDaemon(
+      { version: 1, id: 'prod-2', kind: 'query', name: 'device.list', payload: {} },
+      { NODE_ENV: 'production', AOLINKS_DAEMON_URL: 'http://127.0.0.1:7100', AOLINKS_DAEMON_TOKEN: 'short-token' },
+    ),
+    (err) => err.statusCode === 500 && err.code === 'daemon_misconfigured',
+  );
+});

@@ -2,13 +2,39 @@ use crate::types::DeviceEvent;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
-use std::fs::{File, OpenOptions, create_dir_all};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::fs::{File, OpenOptions, create_dir_all, rename};
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::PathBuf;
+use std::sync::Arc;
 
-const MAX_IDEMPOTENCY_ENTRIES: usize = 16_384;
-const MAX_WAL_LINE_BYTES: u64 = 1024 * 1024;
+const MAX_IDEMPOTENCY_ENTRIES: usize = 4_096;
+const MAX_IDEMPOTENCY_BYTES: usize = 16 * 1024 * 1024;
+const MAX_WAL_LINE_BYTES: usize = 1024 * 1024;
 const MAX_WAL_RECORDS: usize = 50_000;
+const WAL_COMPACT_THRESHOLD: usize = 25_000;
+
+/// Precomputed IEEE CRC-32 lookup table (fast O(N) byte scanning).
+const fn build_crc32_table() -> [u32; 256] {
+    let mut table = [0u32; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut crc = i as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            if (crc & 1) != 0 {
+                crc = (crc >> 1) ^ 0xEDB8_8320;
+            } else {
+                crc >>= 1;
+            }
+            bit += 1;
+        }
+        table[i] = crc;
+        i += 1;
+    }
+    table
+}
+
+const CRC32_TABLE: [u32; 256] = build_crc32_table();
 
 /// Recorded driver event paired with its monotonic store-local sequence number.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -33,8 +59,6 @@ pub struct WalRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_digest: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub canonical_request: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_json: Option<String>,
 }
 
@@ -42,25 +66,19 @@ fn default_store_id() -> String {
     "__default__".to_string()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct WalFrame {
-    crc32: u32,
-    record: WalRecord,
-}
-
 #[derive(Debug, Clone)]
 struct CachedCommandEntry {
-    request_digest: String,
-    canonical_request: String,
-    response_json: String,
+    request_digest: [u8; 32],
+    replayed_response: Arc<str>,
+    approx_bytes: usize,
 }
 
-/// Bounded idempotency cache checking both SHA-256 digest and canonical request bytes.
+/// Bounded idempotency cache storing SHA-256 request digests and pre-built replayed responses.
 #[derive(Debug, Default)]
 pub struct IdempotencyLedger {
     entries: BTreeMap<String, CachedCommandEntry>,
     fifo_order: VecDeque<String>,
+    total_bytes: usize,
 }
 
 impl IdempotencyLedger {
@@ -76,49 +94,52 @@ impl IdempotencyLedger {
         self.entries.is_empty()
     }
 
-    pub fn canonical_request_signature(
-        kind: &str,
-        name: &str,
-        payload: &Value,
-    ) -> (String, String) {
-        let mut buf = Vec::new();
+    pub fn canonical_request_digest(kind: &str, name: &str, payload: &Value) -> [u8; 32] {
+        let mut buf = Vec::with_capacity(256);
         write_str_token(&mut buf, kind);
         write_str_token(&mut buf, name);
         write_canonical_json_bytes(&mut buf, payload);
-        let digest = sha256_hex(&buf);
-        let canonical = String::from_utf8_lossy(&buf).into_owned();
-        (digest, canonical)
+        sha256_bytes(&buf)
     }
 
-    pub fn lookup(
-        &self,
-        key: &str,
-        request_digest: &str,
-        canonical_request: &str,
-    ) -> Result<Option<String>, String> {
+    pub fn digest_hex(digest: &[u8; 32]) -> String {
+        encode_hex(digest)
+    }
+
+    pub fn parse_digest_hex(hex_str: &str) -> Option<[u8; 32]> {
+        if hex_str.len() != 64 {
+            return None;
+        }
+        let mut out = [0u8; 32];
+        let (chunks, _) = hex_str.as_bytes().as_chunks::<2>();
+        for (idx, chunk) in chunks.iter().enumerate() {
+            let s = std::str::from_utf8(chunk).ok()?;
+            out[idx] = u8::from_str_radix(s, 16).ok()?;
+        }
+        Some(out)
+    }
+
+    pub fn lookup(&self, key: &str, request_digest: &[u8; 32]) -> Result<Option<String>, String> {
         let Some(entry) = self.entries.get(key) else {
             return Ok(None);
         };
-        if entry.request_digest != request_digest || entry.canonical_request != canonical_request {
+        if &entry.request_digest != request_digest {
             return Err(
                 "idempotency_conflict: Idempotency key reused with a different command or payload."
                     .to_string(),
             );
         }
-        Ok(Some(mark_response_replayed(&entry.response_json, key)))
+        Ok(Some(entry.replayed_response.as_ref().to_string()))
     }
 
     pub fn record(
         &mut self,
         key: String,
-        request_digest: String,
-        canonical_request: String,
-        response_json: String,
+        request_digest: [u8; 32],
+        response_json: &str,
     ) -> Result<(), String> {
         if let Some(existing) = self.entries.get(&key) {
-            if existing.request_digest != request_digest
-                || existing.canonical_request != canonical_request
-            {
+            if existing.request_digest != request_digest {
                 return Err(
                     "idempotency_conflict: Idempotency key reused with a different command or payload."
                         .to_string(),
@@ -127,20 +148,30 @@ impl IdempotencyLedger {
             return Ok(());
         }
 
-        while self.entries.len() >= MAX_IDEMPOTENCY_ENTRIES {
+        let replayed: Arc<str> = Arc::from(mark_response_replayed(response_json, &key));
+        let entry_bytes = key.len() + 32 + replayed.len();
+
+        while !self.entries.is_empty()
+            && (self.entries.len() >= MAX_IDEMPOTENCY_ENTRIES
+                || (self.total_bytes.saturating_add(entry_bytes) > MAX_IDEMPOTENCY_BYTES))
+        {
             if let Some(oldest) = self.fifo_order.pop_front() {
-                self.entries.remove(&oldest);
+                if let Some(removed) = self.entries.remove(&oldest) {
+                    self.total_bytes = self.total_bytes.saturating_sub(removed.approx_bytes);
+                }
             } else {
                 break;
             }
         }
+
+        self.total_bytes = self.total_bytes.saturating_add(entry_bytes);
         self.fifo_order.push_back(key.clone());
         self.entries.insert(
             key,
             CachedCommandEntry {
                 request_digest,
-                canonical_request,
-                response_json,
+                replayed_response: replayed,
+                approx_bytes: entry_bytes,
             },
         );
         Ok(())
@@ -160,22 +191,29 @@ fn mark_response_replayed(response_json: &str, key: &str) -> String {
     response_json.to_string()
 }
 
-/// CRC-32 framed JSONL Write-Ahead Log with torn-tail recovery and strict permission control.
+/// Persistent CRC-32 framed Write-Ahead Log with buffered writer, bounded lines, and atomic compaction.
 pub struct WalStore {
     path: PathBuf,
+    writer: Option<BufWriter<File>>,
+    record_count: usize,
 }
 
 impl WalStore {
     pub fn new(path: PathBuf) -> Self {
-        Self { path }
+        Self {
+            path,
+            writer: None,
+            record_count: 0,
+        }
     }
 
     pub fn path(&self) -> &PathBuf {
         &self.path
     }
 
-    pub fn read_all(&self) -> Result<Vec<WalRecord>, String> {
+    pub fn read_all(&mut self) -> Result<Vec<WalRecord>, String> {
         if !self.path.exists() {
+            self.record_count = 0;
             return Ok(Vec::new());
         }
         let file = File::open(&self.path)
@@ -185,7 +223,7 @@ impl WalStore {
         let mut line_num = 0_usize;
 
         loop {
-            let mut limited = (&mut reader).take(MAX_WAL_LINE_BYTES + 1);
+            let mut limited = (&mut reader).take((MAX_WAL_LINE_BYTES as u64) + 1);
             let mut line = String::new();
             let bytes_read = limited.read_line(&mut line).map_err(|e| {
                 format!(
@@ -196,7 +234,7 @@ impl WalStore {
             if bytes_read == 0 {
                 break;
             }
-            if (bytes_read as u64) > MAX_WAL_LINE_BYTES {
+            if bytes_read > MAX_WAL_LINE_BYTES {
                 return Err(format!(
                     "wal_corrupt: WAL line {} exceeds {} byte limit",
                     line_num + 1,
@@ -221,10 +259,9 @@ impl WalStore {
 
         for (idx, trimmed) in raw_lines.iter().enumerate() {
             let is_last = idx + 1 == total;
-            match parse_framed_or_legacy(trimmed) {
+            match parse_crc_line(trimmed) {
                 Ok(rec) => records.push(rec),
                 Err(_) if is_last => {
-                    // Crash mid-write on final record: quarantine/skip truncated EOF tail safely
                     saw_torn_tail = true;
                 }
                 Err(err) => {
@@ -237,83 +274,142 @@ impl WalStore {
         }
 
         if saw_torn_tail {
-            self.rewrite_clean(&records)?;
+            self.atomic_rewrite(&records)?;
         }
-
+        self.record_count = records.len();
         Ok(records)
     }
 
-    pub fn append(&self, record: &WalRecord) -> Result<(), String> {
+    pub fn append(&mut self, record: &WalRecord) -> Result<(), String> {
+        let rec_json = serde_json::to_string(record)
+            .map_err(|e| format!("wal_serialize_error: Failed to serialize WAL record: {e}"))?;
+        let frame_crc = crc32_ieee(rec_json.as_bytes());
+        let line = format!("{frame_crc:08x}|{rec_json}");
+        if line.len() + 1 > MAX_WAL_LINE_BYTES {
+            return Err("wal_serialize_error: WAL frame exceeds 1 MiB safety limit".to_string());
+        }
+
+        if self.writer.is_none() {
+            if let Some(parent) = self.path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                create_dir_all(parent)
+                    .map_err(|e| format!("wal_io_error: Failed to create WAL directory: {e}"))?;
+            }
+            let file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.path)
+                .map_err(|e| format!("wal_io_error: Failed to open WAL for append: {e}"))?;
+            set_restrictive_permissions(&self.path);
+            self.writer = Some(BufWriter::new(file));
+        }
+
+        if let Some(ref mut writer) = self.writer {
+            writeln!(writer, "{line}")
+                .map_err(|e| format!("wal_io_error: Failed to append WAL record: {e}"))?;
+            writer
+                .flush()
+                .map_err(|e| format!("wal_io_error: Failed to flush WAL record: {e}"))?;
+            writer
+                .get_ref()
+                .sync_data()
+                .map_err(|e| format!("wal_io_error: Failed to sync WAL data: {e}"))?;
+        }
+        self.record_count = self.record_count.saturating_add(1);
+        Ok(())
+    }
+
+    pub fn needs_compaction(&self) -> bool {
+        self.record_count >= WAL_COMPACT_THRESHOLD
+    }
+
+    /// Atomically replaces the WAL file with a compact set of active state/safety records.
+    pub fn compact_with_records(&mut self, records: &[WalRecord]) -> Result<(), String> {
+        self.writer = None;
+        self.atomic_rewrite(records)?;
+        self.record_count = records.len();
+        Ok(())
+    }
+
+    fn atomic_rewrite(&mut self, records: &[WalRecord]) -> Result<(), String> {
         if let Some(parent) = self.path.parent()
             && !parent.as_os_str().is_empty()
         {
             create_dir_all(parent)
                 .map_err(|e| format!("wal_io_error: Failed to create WAL directory: {e}"))?;
         }
-        let rec_bytes = serde_json::to_vec(record)
-            .map_err(|e| format!("wal_serialize_error: Failed to serialize WAL record: {e}"))?;
-        let frame = WalFrame {
-            crc32: crc32_ieee(&rec_bytes),
-            record: record.clone(),
-        };
-        let line = serde_json::to_string(&frame)
-            .map_err(|e| format!("wal_serialize_error: Failed to serialize WAL frame: {e}"))?;
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-            .map_err(|e| format!("wal_io_error: Failed to open WAL for append: {e}"))?;
-        set_restrictive_permissions(&self.path);
-        writeln!(file, "{line}")
-            .map_err(|e| format!("wal_io_error: Failed to append WAL record: {e}"))?;
-        file.sync_data()
-            .map_err(|e| format!("wal_io_error: Failed to sync WAL data: {e}"))?;
-        Ok(())
-    }
-
-    fn rewrite_clean(&self, records: &[WalRecord]) -> Result<(), String> {
-        let mut file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&self.path)
-            .map_err(|e| format!("wal_io_error: Failed to repair torn WAL tail: {e}"))?;
-        set_restrictive_permissions(&self.path);
-        for rec in records {
-            let rec_bytes = serde_json::to_vec(rec)
-                .map_err(|e| format!("wal_serialize_error: Failed to serialize WAL record: {e}"))?;
-            let frame = WalFrame {
-                crc32: crc32_ieee(&rec_bytes),
-                record: rec.clone(),
-            };
-            let line = serde_json::to_string(&frame)
-                .map_err(|e| format!("wal_serialize_error: Failed to serialize WAL frame: {e}"))?;
-            writeln!(file, "{line}")
-                .map_err(|e| format!("wal_io_error: Failed to rewrite WAL record: {e}"))?;
+        self.writer = None;
+        let tmp_path = self.path.with_extension("jsonl.tmp");
+        {
+            let file = OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(&tmp_path)
+                .map_err(|e| format!("wal_io_error: Failed to create WAL temp file: {e}"))?;
+            set_restrictive_permissions(&tmp_path);
+            let mut writer = BufWriter::new(file);
+            for rec in records {
+                let rec_json = serde_json::to_string(rec).map_err(|e| {
+                    format!("wal_serialize_error: Failed to encode WAL record: {e}")
+                })?;
+                let frame_crc = crc32_ieee(rec_json.as_bytes());
+                let line = format!("{frame_crc:08x}|{rec_json}");
+                if line.len() + 1 > MAX_WAL_LINE_BYTES {
+                    return Err("wal_serialize_error: Compacted WAL record too large".to_string());
+                }
+                writeln!(writer, "{line}")
+                    .map_err(|e| format!("wal_io_error: Failed writing WAL temp line: {e}"))?;
+            }
+            writer
+                .flush()
+                .map_err(|e| format!("wal_io_error: Failed flushing WAL temp file: {e}"))?;
+            writer
+                .get_ref()
+                .sync_data()
+                .map_err(|e| format!("wal_io_error: Failed syncing WAL temp file: {e}"))?;
         }
-        file.sync_data()
-            .map_err(|e| format!("wal_io_error: Failed to sync repaired WAL: {e}"))?;
+        rename(&tmp_path, &self.path)
+            .map_err(|e| format!("wal_io_error: Failed to swap compacted WAL file: {e}"))?;
+        set_restrictive_permissions(&self.path);
         Ok(())
     }
 }
 
-fn parse_framed_or_legacy(line: &str) -> Result<WalRecord, String> {
+fn parse_crc_line(line: &str) -> Result<WalRecord, String> {
+    if let Some((hex_crc, rec_json)) = line.split_once('|')
+        && hex_crc.len() == 8
+    {
+        let expected_crc =
+            u32::from_str_radix(hex_crc, 16).map_err(|_| "invalid CRC-32 hex".to_string())?;
+        if crc32_ieee(rec_json.as_bytes()) != expected_crc {
+            return Err("CRC-32 checksum mismatch".to_string());
+        }
+        return serde_json::from_str(rec_json).map_err(|e| format!("invalid framed WAL JSON: {e}"));
+    }
+
+    // Also support structured JSON frame { "crc32": <u32>, "record": { ... } } written by v1 tests
     let val: Value = serde_json::from_str(line).map_err(|e| format!("invalid JSON: {e}"))?;
     let obj = val
         .as_object()
-        .ok_or_else(|| "WAL line must be JSON object".to_string())?;
-    if obj.contains_key("crc32") && obj.contains_key("record") {
-        let frame: WalFrame =
-            serde_json::from_value(val).map_err(|e| format!("invalid WAL frame: {e}"))?;
-        let rec_bytes = serde_json::to_vec(&frame.record)
-            .map_err(|e| format!("failed to re-encode WAL record: {e}"))?;
-        if crc32_ieee(&rec_bytes) != frame.crc32 {
-            return Err("CRC-32 checksum mismatch".to_string());
-        }
-        Ok(frame.record)
-    } else {
-        serde_json::from_value(val).map_err(|e| format!("invalid WAL record: {e}"))
+        .ok_or_else(|| "WAL line must be CRC-framed or structured frame".to_string())?;
+    let crc = obj
+        .get("crc32")
+        .and_then(Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+        .ok_or_else(|| "Unframed WAL entry rejected (missing crc32)".to_string())?;
+    let record_val = obj
+        .get("record")
+        .ok_or_else(|| "Missing WAL record field".to_string())?;
+    let record: WalRecord = serde_json::from_value(record_val.clone())
+        .map_err(|e| format!("invalid WAL record: {e}"))?;
+    let rec_bytes =
+        serde_json::to_vec(&record).map_err(|e| format!("failed to re-encode WAL record: {e}"))?;
+    if crc32_ieee(&rec_bytes) != crc {
+        return Err("CRC-32 checksum mismatch".to_string());
     }
+    Ok(record)
 }
 
 #[cfg(unix)]
@@ -370,19 +466,17 @@ fn write_canonical_json_bytes(buf: &mut Vec<u8>, val: &Value) {
     }
 }
 
+/// Fast table-driven IEEE CRC-32 checksum.
 pub fn crc32_ieee(bytes: &[u8]) -> u32 {
     let mut crc: u32 = 0xFFFF_FFFF;
     for &b in bytes {
-        crc ^= u32::from(b);
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
+        let idx = ((crc ^ u32::from(b)) & 0xFF) as usize;
+        crc = (crc >> 8) ^ CRC32_TABLE[idx];
     }
     !crc
 }
 
-pub fn sha256_hex(data: &[u8]) -> String {
+pub fn sha256_bytes(data: &[u8]) -> [u8; 32] {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
         0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
@@ -457,8 +551,21 @@ pub fn sha256_hex(data: &[u8]) -> String {
         h[7] = h[7].wrapping_add(hh);
     }
 
-    format!(
-        "{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}",
-        h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]
-    )
+    let mut out = [0u8; 32];
+    for (idx, word) in h.iter().enumerate() {
+        out[idx * 4..(idx + 1) * 4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}
+
+fn encode_hex(bytes: &[u8; 32]) -> String {
+    let mut s = String::with_capacity(64);
+    for b in bytes {
+        s.push_str(&format!("{b:02x}"));
+    }
+    s
+}
+
+pub fn sha256_hex(data: &[u8]) -> String {
+    encode_hex(&sha256_bytes(data))
 }

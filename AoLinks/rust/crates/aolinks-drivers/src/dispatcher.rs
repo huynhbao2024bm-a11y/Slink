@@ -1,7 +1,7 @@
 use crate::manager::{DriverManager, TenantDriverRegistry};
-use crate::types::{DriverError, TagValue};
+use crate::types::TagValue;
 use crate::wal::IdempotencyLedger;
-use aolinks_core::dispatch_json;
+use aolinks_core::dispatch_parsed;
 use serde_json::{Value, json};
 
 const MAX_MESSAGE_BYTES: usize = 256 * 1024;
@@ -38,17 +38,16 @@ fn parse_tag_value(raw_val: &Value) -> Result<TagValue, String> {
     }
 }
 
-/// Dispatches an envelope against an isolated multi-tenant `TenantDriverRegistry`.
-pub fn dispatch_registry_envelope(
-    registry: &mut TenantDriverRegistry,
-    envelope_json: &str,
-) -> Result<String, String> {
-    if envelope_json.len() > MAX_MESSAGE_BYTES {
-        return Err("invalid_message: Envelope exceeds 256 KB limit.".to_string());
-    }
-    let parsed: Value = serde_json::from_str(envelope_json)
-        .map_err(|e| format!("invalid_message: Invalid JSON: {e}"))?;
+struct ParsedHeader<'a> {
+    store_id: String,
+    id: &'a str,
+    kind: &'a str,
+    name: &'a str,
+    payload: Value,
+    idempotency_key: Option<String>,
+}
 
+fn parse_envelope_header(parsed: &Value) -> Result<ParsedHeader<'_>, String> {
     let store_id = match parsed.get("storeId") {
         None | Some(Value::Null) => DEFAULT_STORE_ID.to_string(),
         Some(v) => {
@@ -63,67 +62,6 @@ pub fn dispatch_registry_envelope(
         }
     };
 
-    let record_history = !registry.is_replaying_wal();
-    let (response_json, persist_payload, kind, name, payload, idem_key, digest, canonical) = {
-        let store_mgr = registry.store_mut(&store_id)?;
-        dispatch_on_store_manager(store_mgr, &parsed, envelope_json, record_history)?
-    };
-
-    if let Some((sig_digest, sig_canonical)) = digest.zip(canonical) {
-        registry.commit_executed_command(
-            &store_id,
-            &kind,
-            &name,
-            &payload,
-            idem_key.as_deref(),
-            &sig_digest,
-            &sig_canonical,
-            &response_json,
-            persist_payload,
-        )?;
-    }
-
-    Ok(response_json)
-}
-
-/// Dispatches an envelope against a single `DriverManager` (single-store convenience API).
-pub fn dispatch_envelope(
-    driver_manager: &mut DriverManager,
-    envelope_json: &str,
-) -> Result<String, String> {
-    if envelope_json.len() > MAX_MESSAGE_BYTES {
-        return Err("invalid_message: Envelope exceeds 256 KB limit.".to_string());
-    }
-    let parsed: Value = serde_json::from_str(envelope_json)
-        .map_err(|e| format!("invalid_message: Invalid JSON: {e}"))?;
-
-    let (response_json, _persist, _kind, _name, _payload, idem_key, digest, canonical) =
-        dispatch_on_store_manager(driver_manager, &parsed, envelope_json, true)?;
-
-    if let (Some(key), Some(d), Some(c)) = (idem_key, digest, canonical) {
-        driver_manager.record_idempotency(key, d, c, response_json.clone())?;
-    }
-
-    Ok(response_json)
-}
-
-type DispatchOutcome = (
-    String,
-    bool,
-    String,
-    String,
-    Value,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-);
-
-fn dispatch_on_store_manager(
-    driver_manager: &mut DriverManager,
-    parsed: &Value,
-    envelope_json: &str,
-    record_history: bool,
-) -> Result<DispatchOutcome, String> {
     let version = parsed.get("version").and_then(Value::as_u64).unwrap_or(0);
     if version != 1 {
         return Err("invalid_message: Unsupported envelope version".to_string());
@@ -166,44 +104,227 @@ fn dispatch_on_store_manager(
         }
     };
 
-    let signature = if kind == "command" {
-        let (digest, canonical) =
-            IdempotencyLedger::canonical_request_signature(kind, name, &payload);
-        if let Some(ref key) = idempotency_key
-            && let Some(cached) = driver_manager.check_idempotency(key, &digest, &canonical)?
+    Ok(ParsedHeader {
+        store_id,
+        id,
+        kind,
+        name,
+        payload,
+        idempotency_key,
+    })
+}
+
+fn is_orchestrator_route(kind: &str, name: &str) -> bool {
+    matches!(
+        (kind, name),
+        (
+            "command",
+            "orchestrator.run_automotive" | "orchestrator.run_dag"
+        )
+    )
+}
+
+fn is_store_local_route(kind: &str, name: &str) -> bool {
+    matches!(
+        (kind, name),
+        ("query", "device.list" | "device.read_tag" | "events.poll")
+            | (
+                "command",
+                "driver.register_profile"
+                    | "driver.connect"
+                    | "driver.disconnect"
+                    | "device.write_tag"
+                    | "device.command"
+            )
+    )
+}
+
+/// Dispatches an envelope against an isolated multi-tenant `TenantDriverRegistry`.
+pub fn dispatch_registry_envelope(
+    registry: &TenantDriverRegistry,
+    envelope_json: &str,
+) -> Result<String, String> {
+    if envelope_json.len() > MAX_MESSAGE_BYTES {
+        return Err("invalid_message: Envelope exceeds 256 KB limit.".to_string());
+    }
+    let parsed: Value = serde_json::from_str(envelope_json)
+        .map_err(|e| format!("invalid_message: Invalid JSON: {e}"))?;
+    let header = parse_envelope_header(&parsed)?;
+
+    let request_digest = header.idempotency_key.as_ref().map(|_| {
+        IdempotencyLedger::canonical_request_digest(header.kind, header.name, &header.payload)
+    });
+
+    // Lock-free path for stateless queries/commands unless an idempotency key is provided.
+    if !is_store_local_route(header.kind, header.name)
+        && !is_orchestrator_route(header.kind, header.name)
+    {
+        if let (Some(key), Some(digest)) =
+            (header.idempotency_key.as_ref(), request_digest.as_ref())
         {
-            return Ok((
-                cached,
-                false,
-                kind.to_string(),
-                name.to_string(),
-                payload,
-                None,
-                None,
-                None,
-            ));
+            let store_arc = registry.get_or_init_store(&header.store_id)?;
+            let mgr = store_arc
+                .lock()
+                .map_err(|_| "internal_error: Store manager lock poisoned".to_string())?;
+            if let Some(cached) = mgr.check_idempotency(key, digest)? {
+                return Ok(cached);
+            }
         }
-        Some((digest, canonical))
-    } else {
-        None
+        let response_json =
+            dispatch_parsed(&parsed).map_err(|e| format!("{}: {}", e.code, e.message))?;
+        if let (Some(key), Some(digest)) = (header.idempotency_key.as_deref(), request_digest) {
+            registry.commit_executed_command(
+                &header.store_id,
+                header.kind,
+                header.name,
+                &header.payload,
+                Some(key),
+                Some(digest),
+                &response_json,
+                false,
+            )?;
+        }
+        return Ok(response_json);
+    }
+
+    // Orchestrator routes check safety interlock under a brief lock, then run lock-free.
+    if is_orchestrator_route(header.kind, header.name) {
+        {
+            let store_arc = registry.get_or_init_store(&header.store_id)?;
+            let mgr = store_arc
+                .lock()
+                .map_err(|_| "internal_error: Store manager lock poisoned".to_string())?;
+            if let (Some(key), Some(digest)) =
+                (header.idempotency_key.as_ref(), request_digest.as_ref())
+                && let Some(cached) = mgr.check_idempotency(key, digest)?
+            {
+                return Ok(cached);
+            }
+            if let Some(err) = mgr.safety_interlock_error() {
+                return Err(format!("{}: {}", err.code, err.message));
+            }
+        }
+        let response_json =
+            dispatch_parsed(&parsed).map_err(|e| format!("{}: {}", e.code, e.message))?;
+        if let (Some(key), Some(digest)) = (header.idempotency_key.as_deref(), request_digest) {
+            registry.commit_executed_command(
+                &header.store_id,
+                header.kind,
+                header.name,
+                &header.payload,
+                Some(key),
+                Some(digest),
+                &response_json,
+                false,
+            )?;
+        }
+        return Ok(response_json);
+    }
+
+    let record_history = !registry.is_replaying_wal();
+    let (response_json, persist_payload, final_digest) = {
+        let store_arc = registry.get_or_init_store(&header.store_id)?;
+        let mut store_mgr = store_arc
+            .lock()
+            .map_err(|_| "internal_error: Store manager lock poisoned".to_string())?;
+        if let (Some(key), Some(digest)) =
+            (header.idempotency_key.as_ref(), request_digest.as_ref())
+            && let Some(cached) = store_mgr.check_idempotency(key, digest)?
+        {
+            return Ok(cached);
+        }
+        let (resp, persist) =
+            dispatch_on_store_manager(&mut store_mgr, &header, &parsed, record_history)?;
+        let digest = if header.idempotency_key.is_some() || persist {
+            request_digest.or_else(|| {
+                Some(IdempotencyLedger::canonical_request_digest(
+                    header.kind,
+                    header.name,
+                    &header.payload,
+                ))
+            })
+        } else {
+            None
+        };
+        (resp, persist, digest)
     };
 
-    let (response_json, persist_payload_in_wal) = match (kind, name) {
+    if header.idempotency_key.is_some() || persist_payload {
+        registry.commit_executed_command(
+            &header.store_id,
+            header.kind,
+            header.name,
+            &header.payload,
+            header.idempotency_key.as_deref(),
+            final_digest,
+            &response_json,
+            persist_payload,
+        )?;
+    }
+
+    Ok(response_json)
+}
+
+/// Dispatches an envelope against a single `DriverManager` (single-store convenience API).
+pub fn dispatch_envelope(
+    driver_manager: &mut DriverManager,
+    envelope_json: &str,
+) -> Result<String, String> {
+    if envelope_json.len() > MAX_MESSAGE_BYTES {
+        return Err("invalid_message: Envelope exceeds 256 KB limit.".to_string());
+    }
+    let parsed: Value = serde_json::from_str(envelope_json)
+        .map_err(|e| format!("invalid_message: Invalid JSON: {e}"))?;
+    let header = parse_envelope_header(&parsed)?;
+
+    let request_digest = header.idempotency_key.as_ref().map(|_| {
+        IdempotencyLedger::canonical_request_digest(header.kind, header.name, &header.payload)
+    });
+
+    if let (Some(key), Some(digest)) = (header.idempotency_key.as_ref(), request_digest.as_ref())
+        && let Some(cached) = driver_manager.check_idempotency(key, digest)?
+    {
+        return Ok(cached);
+    }
+
+    let (response_json, _persist) =
+        dispatch_on_store_manager(driver_manager, &header, &parsed, true)?;
+
+    if let (Some(key), Some(digest)) = (header.idempotency_key, request_digest) {
+        driver_manager.record_idempotency(key, digest, &response_json)?;
+    }
+
+    Ok(response_json)
+}
+
+fn dispatch_on_store_manager(
+    driver_manager: &mut DriverManager,
+    header: &ParsedHeader<'_>,
+    parsed: &Value,
+    record_history: bool,
+) -> Result<(String, bool), String> {
+    let id = header.id;
+    let kind = header.kind;
+    let name = header.name;
+    let payload = &header.payload;
+
+    match (kind, name) {
         ("query", "device.list") => {
             let list = driver_manager.list_drivers();
             let drivers_json: Vec<Value> = list
                 .into_iter()
-                .map(|(id, proto, status, tags)| {
-                    json!({ "id": id, "protocol": proto, "status": status, "tags": tags })
+                .map(|(driver_id, proto, status, tags)| {
+                    json!({ "id": driver_id, "protocol": proto, "status": status, "tags": tags })
                 })
                 .collect();
-            (
+            Ok((
                 json!({
                     "version": 1,
                     "id": id,
                     "kind": "result",
                     "name": "device.list.result",
                     "payload": {
+                        "engine": { "status": "ready", "executionMode": "dry_run" },
                         "drivers": drivers_json.clone(),
                         "devices": drivers_json
                     },
@@ -211,7 +332,7 @@ fn dispatch_on_store_manager(
                 })
                 .to_string(),
                 false,
-            )
+            ))
         }
         ("query", "device.read_tag") => {
             let driver_id = payload
@@ -225,7 +346,7 @@ fn dispatch_on_store_manager(
             let val = driver_manager
                 .read_tag(driver_id, tag)
                 .map_err(|e| format!("{}: {}", e.code, e.message))?;
-            (
+            Ok((
                 json!({
                     "version": 1,
                     "id": id,
@@ -236,7 +357,7 @@ fn dispatch_on_store_manager(
                 })
                 .to_string(),
                 false,
-            )
+            ))
         }
         ("query", "events.poll") => {
             let _ = driver_manager.poll_all_events_internal(record_history);
@@ -262,7 +383,7 @@ fn dispatch_on_store_manager(
             };
             let events = driver_manager.query_events_since(since_seq, limit);
             let latest_seq = driver_manager.latest_event_seq();
-            (
+            Ok((
                 json!({
                     "version": 1,
                     "id": id,
@@ -276,13 +397,13 @@ fn dispatch_on_store_manager(
                 })
                 .to_string(),
                 false,
-            )
+            ))
         }
         ("command", "driver.register_profile") => {
             let info = driver_manager
-                .register_profile(&payload)
+                .register_profile(payload)
                 .map_err(|e| format!("{}: {}", e.code, e.message))?;
-            (
+            Ok((
                 json!({
                     "version": 1,
                     "id": id,
@@ -293,7 +414,7 @@ fn dispatch_on_store_manager(
                 })
                 .to_string(),
                 true,
-            )
+            ))
         }
         ("command", "driver.connect") => {
             let driver_id = payload
@@ -303,7 +424,7 @@ fn dispatch_on_store_manager(
             let status = driver_manager
                 .connect_driver(driver_id)
                 .map_err(|e| format!("{}: {}", e.code, e.message))?;
-            (
+            Ok((
                 json!({
                     "version": 1,
                     "id": id,
@@ -314,7 +435,7 @@ fn dispatch_on_store_manager(
                 })
                 .to_string(),
                 true,
-            )
+            ))
         }
         ("command", "driver.disconnect") => {
             let driver_id = payload
@@ -324,7 +445,7 @@ fn dispatch_on_store_manager(
             let status = driver_manager
                 .disconnect_driver(driver_id)
                 .map_err(|e| format!("{}: {}", e.code, e.message))?;
-            (
+            Ok((
                 json!({
                     "version": 1,
                     "id": id,
@@ -335,7 +456,7 @@ fn dispatch_on_store_manager(
                 })
                 .to_string(),
                 true,
-            )
+            ))
         }
         ("command", "device.write_tag") => {
             let driver_id = payload
@@ -356,7 +477,7 @@ fn dispatch_on_store_manager(
                 .map_err(|e| format!("{}: {}", e.code, e.message))?;
             let events = driver_manager.poll_driver_events(driver_id, record_history);
 
-            (
+            Ok((
                 json!({
                     "version": 1,
                     "id": id,
@@ -367,7 +488,7 @@ fn dispatch_on_store_manager(
                 })
                 .to_string(),
                 true,
-            )
+            ))
         }
         ("command", "device.command") => {
             let driver_id = payload
@@ -385,7 +506,7 @@ fn dispatch_on_store_manager(
                 .map_err(|e| format!("{}: {}", e.code, e.message))?;
             let events = driver_manager.poll_driver_events(driver_id, record_history);
 
-            (
+            Ok((
                 json!({
                     "version": 1,
                     "id": id,
@@ -396,41 +517,20 @@ fn dispatch_on_store_manager(
                 })
                 .to_string(),
                 true,
-            )
+            ))
         }
-        ("query", "orchestrator.blueprint") => (
-            dispatch_json(envelope_json).map_err(|e| format!("{}: {}", e.code, e.message))?,
-            false,
-        ),
         ("command", "orchestrator.run_automotive" | "orchestrator.run_dag") => {
-            if driver_manager.has_emergency_stop() {
-                let err = DriverError::emergency_stop_active();
+            if let Some(err) = driver_manager.safety_interlock_error() {
                 return Err(format!("{}: {}", err.code, err.message));
             }
-            (
-                dispatch_json(envelope_json).map_err(|e| format!("{}: {}", e.code, e.message))?,
+            Ok((
+                dispatch_parsed(parsed).map_err(|e| format!("{}: {}", e.code, e.message))?,
                 false,
-            )
+            ))
         }
-        _ => (
-            dispatch_json(envelope_json).map_err(|e| format!("{}: {}", e.code, e.message))?,
+        _ => Ok((
+            dispatch_parsed(parsed).map_err(|e| format!("{}: {}", e.code, e.message))?,
             false,
-        ),
-    };
-
-    let (digest, canonical) = match signature {
-        Some((d, c)) => (Some(d), Some(c)),
-        None => (None, None),
-    };
-
-    Ok((
-        response_json,
-        persist_payload_in_wal,
-        kind.to_string(),
-        name.to_string(),
-        payload,
-        idempotency_key,
-        digest,
-        canonical,
-    ))
+        )),
+    }
 }

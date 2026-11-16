@@ -288,17 +288,55 @@ mod tests {
             .write_tag("press.force_kn", &TagValue::Int(2000))
             .unwrap();
 
-        // Disconnected E-Stop reset must preserve Disconnected status
+        // Physical drivers reject software reset_estop / close_safety_door
+        modbus.execute_command("trip_estop", &json!({})).unwrap();
+        assert_eq!(
+            modbus
+                .execute_command("reset_estop", &json!({}))
+                .unwrap_err()
+                .code,
+            "interlock_open"
+        );
+        assert_eq!(
+            modbus
+                .execute_command("close_safety_door", &json!({}))
+                .unwrap_err()
+                .code,
+            "interlock_open"
+        );
+
         let mut mqtt = MqttDriver::new("mqtt-paint-01", MqttDriverConfig::default());
         mqtt.execute_command("trip_estop", &json!({})).unwrap();
-        mqtt.execute_command("reset_estop", &json!({})).unwrap();
-        assert_eq!(mqtt.status(), DriverStatus::Disconnected);
+        assert_eq!(
+            mqtt.execute_command("reset_estop", &json!({}))
+                .unwrap_err()
+                .code,
+            "interlock_open"
+        );
+        assert_eq!(
+            mqtt.execute_command("close_safety_door", &json!({}))
+                .unwrap_err()
+                .code,
+            "interlock_open"
+        );
+        assert_eq!(mqtt.status(), DriverStatus::EmergencyStopped);
+
+        let mut serial = SerialDriver::new("serial-scale-01", SerialPortConfig::default());
+        serial.execute_command("trip_estop", &json!({})).unwrap();
+        assert_eq!(
+            serial
+                .execute_command("reset_estop", &json!({}))
+                .unwrap_err()
+                .code,
+            "interlock_open"
+        );
 
         // External MQTT telemetry cannot reset active E-Stop
-        mqtt.connect().unwrap();
-        mqtt.execute_command("trip_estop", &json!({})).unwrap();
-        mqtt.handle_incoming_telemetry("aolinks/telemetry/safety.estop_active", &json!(false));
-        assert_eq!(mqtt.status(), DriverStatus::EmergencyStopped);
+        let mut mqtt_tel = MqttDriver::new("mqtt-paint-02", MqttDriverConfig::default());
+        mqtt_tel.connect().unwrap();
+        mqtt_tel.execute_command("trip_estop", &json!({})).unwrap();
+        mqtt_tel.handle_incoming_telemetry("aolinks/telemetry/safety.estop_active", &json!(false));
+        assert_eq!(mqtt_tel.status(), DriverStatus::EmergencyStopped);
     }
 
     #[test]
@@ -329,7 +367,7 @@ mod tests {
                 }
             })
             .to_string();
-            dispatch_registry_envelope(&mut registry, &reg_a).unwrap();
+            dispatch_registry_envelope(&registry, &reg_a).unwrap();
 
             let estop_a = json!({
                 "version": 1,
@@ -340,7 +378,7 @@ mod tests {
                 "payload": { "driverId": "plc-stamp-01", "command": "trip_estop", "params": {} }
             })
             .to_string();
-            dispatch_registry_envelope(&mut registry, &estop_a).unwrap();
+            dispatch_registry_envelope(&registry, &estop_a).unwrap();
 
             // Store B is completely isolated: cannot see Store A's plc-stamp-01 or E-Stop, and can reuse idem key
             let list_b = json!({
@@ -353,12 +391,13 @@ mod tests {
             })
             .to_string();
             let list_b_res: serde_json::Value =
-                serde_json::from_str(&dispatch_registry_envelope(&mut registry, &list_b).unwrap())
+                serde_json::from_str(&dispatch_registry_envelope(&registry, &list_b).unwrap())
                     .unwrap();
             assert_eq!(
                 list_b_res["payload"]["drivers"].as_array().unwrap().len(),
                 1
             );
+            assert_eq!(list_b_res["payload"]["engine"]["status"], "ready");
             assert_eq!(
                 list_b_res["payload"]["drivers"][0]["id"],
                 "sim-warehouse-01"
@@ -379,7 +418,7 @@ mod tests {
             })
             .to_string();
             let b_res: serde_json::Value =
-                serde_json::from_str(&dispatch_registry_envelope(&mut registry, &cmd_b).unwrap())
+                serde_json::from_str(&dispatch_registry_envelope(&registry, &cmd_b).unwrap())
                     .unwrap();
             assert!(b_res.get("idempotency").is_none());
 
@@ -394,7 +433,7 @@ mod tests {
             })
             .to_string();
             let orch_b_res: serde_json::Value =
-                serde_json::from_str(&dispatch_registry_envelope(&mut registry, &orch_b).unwrap())
+                serde_json::from_str(&dispatch_registry_envelope(&registry, &orch_b).unwrap())
                     .unwrap();
             assert_eq!(orch_b_res["payload"]["zeroDriftVerified"], true);
 
@@ -409,7 +448,7 @@ mod tests {
             })
             .to_string();
             assert!(
-                dispatch_registry_envelope(&mut registry, &orch_a)
+                dispatch_registry_envelope(&registry, &orch_a)
                     .unwrap_err()
                     .starts_with("emergency_stop_active:")
             );
@@ -428,20 +467,144 @@ mod tests {
         let mut recovered = TenantDriverRegistry::new();
         let replayed = recovered.enable_wal(wal_path.clone()).unwrap();
         assert_eq!(replayed, 3);
-        assert!(
+        assert_eq!(
             recovered
-                .store_mut("store-aaa")
+                .check_store_interlock("store-aaa")
                 .unwrap()
-                .has_emergency_stop()
+                .unwrap()
+                .code,
+            "emergency_stop_active"
         );
         assert!(
-            !recovered
-                .store_mut("store-bbb")
+            recovered
+                .check_store_interlock("store-bbb")
                 .unwrap()
-                .has_emergency_stop()
+                .is_none()
         );
 
         let _ = std::fs::remove_file(&wal_path);
+        let _ = std::fs::remove_dir(&wal_dir);
+    }
+
+    #[test]
+    fn test_safety_door_interlock_ssrf_guards_wal_safety_and_lru_eviction() {
+        // 1. SSRF host validation
+        assert!(manager::valid_network_host("10.0.10.20"));
+        assert!(manager::valid_network_host("192.168.10.5"));
+        assert!(manager::valid_network_host("plc-line-1.factory.lan"));
+        assert!(!manager::valid_network_host("127.0.0.1"));
+        assert!(!manager::valid_network_host("169.254.170.2"));
+        assert!(!manager::valid_network_host("0.0.0.0"));
+        assert!(!manager::valid_network_host("2130706433"));
+        assert!(!manager::valid_network_host("localhost"));
+        assert!(!manager::valid_network_host("::1"));
+        assert!(!manager::valid_network_host("metadata.google.internal"));
+
+        // 2. Safety door open blocks orchestrator runs with interlock_open
+        let registry = TenantDriverRegistry::new();
+        let open_door = json!({
+            "version": 1,
+            "id": "door-open-1",
+            "storeId": "store-door",
+            "kind": "command",
+            "name": "device.command",
+            "payload": { "driverId": "sim-warehouse-01", "command": "open_safety_door", "params": {} }
+        })
+        .to_string();
+        dispatch_registry_envelope(&registry, &open_door).unwrap();
+
+        let orch_req = json!({
+            "version": 1,
+            "id": "orch-door-1",
+            "storeId": "store-door",
+            "kind": "command",
+            "name": "orchestrator.run_automotive",
+            "payload": { "runs": 1, "mode": "zero_drift" }
+        })
+        .to_string();
+        assert!(
+            dispatch_registry_envelope(&registry, &orch_req)
+                .unwrap_err()
+                .starts_with("interlock_open:")
+        );
+
+        // 3. Unframed legacy WAL entry (no CRC) must be rejected; imperative actuator skipped on replay
+        let wal_dir = std::env::temp_dir().join("aolinks-wal-safety-test");
+        let _ = std::fs::create_dir_all(&wal_dir);
+        let unframed_path = wal_dir.join("unframed.jsonl");
+        std::fs::write(&unframed_path, "{\"seq\":1,\"storeId\":\"s1\",\"kind\":\"command\",\"name\":\"device.command\",\"payload\":{}}\n{\"seq\":2}\n").unwrap();
+        let mut reg_unframed = TenantDriverRegistry::new();
+        assert!(
+            reg_unframed
+                .enable_wal(unframed_path.clone())
+                .unwrap_err()
+                .starts_with("wal_corrupt:")
+        );
+
+        let safe_wal_path = wal_dir.join("safe-replay.jsonl");
+        let _ = std::fs::remove_file(&safe_wal_path);
+        {
+            let mut reg = TenantDriverRegistry::new();
+            reg.enable_wal(safe_wal_path.clone()).unwrap();
+            let start_cmd = json!({
+                "version": 1,
+                "id": "cmd-start",
+                "storeId": "store-replay",
+                "idempotencyKey": "idem-start-1",
+                "kind": "command",
+                "name": "device.command",
+                "payload": {
+                    "driverId": "sim-warehouse-01",
+                    "command": "start_conveyor",
+                    "params": { "speed_rpm": 120 }
+                }
+            })
+            .to_string();
+            dispatch_registry_envelope(&reg, &start_cmd).unwrap();
+        }
+        let mut replayed_reg = TenantDriverRegistry::new();
+        let n = replayed_reg.enable_wal(safe_wal_path.clone()).unwrap();
+        assert_eq!(n, 1);
+        // Conveyor power remains OFF after restart (imperative start_conveyor was NOT re-executed)
+        let read_power = json!({
+            "version": 1,
+            "id": "q-power",
+            "storeId": "store-replay",
+            "kind": "query",
+            "name": "device.read_tag",
+            "payload": { "driverId": "sim-warehouse-01", "tag": "conveyor.power" }
+        })
+        .to_string();
+        let power_res: serde_json::Value =
+            serde_json::from_str(&dispatch_registry_envelope(&replayed_reg, &read_power).unwrap())
+                .unwrap();
+        assert_eq!(power_res["payload"]["value"]["value"], false);
+
+        // 4. LRU eviction protects store with active interlock & evicts oldest clean store
+        let lru_reg = TenantDriverRegistry::with_max_stores(2);
+        let door_s1 = json!({
+            "version": 1, "id": "s1-door", "storeId": "s1",
+            "kind": "command", "name": "device.command",
+            "payload": { "driverId": "sim-warehouse-01", "command": "open_safety_door", "params": {} }
+        }).to_string();
+        dispatch_registry_envelope(&lru_reg, &door_s1).unwrap();
+        let q_s2 = json!({
+            "version": 1, "id": "s2-q", "storeId": "s2",
+            "kind": "query", "name": "device.list", "payload": {}
+        })
+        .to_string();
+        dispatch_registry_envelope(&lru_reg, &q_s2).unwrap();
+        let q_s3 = json!({
+            "version": 1, "id": "s3-q", "storeId": "s3",
+            "kind": "query", "name": "device.list", "payload": {}
+        })
+        .to_string();
+        dispatch_registry_envelope(&lru_reg, &q_s3).unwrap();
+        assert_eq!(lru_reg.store_count(), 2);
+        assert!(lru_reg.check_store_interlock("s1").unwrap().is_some());
+
+        let _ = std::fs::remove_file(&unframed_path);
+        let _ = std::fs::remove_file(&safe_wal_path);
         let _ = std::fs::remove_dir(&wal_dir);
     }
 }

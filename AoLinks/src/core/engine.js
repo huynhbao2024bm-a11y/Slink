@@ -1,17 +1,27 @@
 'use strict';
 
+const http = require('node:http');
+const https = require('node:https');
 const path = require('node:path');
 const { existsSync } = require('node:fs');
 
 const MAX_DAEMON_RESPONSE_BYTES = 2 * 1024 * 1024;
 const DEFAULT_DAEMON_TIMEOUT_MS = 10_000;
+const MIN_PRODUCTION_TOKEN_LEN = 32;
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+const daemonHttpAgent = new http.Agent({ keepAlive: true, maxSockets: 32, keepAliveMsecs: 25_000 });
+const daemonHttpsAgent = new https.Agent({ keepAlive: true, maxSockets: 32, keepAliveMsecs: 25_000 });
 
 let nativeModule = null;
 
 function getNative() {
   if (!nativeModule) {
     const target = path.resolve(__dirname, '../../rust/target');
-    const profile = process.env.AOLINKS_NATIVE_PROFILE === 'release' ? 'release' : 'debug';
+    const rawProfile = process.env.AOLINKS_NATIVE_PROFILE;
+    const profile = rawProfile
+      ? (rawProfile === 'release' ? 'release' : 'debug')
+      : (process.env.NODE_ENV === 'production' ? 'release' : 'debug');
     const nativeCandidates = [path.join(target, profile, 'aolinks_napi.node')];
     const nativePath = nativeCandidates.find(existsSync);
     if (!nativePath) {
@@ -59,10 +69,14 @@ function normalizeEngineError(error) {
   return error;
 }
 
-function dispatchNapi(message) {
+async function dispatchNapi(message) {
   try {
     const native = getNative();
-    return JSON.parse(native.dispatch(JSON.stringify(message)));
+    const encoded = JSON.stringify(message);
+    const rawResult = typeof native.dispatchAsync === 'function'
+      ? await native.dispatchAsync(encoded)
+      : native.dispatch(encoded);
+    return JSON.parse(rawResult);
   } catch (error) {
     throw normalizeEngineError(error);
   }
@@ -80,54 +94,152 @@ function parseDaemonTimeoutMs(env = process.env) {
   return parsed;
 }
 
+function isProductionMode(env = process.env) {
+  const nodeEnv = env?.NODE_ENV ?? process.env.NODE_ENV;
+  const aoEnv = env?.AOLINKS_ENV ?? process.env.AOLINKS_ENV;
+  return nodeEnv === 'production' || aoEnv === 'production';
+}
+
+function requestDaemonJson(parsedUrl, payloadJson, headers, timeoutMs, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const isHttps = parsedUrl.protocol === 'https:';
+    const transport = isHttps ? https : http;
+    const agent = isHttps ? daemonHttpsAgent : daemonHttpAgent;
+    const bodyBuf = Buffer.from(payloadJson, 'utf8');
+    let settled = false;
+
+    const finishError = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
+    const req = transport.request(
+      parsedUrl,
+      {
+        method: 'POST',
+        agent,
+        headers: {
+          ...headers,
+          'Content-Length': bodyBuf.byteLength,
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+      },
+      (res) => {
+        const chunks = [];
+        let totalBytes = 0;
+
+        res.on('data', (chunk) => {
+          totalBytes += chunk.byteLength;
+          if (totalBytes > maxBytes) {
+            res.destroy();
+            req.destroy();
+            const sizeError = new Error('AoLinks daemon response exceeded safety size limit.');
+            sizeError.code = 'daemon_response_too_large';
+            sizeError.statusCode = 502;
+            finishError(sizeError);
+            return;
+          }
+          chunks.push(chunk);
+        });
+
+        res.on('end', () => {
+          if (settled) return;
+          settled = true;
+          resolve({
+            statusCode: res.statusCode || 500,
+            statusMessage: res.statusMessage || '',
+            text: Buffer.concat(chunks, totalBytes).toString('utf8'),
+          });
+        });
+
+        res.on('error', (err) => {
+          if (err?.name === 'AbortError' || err?.name === 'TimeoutError') {
+            const timeoutError = new Error(`AoLinks daemon timed out after ${timeoutMs}ms.`);
+            timeoutError.code = 'daemon_timeout';
+            timeoutError.statusCode = 504;
+            finishError(timeoutError);
+            return;
+          }
+          const transportError = new Error('AoLinks daemon service is temporarily unavailable.');
+          transportError.code = 'daemon_unreachable';
+          transportError.statusCode = 503;
+          finishError(transportError);
+        });
+      },
+    );
+
+    req.on('error', (err) => {
+      if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+        const timeoutError = new Error(`AoLinks daemon timed out after ${timeoutMs}ms.`);
+        timeoutError.code = 'daemon_timeout';
+        timeoutError.statusCode = 504;
+        finishError(timeoutError);
+        return;
+      }
+      const transportError = new Error('AoLinks daemon service is temporarily unavailable.');
+      transportError.code = 'daemon_unreachable';
+      transportError.statusCode = 503;
+      finishError(transportError);
+    });
+
+    req.end(bodyBuf);
+  });
+}
+
 async function dispatchDaemon(message, env = process.env) {
   const daemonUrl = env?.AOLINKS_DAEMON_URL || process.env.AOLINKS_DAEMON_URL || 'http://127.0.0.1:7100';
-  const daemonToken = env?.AOLINKS_DAEMON_TOKEN || process.env.AOLINKS_DAEMON_TOKEN;
+  const daemonToken = env?.AOLINKS_DAEMON_TOKEN ?? process.env.AOLINKS_DAEMON_TOKEN;
   const timeoutMs = parseDaemonTimeoutMs(env);
-  const url = new URL('/api/dispatch', daemonUrl).toString();
-  let res;
+
+  let parsedUrl;
   try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(daemonToken ? { Authorization: `Bearer ${daemonToken}` } : {}),
-      },
-      body: JSON.stringify(message),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch (err) {
-    if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
-      const timeoutError = new Error(`AoLinks daemon timed out after ${timeoutMs}ms.`);
-      timeoutError.code = 'daemon_timeout';
-      timeoutError.statusCode = 504;
-      throw timeoutError;
+    parsedUrl = new URL('/api/dispatch', daemonUrl);
+  } catch {
+    const cfgError = new Error('AoLinks daemon endpoint configuration is invalid.');
+    cfgError.code = 'daemon_misconfigured';
+    cfgError.statusCode = 500;
+    throw cfgError;
+  }
+
+  if (isProductionMode(env)) {
+    const isLoopback = LOOPBACK_HOSTS.has(parsedUrl.hostname.toLowerCase());
+    if (parsedUrl.protocol !== 'https:' && !isLoopback) {
+      const tlsError = new Error('AoLinks production daemon URL must use HTTPS or loopback.');
+      tlsError.code = 'daemon_misconfigured';
+      tlsError.statusCode = 500;
+      throw tlsError;
     }
-    const transportError = new Error(`AoLinks daemon is unreachable at ${daemonUrl}: ${err.message}`);
-    transportError.code = 'daemon_unreachable';
-    transportError.statusCode = 503;
-    throw transportError;
+    if (!daemonToken || String(daemonToken).length < MIN_PRODUCTION_TOKEN_LEN) {
+      const tokenError = new Error('AoLinks production daemon requires a configured bearer token (>= 32 chars).');
+      tokenError.code = 'daemon_misconfigured';
+      tokenError.statusCode = 500;
+      throw tokenError;
+    }
   }
 
-  const text = await res.text();
-  if (Buffer.byteLength(text, 'utf8') > MAX_DAEMON_RESPONSE_BYTES) {
-    const sizeError = new Error('AoLinks daemon response exceeded safety size limit.');
-    sizeError.code = 'daemon_response_too_large';
-    sizeError.statusCode = 502;
-    throw sizeError;
-  }
+  const response = await requestDaemonJson(
+    parsedUrl,
+    JSON.stringify(message),
+    {
+      'Content-Type': 'application/json',
+      ...(daemonToken ? { Authorization: `Bearer ${daemonToken}` } : {}),
+    },
+    timeoutMs,
+    MAX_DAEMON_RESPONSE_BYTES,
+  );
 
-  if (!res.ok) {
+  if (response.statusCode < 200 || response.statusCode >= 300) {
     let errJson;
-    try { errJson = JSON.parse(text); } catch {}
-    const errMsg = errJson?.error || text || res.statusText;
+    try { errJson = JSON.parse(response.text); } catch {}
+    const errMsg = errJson?.error || response.text || response.statusMessage;
     const error = new Error(errMsg);
     error.code = 'engine_error';
-    error.statusCode = res.status;
+    error.statusCode = response.statusCode;
     throw normalizeEngineError(error);
   }
 
-  return JSON.parse(text);
+  return JSON.parse(response.text);
 }
 
 function resolveTransport(env = process.env) {

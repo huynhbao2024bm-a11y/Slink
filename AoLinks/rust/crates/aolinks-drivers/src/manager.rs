@@ -5,8 +5,11 @@ use crate::simulator::DigitalTwinSimulator;
 use crate::types::{DeviceDriver, DeviceEvent, DriverError, DriverStatus, TagValue};
 use crate::wal::{IdempotencyLedger, RecordedEvent, WalRecord, WalStore};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 
 const MAX_EVENT_HISTORY: usize = 500;
 const MAX_STORES: usize = 512;
@@ -19,18 +22,89 @@ fn valid_driver_id(id: &str) -> bool {
         })
 }
 
-fn valid_network_host(host: &str) -> bool {
+fn is_disallowed_ipv4(v4: Ipv4Addr) -> bool {
+    let octets = v4.octets();
+    let is_cgnat = octets[0] == 100 && (64..=127).contains(&octets[1]);
+    let is_current_net = octets[0] == 0;
+    v4.is_loopback()
+        || v4.is_unspecified()
+        || v4.is_link_local()
+        || v4.is_multicast()
+        || v4.is_broadcast()
+        || is_cgnat
+        || is_current_net
+}
+
+fn is_disallowed_ipv6(v6: Ipv6Addr) -> bool {
+    if let Some(v4) = v6.to_ipv4_mapped() {
+        return is_disallowed_ipv4(v4);
+    }
+    let seg0 = v6.segments()[0];
+    let is_link_local_unicast = (seg0 & 0xffc0) == 0xfe80;
+    v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() || is_link_local_unicast
+}
+
+/// Validates PLC / broker hostnames or IP literals while blocking SSRF targets.
+pub fn valid_network_host(host: &str) -> bool {
     let trimmed = host.trim();
     if trimmed.is_empty() || trimmed.len() > 253 {
         return false;
     }
-    let lower = trimmed.to_ascii_lowercase();
-    if lower == "169.254.169.254" || lower == "metadata.google.internal" {
+
+    let unbracketed = if trimmed.starts_with('[') && trimmed.ends_with(']') {
+        &trimmed[1..trimmed.len() - 1]
+    } else {
+        trimmed
+    };
+
+    if let Ok(ip) = unbracketed.parse::<IpAddr>() {
+        return match ip {
+            IpAddr::V4(v4) => !is_disallowed_ipv4(v4),
+            IpAddr::V6(v6) => !is_disallowed_ipv6(v6),
+        };
+    }
+
+    if trimmed.contains(':') || trimmed.starts_with('.') || trimmed.ends_with('.') {
         return false;
     }
-    trimmed
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':'))
+    if trimmed.chars().all(|c| c.is_ascii_digit()) {
+        return false;
+    }
+
+    let lower = trimmed.to_ascii_lowercase();
+    if lower == "localhost"
+        || lower.ends_with(".localhost")
+        || lower == "metadata.google.internal"
+        || lower.ends_with(".internal")
+        || lower.starts_with("0x")
+    {
+        return false;
+    }
+
+    let labels: Vec<&str> = lower.split('.').collect();
+    if labels.is_empty() {
+        return false;
+    }
+    // Block octal/hex dotted IPv4 forms such as 0177.0.0.1 or 0x7f.0.0.1
+    if labels.len() <= 4
+        && labels.iter().all(|lbl| {
+            !lbl.is_empty()
+                && (lbl.chars().all(|c| c.is_ascii_digit())
+                    || (lbl.starts_with("0x")
+                        && lbl.len() > 2
+                        && lbl[2..].chars().all(|c| c.is_ascii_hexdigit())))
+        })
+    {
+        return false;
+    }
+
+    labels.iter().all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    })
 }
 
 /// Per-store isolated device, event, and idempotency coordinator.
@@ -83,22 +157,22 @@ impl DriverManager {
     pub fn check_idempotency(
         &self,
         key: &str,
-        request_digest: &str,
-        canonical_request: &str,
+        request_digest: &[u8; 32],
     ) -> Result<Option<String>, String> {
-        self.idempotency
-            .lookup(key, request_digest, canonical_request)
+        self.idempotency.lookup(key, request_digest)
     }
 
     pub fn record_idempotency(
         &mut self,
         key: String,
-        request_digest: String,
-        canonical_request: String,
-        response_json: String,
+        request_digest: [u8; 32],
+        response_json: &str,
     ) -> Result<(), String> {
-        self.idempotency
-            .record(key, request_digest, canonical_request, response_json)
+        self.idempotency.record(key, request_digest, response_json)
+    }
+
+    pub fn has_custom_drivers(&self) -> bool {
+        self.drivers.keys().any(|id| id != "sim-warehouse-01")
     }
 
     pub fn get_status(&self, driver_id: &str) -> Option<DriverStatus> {
@@ -109,6 +183,26 @@ impl DriverManager {
         self.drivers
             .values()
             .any(|d| d.status() == DriverStatus::EmergencyStopped)
+    }
+
+    pub fn safety_interlock_error(&self) -> Option<DriverError> {
+        if self.has_emergency_stop() {
+            return Some(DriverError::emergency_stop_active());
+        }
+        let door_open = self
+            .drivers
+            .values()
+            .any(|d| matches!(d.read_tag("safety.door_open"), Ok(TagValue::Bool(true))));
+        if door_open {
+            return Some(DriverError::interlock_open(
+                "Safety door interlock is open; orchestrator execution blocked.",
+            ));
+        }
+        None
+    }
+
+    pub fn has_active_safety_interlock(&self) -> bool {
+        self.safety_interlock_error().is_some()
     }
 
     pub fn connect_driver(&mut self, driver_id: &str) -> Result<DriverStatus, DriverError> {
@@ -426,10 +520,12 @@ fn build_serial_driver(
 
 /// Multi-tenant registry isolating device managers, events, idempotency, and WAL per `storeId`.
 pub struct TenantDriverRegistry {
-    stores: BTreeMap<String, DriverManager>,
-    wal: Option<WalStore>,
-    next_wal_seq: u64,
-    replaying_wal: bool,
+    stores: RwLock<BTreeMap<String, Arc<Mutex<DriverManager>>>>,
+    store_lru: Mutex<VecDeque<String>>,
+    wal: Mutex<Option<WalStore>>,
+    next_wal_seq: AtomicU64,
+    replaying_wal: AtomicBool,
+    max_stores: usize,
 }
 
 impl Default for TenantDriverRegistry {
@@ -438,140 +534,331 @@ impl Default for TenantDriverRegistry {
     }
 }
 
-impl TenantDriverRegistry {
-    pub fn new() -> Self {
-        Self {
-            stores: BTreeMap::new(),
-            wal: None,
-            next_wal_seq: 0,
-            replaying_wal: false,
+fn touch_store_lru(lru: &Mutex<VecDeque<String>>, store_id: &str) {
+    let mut guard = match lru.lock() {
+        Ok(g) => g,
+        Err(e) => e.into_inner(),
+    };
+    if guard.back().map(String::as_str) == Some(store_id) {
+        return;
+    }
+    if let Some(pos) = guard.iter().position(|id| id == store_id) {
+        guard.remove(pos);
+    }
+    guard.push_back(store_id.to_string());
+}
+
+fn should_replay_wal_record(name: &str, payload: &Value) -> bool {
+    match name {
+        "driver.register_profile" | "driver.connect" | "driver.disconnect" | "device.write_tag" => {
+            true
+        }
+        "device.command" => matches!(
+            payload.get("command").and_then(Value::as_str),
+            Some("trip_estop" | "open_safety_door")
+        ),
+        _ => false,
+    }
+}
+
+fn compact_wal_records(records: Vec<WalRecord>) -> Vec<WalRecord> {
+    let mut keep_seqs: BTreeSet<u64> = BTreeSet::new();
+    let mut latest_conn: BTreeMap<(String, String), u64> = BTreeMap::new();
+    let mut latest_tag: BTreeMap<(String, String, String), u64> = BTreeMap::new();
+    let mut latest_safety: BTreeMap<(String, String, &str), Option<u64>> = BTreeMap::new();
+    let mut idem_seqs: VecDeque<u64> = VecDeque::new();
+
+    for rec in &records {
+        if rec.idempotency_key.is_some() {
+            if idem_seqs.len() >= 4_096 {
+                idem_seqs.pop_front();
+            }
+            idem_seqs.push_back(rec.seq);
+        }
+        match rec.name.as_str() {
+            "driver.register_profile" => {
+                keep_seqs.insert(rec.seq);
+            }
+            "driver.connect" | "driver.disconnect" => {
+                if let Some(driver_id) = rec.payload.get("driverId").and_then(Value::as_str) {
+                    latest_conn.insert((rec.store_id.clone(), driver_id.to_string()), rec.seq);
+                }
+            }
+            "device.write_tag" => {
+                if let (Some(driver_id), Some(tag)) = (
+                    rec.payload.get("driverId").and_then(Value::as_str),
+                    rec.payload.get("tag").and_then(Value::as_str),
+                ) {
+                    latest_tag.insert(
+                        (rec.store_id.clone(), driver_id.to_string(), tag.to_string()),
+                        rec.seq,
+                    );
+                }
+            }
+            "device.command" => {
+                if let (Some(driver_id), Some(cmd)) = (
+                    rec.payload.get("driverId").and_then(Value::as_str),
+                    rec.payload.get("command").and_then(Value::as_str),
+                ) {
+                    match cmd {
+                        "trip_estop" => {
+                            latest_safety.insert(
+                                (rec.store_id.clone(), driver_id.to_string(), "estop"),
+                                Some(rec.seq),
+                            );
+                        }
+                        "reset_estop" => {
+                            latest_safety.insert(
+                                (rec.store_id.clone(), driver_id.to_string(), "estop"),
+                                None,
+                            );
+                        }
+                        "open_safety_door" => {
+                            latest_safety.insert(
+                                (rec.store_id.clone(), driver_id.to_string(), "door"),
+                                Some(rec.seq),
+                            );
+                        }
+                        "close_safety_door" => {
+                            latest_safety.insert(
+                                (rec.store_id.clone(), driver_id.to_string(), "door"),
+                                None,
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
-    pub fn store_mut(&mut self, store_id: &str) -> Result<&mut DriverManager, String> {
-        if !self.stores.contains_key(store_id) {
-            if self.stores.len() >= MAX_STORES {
+    keep_seqs.extend(latest_conn.into_values());
+    keep_seqs.extend(latest_tag.into_values());
+    keep_seqs.extend(latest_safety.into_values().flatten());
+    keep_seqs.extend(idem_seqs);
+
+    records
+        .into_iter()
+        .filter(|rec| keep_seqs.contains(&rec.seq))
+        .collect()
+}
+
+impl TenantDriverRegistry {
+    pub fn new() -> Self {
+        Self::with_max_stores(MAX_STORES)
+    }
+
+    pub fn with_max_stores(max_stores: usize) -> Self {
+        Self {
+            stores: RwLock::new(BTreeMap::new()),
+            store_lru: Mutex::new(VecDeque::new()),
+            wal: Mutex::new(None),
+            next_wal_seq: AtomicU64::new(0),
+            replaying_wal: AtomicBool::new(false),
+            max_stores: max_stores.max(1),
+        }
+    }
+
+    /// Resolves or initializes an isolated per-store driver manager under sharded locking.
+    pub fn get_or_init_store(&self, store_id: &str) -> Result<Arc<Mutex<DriverManager>>, String> {
+        {
+            let read_guard = self
+                .stores
+                .read()
+                .map_err(|_| "internal_error: Store registry lock poisoned".to_string())?;
+            if let Some(existing) = read_guard.get(store_id) {
+                let cloned = Arc::clone(existing);
+                drop(read_guard);
+                touch_store_lru(&self.store_lru, store_id);
+                return Ok(cloned);
+            }
+        }
+
+        let mut write_guard = self
+            .stores
+            .write()
+            .map_err(|_| "internal_error: Store registry lock poisoned".to_string())?;
+        if let Some(existing) = write_guard.get(store_id) {
+            let cloned = Arc::clone(existing);
+            drop(write_guard);
+            touch_store_lru(&self.store_lru, store_id);
+            return Ok(cloned);
+        }
+
+        if write_guard.len() >= self.max_stores {
+            let mut lru = self
+                .store_lru
+                .lock()
+                .map_err(|_| "internal_error: Store LRU lock poisoned".to_string())?;
+            let mut evict_idx: Option<usize> = None;
+            for (idx, candidate_id) in lru.iter().enumerate() {
+                if let Some(arc) = write_guard.get(candidate_id)
+                    && let Ok(mgr) = arc.try_lock()
+                    && !mgr.has_active_safety_interlock()
+                    && !mgr.has_custom_drivers()
+                {
+                    evict_idx = Some(idx);
+                    break;
+                }
+            }
+            if let Some(idx) = evict_idx
+                && let Some(evicted_id) = lru.remove(idx)
+            {
+                write_guard.remove(&evicted_id);
+            }
+            if write_guard.len() >= self.max_stores {
                 return Err("tenant_limit_exceeded: Store registry limit reached".to_string());
             }
-            self.stores.insert(
-                store_id.to_string(),
-                DriverManager::with_default_simulator(),
-            );
         }
-        self.stores
-            .get_mut(store_id)
-            .ok_or_else(|| "internal_error: Failed to resolve store manager".to_string())
+
+        let arc = Arc::new(Mutex::new(DriverManager::with_default_simulator()));
+        write_guard.insert(store_id.to_string(), Arc::clone(&arc));
+        drop(write_guard);
+        touch_store_lru(&self.store_lru, store_id);
+        Ok(arc)
+    }
+
+    pub fn check_store_interlock(&self, store_id: &str) -> Result<Option<DriverError>, String> {
+        let store_arc = self.get_or_init_store(store_id)?;
+        let mgr = store_arc
+            .lock()
+            .map_err(|_| "internal_error: Store manager lock poisoned".to_string())?;
+        Ok(mgr.safety_interlock_error())
     }
 
     pub fn store_count(&self) -> usize {
-        self.stores.len()
+        self.stores.read().map(|g| g.len()).unwrap_or(0)
     }
 
     pub fn total_driver_count(&self) -> usize {
-        self.stores.values().map(DriverManager::driver_count).sum()
+        let stores: Vec<Arc<Mutex<DriverManager>>> = self
+            .stores
+            .read()
+            .map(|g| g.values().cloned().collect())
+            .unwrap_or_default();
+        stores
+            .into_iter()
+            .map(|arc| arc.lock().map(|m| m.driver_count()).unwrap_or(0))
+            .sum()
     }
 
     pub fn total_idempotency_count(&self) -> usize {
-        self.stores
-            .values()
-            .map(DriverManager::idempotency_count)
+        let stores: Vec<Arc<Mutex<DriverManager>>> = self
+            .stores
+            .read()
+            .map(|g| g.values().cloned().collect())
+            .unwrap_or_default();
+        stores
+            .into_iter()
+            .map(|arc| arc.lock().map(|m| m.idempotency_count()).unwrap_or(0))
             .sum()
     }
 
     pub fn latest_event_seq(&self) -> u64 {
-        self.stores
-            .values()
-            .map(DriverManager::latest_event_seq)
+        let stores: Vec<Arc<Mutex<DriverManager>>> = self
+            .stores
+            .read()
+            .map(|g| g.values().cloned().collect())
+            .unwrap_or_default();
+        stores
+            .into_iter()
+            .map(|arc| arc.lock().map(|m| m.latest_event_seq()).unwrap_or(0))
             .max()
             .unwrap_or(0)
     }
 
     pub fn wal_enabled(&self) -> bool {
-        self.wal.is_some()
+        self.wal.lock().map(|g| g.is_some()).unwrap_or(false)
     }
 
     pub fn wal_seq(&self) -> u64 {
-        self.next_wal_seq
+        self.next_wal_seq.load(Ordering::Acquire)
     }
 
     pub fn is_replaying_wal(&self) -> bool {
-        self.replaying_wal
+        self.replaying_wal.load(Ordering::Acquire)
     }
 
     /// Commits a command to the WAL BEFORE updating in-memory idempotency/WAL sequence counters.
     #[allow(clippy::too_many_arguments)]
     pub fn commit_executed_command(
-        &mut self,
+        &self,
         store_id: &str,
         kind: &str,
         name: &str,
         payload: &Value,
         idempotency_key: Option<&str>,
-        request_digest: &str,
-        canonical_request: &str,
+        request_digest: Option<[u8; 32]>,
         response_json: &str,
         persist_payload_in_wal: bool,
     ) -> Result<(), String> {
-        if !self.replaying_wal
-            && let Some(wal) = &self.wal
-            && (persist_payload_in_wal || idempotency_key.is_some())
-        {
-            let next_seq = self.next_wal_seq.saturating_add(1);
-            let record = WalRecord {
-                seq: next_seq,
-                store_id: store_id.to_string(),
-                kind: kind.to_string(),
-                name: name.to_string(),
-                payload: if persist_payload_in_wal {
-                    payload.clone()
-                } else {
-                    json!({ "redacted": true })
-                },
-                idempotency_key: idempotency_key.map(str::to_owned),
-                request_digest: Some(request_digest.to_string()),
-                canonical_request: idempotency_key.map(|_| canonical_request.to_string()),
-                response_json: idempotency_key.map(|_| response_json.to_string()),
-            };
-            // Persist atomically to disk BEFORE mutating in-memory WAL seq / idempotency cache
-            wal.append(&record)?;
-            self.next_wal_seq = next_seq;
+        if !self.is_replaying_wal() && (persist_payload_in_wal || idempotency_key.is_some()) {
+            let mut wal_guard = self
+                .wal
+                .lock()
+                .map_err(|_| "internal_error: WAL lock poisoned".to_string())?;
+            if let Some(ref mut wal) = *wal_guard {
+                let next_seq = self.next_wal_seq.load(Ordering::Acquire).saturating_add(1);
+                let digest_hex = request_digest.map(|d| IdempotencyLedger::digest_hex(&d));
+                let record = WalRecord {
+                    seq: next_seq,
+                    store_id: store_id.to_string(),
+                    kind: kind.to_string(),
+                    name: name.to_string(),
+                    payload: if persist_payload_in_wal {
+                        payload.clone()
+                    } else {
+                        json!({ "redacted": true })
+                    },
+                    idempotency_key: idempotency_key.map(str::to_owned),
+                    request_digest: digest_hex,
+                    response_json: idempotency_key.map(|_| response_json.to_string()),
+                };
+                // Persist atomically to disk BEFORE mutating in-memory WAL seq / idempotency cache
+                wal.append(&record)?;
+                self.next_wal_seq.store(next_seq, Ordering::Release);
+                if wal.needs_compaction() {
+                    let all = wal.read_all()?;
+                    let kept = compact_wal_records(all);
+                    wal.compact_with_records(&kept)?;
+                }
+            }
         }
 
-        if let Some(key) = idempotency_key {
-            let store = self.store_mut(store_id)?;
-            store.record_idempotency(
-                key.to_string(),
-                request_digest.to_string(),
-                canonical_request.to_string(),
-                response_json.to_string(),
-            )?;
+        if let (Some(key), Some(digest)) = (idempotency_key, request_digest) {
+            let store_arc = self.get_or_init_store(store_id)?;
+            let mut store = store_arc
+                .lock()
+                .map_err(|_| "internal_error: Store manager lock poisoned".to_string())?;
+            store.record_idempotency(key.to_string(), digest, response_json)?;
         }
         Ok(())
     }
 
     /// Atomically replays a WAL into a staged registry before swapping state into `self`.
     pub fn enable_wal(&mut self, path: PathBuf) -> Result<usize, String> {
-        if self.wal.is_some() {
-            return Err("wal_io_error: WAL is already enabled on this registry".to_string());
+        {
+            let guard = self
+                .wal
+                .lock()
+                .map_err(|_| "internal_error: WAL lock poisoned".to_string())?;
+            if guard.is_some() {
+                return Err("wal_io_error: WAL is already enabled on this registry".to_string());
+            }
         }
-        let store = WalStore::new(path);
+        let mut store = WalStore::new(path);
         let records = store.read_all()?;
         let count = records.len();
 
-        let mut staged = TenantDriverRegistry::new();
-        staged.replaying_wal = true;
+        let staged = TenantDriverRegistry::with_max_stores(self.max_stores);
+        staged.replaying_wal.store(true, Ordering::Release);
+        let mut max_seq = 0_u64;
 
         for record in records {
-            staged.next_wal_seq = staged.next_wal_seq.max(record.seq);
+            max_seq = max_seq.max(record.seq);
             let store_id = record.store_id.clone();
-            if matches!(
-                record.name.as_str(),
-                "driver.register_profile"
-                    | "driver.connect"
-                    | "driver.disconnect"
-                    | "device.write_tag"
-                    | "device.command"
-            ) {
+            if should_replay_wal_record(&record.name, &record.payload) {
                 let replay_envelope = json!({
                     "version": 1,
                     "id": format!("wal-replay-{}", record.seq),
@@ -581,27 +868,37 @@ impl TenantDriverRegistry {
                     "payload": record.payload,
                 });
                 crate::dispatcher::dispatch_registry_envelope(
-                    &mut staged,
+                    &staged,
                     &replay_envelope.to_string(),
                 )?;
             }
-            if let (Some(key), Some(digest), Some(resp)) = (
+            if let (Some(key), Some(digest_hex), Some(resp)) = (
                 record.idempotency_key,
                 record.request_digest,
                 record.response_json,
-            ) {
-                let canonical = record.canonical_request.unwrap_or_default();
-                staged
-                    .store_mut(&store_id)?
-                    .record_idempotency(key, digest, canonical, resp)?;
+            ) && let Some(digest) = IdempotencyLedger::parse_digest_hex(&digest_hex)
+            {
+                let store_arc = staged.get_or_init_store(&store_id)?;
+                let mut mgr = store_arc
+                    .lock()
+                    .map_err(|_| "internal_error: Store manager lock poisoned".to_string())?;
+                mgr.record_idempotency(key, digest, &resp)?;
             }
         }
 
-        staged.replaying_wal = false;
-        for mgr in staged.stores.values_mut() {
-            let _ = mgr.poll_all_events_internal(false);
+        staged.next_wal_seq.store(max_seq, Ordering::Release);
+        staged.replaying_wal.store(false, Ordering::Release);
+        if let Ok(stores_guard) = staged.stores.read() {
+            for arc in stores_guard.values() {
+                if let Ok(mut mgr) = arc.lock() {
+                    let _ = mgr.poll_all_events_internal(false);
+                }
+            }
         }
-        staged.wal = Some(store);
+        *staged
+            .wal
+            .lock()
+            .map_err(|_| "internal_error: WAL lock poisoned".to_string())? = Some(store);
         *self = staged;
         Ok(count)
     }

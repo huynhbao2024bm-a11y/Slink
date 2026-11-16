@@ -72,6 +72,13 @@ async function dispatchStoreEnvelope(dispatchMessage, env, storeId, envelope) {
   }
 }
 
+async function authorizeStoreRole(pool, runWithStore, userId, storeId, message) {
+  return runWithStore(pool, userId, storeId, async (_client, membership) => {
+    assertManagementRole(membership, message);
+    return { role: membership.role };
+  });
+}
+
 function registerAoLinksRoutes(app, {
   pool,
   env,
@@ -96,31 +103,39 @@ function registerAoLinksRoutes(app, {
     const idempotencyKey = extractIdempotencyKey(request);
     const reqId = randomUUID();
 
-    const { payload, isReplayed, persistedRunId } = await runWithStore(pool, auth.userId, storeId, async (client, membership) => {
-      assertManagementRole(membership, 'Chỉ chủ cửa hàng hoặc quản lý được chạy mô phỏng.');
-      const evaluatedEnvelope = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
-        version: 1,
-        id: reqId,
-        ...(idempotencyKey ? { idempotencyKey } : {}),
-        kind: 'command',
-        name: 'workflow.dry_run',
-        payload: {
-          workflow: request.body?.workflow,
-          event: request.body?.event,
-        },
-      });
-      if (evaluatedEnvelope?.version !== 1
-        || evaluatedEnvelope?.kind !== 'result'
-        || evaluatedEnvelope?.name !== 'workflow.dry_run.result'
-        || !evaluatedEnvelope?.payload || evaluatedEnvelope.payload.mode !== 'dry_run') {
-        throw new Error('AoLinks engine returned an invalid command response.');
-      }
-      const replayed = Boolean(evaluatedEnvelope.idempotency?.replayed);
-      const effectiveRunId = replayed && evaluatedEnvelope.id ? evaluatedEnvelope.id : reqId;
-      const evaluated = evaluatedEnvelope.payload;
-      const occurredAt = new Date().toISOString();
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được chạy mô phỏng.',
+    );
 
-      if (!replayed) {
+    const evaluatedEnvelope = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: reqId,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+      kind: 'command',
+      name: 'workflow.dry_run',
+      payload: {
+        workflow: request.body?.workflow,
+        event: request.body?.event,
+      },
+    });
+    if (evaluatedEnvelope?.version !== 1
+      || evaluatedEnvelope?.kind !== 'result'
+      || evaluatedEnvelope?.name !== 'workflow.dry_run.result'
+      || !evaluatedEnvelope?.payload || evaluatedEnvelope.payload.mode !== 'dry_run') {
+      throw new Error('AoLinks engine returned an invalid command response.');
+    }
+    const replayed = Boolean(evaluatedEnvelope.idempotency?.replayed);
+    const effectiveRunId = replayed && evaluatedEnvelope.id ? evaluatedEnvelope.id : reqId;
+    const evaluated = evaluatedEnvelope.payload;
+    const occurredAt = new Date().toISOString();
+
+    if (!replayed) {
+      await runWithStore(pool, auth.userId, storeId, async (client, membership) => {
+        assertManagementRole(membership, 'Chỉ chủ cửa hàng hoặc quản lý được chạy mô phỏng.');
         await client.query(
           `INSERT INTO automation_runs
              (id, store_id, actor_user_id, workflow_id, workflow_name, event_type, mode, status, result, created_at)
@@ -135,78 +150,79 @@ function registerAoLinksRoutes(app, {
             evaluated.status,
             JSON.stringify(evaluated),
             occurredAt,
-          ]
+          ],
         );
-      }
-      await recordRunLog({
-        runId: effectiveRunId,
-        workflowId: evaluated.workflow.id,
-        status: replayed ? 'replayed' : evaluated.status,
-        occurredAt,
       });
-      return {
-        payload: {
-          ...evaluated,
-          ...(evaluatedEnvelope.idempotency ? { idempotency: evaluatedEnvelope.idempotency } : {}),
-        },
-        isReplayed: replayed,
-        persistedRunId: effectiveRunId,
-      };
+    }
+
+    await recordRunLog({
+      runId: effectiveRunId,
+      workflowId: evaluated.workflow.id,
+      status: replayed ? 'replayed' : evaluated.status,
+      mode: 'dry_run',
+      storeId,
+      actorUserId: auth.userId,
+      occurredAt,
     });
-    return reply.code(isReplayed ? 200 : 201).send({ runId: persistedRunId, ...payload });
+
+    return reply.code(replayed ? 200 : 201).send({
+      runId: effectiveRunId,
+      ...evaluated,
+      ...(evaluatedEnvelope.idempotency ? { idempotency: evaluatedEnvelope.idempotency } : {}),
+    });
   });
 
-  // 2. Devices and Status Query Endpoint
+  // 2. Devices and Status Query Endpoint (single IPC roundtrip + slim JSONB projection)
   app.get('/api/stores/:storeId/aolinks/devices', async (request, reply) => {
     const auth = await authenticateSession(pool, request);
     const storeId = request.params.storeId;
     assertValidStoreId(storeId);
-    const result = await runWithStore(pool, auth.userId, storeId, async (client, membership) => {
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được xem danh sách thiết bị.',
+    );
+
+    const listEnvelope = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: randomUUID(),
+      kind: 'query',
+      name: 'device.list',
+      payload: {},
+    });
+
+    const engine = {
+      ...(listEnvelope?.payload?.engine || { status: 'ready', executionMode: 'dry_run' }),
+      transport: resolveTransport(env),
+    };
+    const devices = listEnvelope?.payload?.drivers || listEnvelope?.payload?.devices || [];
+
+    const runs = await runWithStore(pool, auth.userId, storeId, async (client, membership) => {
       assertManagementRole(membership, 'Chỉ chủ cửa hàng hoặc quản lý được xem danh sách thiết bị.');
-
-      const healthEnvelope = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
-        version: 1,
-        id: randomUUID(),
-        kind: 'query',
-        name: 'engine.health',
-        payload: {},
-      });
-      const listEnvelope = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
-        version: 1,
-        id: randomUUID(),
-        kind: 'query',
-        name: 'device.list',
-        payload: {},
-      });
-
-      const engine = {
-        ...(healthEnvelope?.payload || { status: 'ready', mode: 'dry_run' }),
-        transport: resolveTransport(env),
-      };
-      const devices = listEnvelope?.payload?.drivers || listEnvelope?.payload?.devices || [];
-
-      let runs = [];
       try {
         const queryResult = await client.query(
-          `SELECT id, workflow_id, workflow_name, event_type, mode, status, result, created_at
+          `SELECT id, workflow_id, workflow_name, event_type, mode, status,
+                  jsonb_build_object('pipelineId', result->'pipelineId', 'mode', result->'mode') AS result,
+                  created_at
            FROM automation_runs
            WHERE store_id = $1
            ORDER BY created_at DESC
            LIMIT 20`,
-          [storeId]
+          [storeId],
         );
-        runs = queryResult?.rows || [];
+        return queryResult?.rows || [];
       } catch (err) {
         if (err?.code === '42P01' || String(err?.message || '').includes('does not exist')) {
-          runs = [];
-        } else {
-          throw err;
+          return [];
         }
+        throw err;
       }
-
-      return { engine, devices, runs };
     });
-    return reply.code(200).send(result);
+
+    return reply.code(200).send({ engine, devices, runs });
   });
 
   // 3. Device Command Endpoint
@@ -236,43 +252,51 @@ function registerAoLinksRoutes(app, {
     const idempotencyKey = extractIdempotencyKey(request);
     const reqId = randomUUID();
 
-    const result = await runWithStore(pool, auth.userId, storeId, async (_client, membership) => {
-      assertManagementRole(membership, 'Chỉ chủ cửa hàng hoặc quản lý được điều khiển thiết bị.');
-      const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
-        version: 1,
-        id: reqId,
-        ...(idempotencyKey ? { idempotencyKey } : {}),
-        kind: 'command',
-        name: 'device.command',
-        payload: {
-          driverId,
-          command: command.trim(),
-          params,
-        },
-      });
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được điều khiển thiết bị.',
+    );
 
-      if (response?.kind !== 'result' || response?.name !== 'device.command.result') {
-        throw new Error('AoLinks engine returned an invalid command response.');
-      }
-
-      const replayed = Boolean(response.idempotency?.replayed);
-      const effectiveCommandId = replayed && response.id ? response.id : reqId;
-      const occurredAt = new Date().toISOString();
-      await recordRunLog({
-        runId: effectiveCommandId,
-        workflowId: 'device.command',
-        status: replayed ? 'replayed' : 'executed',
-        occurredAt,
-      });
-
-      return {
-        commandId: effectiveCommandId,
-        result: response.payload,
-        events: response.events || [],
-        ...(response.idempotency ? { idempotency: response.idempotency } : {}),
-      };
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: reqId,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+      kind: 'command',
+      name: 'device.command',
+      payload: {
+        driverId,
+        command: command.trim(),
+        params,
+      },
     });
-    return reply.code(200).send(result);
+
+    if (response?.kind !== 'result' || response?.name !== 'device.command.result') {
+      throw new Error('AoLinks engine returned an invalid command response.');
+    }
+
+    const replayed = Boolean(response.idempotency?.replayed);
+    const effectiveCommandId = replayed && response.id ? response.id : reqId;
+    const occurredAt = new Date().toISOString();
+
+    await recordRunLog({
+      runId: effectiveCommandId,
+      workflowId: 'device.command',
+      status: replayed ? 'replayed' : 'executed',
+      mode: 'device_command',
+      storeId,
+      actorUserId: auth.userId,
+      occurredAt,
+    });
+
+    return reply.code(200).send({
+      commandId: effectiveCommandId,
+      result: response.payload,
+      events: response.events || [],
+      ...(response.idempotency ? { idempotency: response.idempotency } : {}),
+    });
   });
 
   // 4. Automotive DAG Blueprint Endpoint
@@ -280,24 +304,29 @@ function registerAoLinksRoutes(app, {
     const auth = await authenticateSession(pool, request);
     const storeId = request.params.storeId;
     assertValidStoreId(storeId);
-    const result = await runWithStore(pool, auth.userId, storeId, async (_client, membership) => {
-      assertManagementRole(membership, 'Chỉ chủ cửa hàng hoặc quản lý được xem sơ đồ dây chuyền.');
-      const blueprintEnvelope = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
-        version: 1,
-        id: randomUUID(),
-        kind: 'query',
-        name: 'orchestrator.blueprint',
-        payload: {},
-      });
-      if (blueprintEnvelope?.version !== 1
-        || blueprintEnvelope?.kind !== 'result'
-        || blueprintEnvelope?.name !== 'orchestrator.blueprint.result'
-        || !blueprintEnvelope?.payload) {
-        throw new Error('AoLinks engine returned an invalid blueprint response.');
-      }
-      return blueprintEnvelope.payload;
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được xem sơ đồ dây chuyền.',
+    );
+
+    const blueprintEnvelope = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: randomUUID(),
+      kind: 'query',
+      name: 'orchestrator.blueprint',
+      payload: {},
     });
-    return reply.code(200).send(result);
+    if (blueprintEnvelope?.version !== 1
+      || blueprintEnvelope?.kind !== 'result'
+      || blueprintEnvelope?.name !== 'orchestrator.blueprint.result'
+      || !blueprintEnvelope?.payload) {
+      throw new Error('AoLinks engine returned an invalid blueprint response.');
+    }
+    return reply.code(200).send(blueprintEnvelope.payload);
   });
 
   async function handleOrchestratorBatchRoute(request, reply, {
@@ -321,36 +350,38 @@ function registerAoLinksRoutes(app, {
     delete rawBody.idempotencyKey;
     const reqId = randomUUID();
 
-    const { payload, isReplayed, persistedRunId } = await runWithStore(pool, auth.userId, storeId, async (client, membership) => {
-      assertManagementRole(membership, forbiddenMessage);
-      const evaluatedEnvelope = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
-        version: 1,
-        id: reqId,
-        ...(idempotencyKey ? { idempotencyKey } : {}),
-        kind: 'command',
-        name: envelopeName,
-        payload: rawBody,
-      });
+    await authorizeStoreRole(pool, runWithStore, auth.userId, storeId, forbiddenMessage);
 
-      if (evaluatedEnvelope?.version !== 1
-        || evaluatedEnvelope?.kind !== 'result'
-        || evaluatedEnvelope?.name !== expectedResultName
-        || !evaluatedEnvelope?.payload) {
-        throw new Error('AoLinks engine returned an invalid orchestrator response.');
-      }
+    const evaluatedEnvelope = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: reqId,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+      kind: 'command',
+      name: envelopeName,
+      payload: rawBody,
+    });
 
-      const replayed = Boolean(evaluatedEnvelope.idempotency?.replayed);
-      const effectiveRunId = replayed && evaluatedEnvelope.id ? evaluatedEnvelope.id : reqId;
-      const evaluated = evaluatedEnvelope.payload;
-      const occurredAt = new Date().toISOString();
-      const dbStatus = (evaluated.status === 'complete' && evaluated.withinToleranceAllRuns === true)
-        ? 'matched'
-        : 'not_matched';
-      const workflowId = String(evaluated.pipelineId || defaultWorkflowId).slice(0, 80);
-      const workflowName = String(evaluated.nameVi || evaluated.pipelineId || defaultWorkflowName).slice(0, 120);
-      const eventType = `${eventTypePrefix}.${evaluated.mode || 'zero_drift'}`.slice(0, 80);
+    if (evaluatedEnvelope?.version !== 1
+      || evaluatedEnvelope?.kind !== 'result'
+      || evaluatedEnvelope?.name !== expectedResultName
+      || !evaluatedEnvelope?.payload) {
+      throw new Error('AoLinks engine returned an invalid orchestrator response.');
+    }
 
-      if (!replayed) {
+    const replayed = Boolean(evaluatedEnvelope.idempotency?.replayed);
+    const effectiveRunId = replayed && evaluatedEnvelope.id ? evaluatedEnvelope.id : reqId;
+    const evaluated = evaluatedEnvelope.payload;
+    const occurredAt = new Date().toISOString();
+    const dbStatus = (evaluated.status === 'complete' && evaluated.withinToleranceAllRuns === true)
+      ? 'matched'
+      : 'not_matched';
+    const workflowId = String(evaluated.pipelineId || defaultWorkflowId).slice(0, 80);
+    const workflowName = String(evaluated.nameVi || evaluated.pipelineId || defaultWorkflowName).slice(0, 120);
+    const eventType = `${eventTypePrefix}.${evaluated.mode || 'zero_drift'}`.slice(0, 80);
+
+    if (!replayed) {
+      await runWithStore(pool, auth.userId, storeId, async (client, membership) => {
+        assertManagementRole(membership, forbiddenMessage);
         await client.query(
           `INSERT INTO automation_runs
              (id, store_id, actor_user_id, workflow_id, workflow_name, event_type, mode, status, result, created_at)
@@ -365,26 +396,26 @@ function registerAoLinksRoutes(app, {
             dbStatus,
             JSON.stringify(evaluated),
             occurredAt,
-          ]
+          ],
         );
-      }
-      await recordRunLog({
-        runId: effectiveRunId,
-        workflowId,
-        status: replayed ? 'replayed' : dbStatus,
-        occurredAt,
       });
-      return {
-        payload: {
-          ...evaluated,
-          ...(evaluatedEnvelope.idempotency ? { idempotency: evaluatedEnvelope.idempotency } : {}),
-        },
-        isReplayed: replayed,
-        persistedRunId: effectiveRunId,
-      };
+    }
+
+    await recordRunLog({
+      runId: effectiveRunId,
+      workflowId,
+      status: replayed ? 'replayed' : dbStatus,
+      mode: 'dry_run',
+      storeId,
+      actorUserId: auth.userId,
+      occurredAt,
     });
 
-    return reply.code(isReplayed ? 200 : 201).send({ runId: persistedRunId, ...payload });
+    return reply.code(replayed ? 200 : 201).send({
+      runId: effectiveRunId,
+      ...evaluated,
+      ...(evaluatedEnvelope.idempotency ? { idempotency: evaluatedEnvelope.idempotency } : {}),
+    });
   }
 
   // 5. Automotive Manufacturing DAG Orchestrator Run Endpoint
@@ -427,24 +458,28 @@ function registerAoLinksRoutes(app, {
       label: 'limit',
     });
 
-    const result = await runWithStore(pool, auth.userId, storeId, async (_client, membership) => {
-      assertManagementRole(membership, 'Chỉ chủ cửa hàng hoặc quản lý được xem sự kiện thiết bị.');
-      const eventsEnvelope = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
-        version: 1,
-        id: randomUUID(),
-        kind: 'query',
-        name: 'events.poll',
-        payload: { sinceSeq, limit },
-      });
-      if (eventsEnvelope?.version !== 1
-        || eventsEnvelope?.kind !== 'result'
-        || eventsEnvelope?.name !== 'events.poll.result'
-        || !eventsEnvelope?.payload) {
-        throw new Error('AoLinks engine returned an invalid events response.');
-      }
-      return eventsEnvelope.payload;
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được xem sự kiện thiết bị.',
+    );
+
+    const eventsEnvelope = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: randomUUID(),
+      kind: 'query',
+      name: 'events.poll',
+      payload: { sinceSeq, limit },
     });
-    return reply.code(200).send(result);
+    if (eventsEnvelope?.version !== 1
+      || eventsEnvelope?.kind !== 'result'
+      || eventsEnvelope?.name !== 'events.poll.result'
+      || !eventsEnvelope?.payload) {
+      throw new Error('AoLinks engine returned an invalid events response.');
+    }
+    return reply.code(200).send(eventsEnvelope.payload);
   });
 }
 

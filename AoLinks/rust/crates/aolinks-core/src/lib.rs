@@ -94,7 +94,15 @@ fn workflow_conditions(workflow: &Value) -> DispatchResult<Vec<ConditionSpec>> {
             )?;
             if !matches!(
                 operator,
-                "equals" | "not_equals" | "exists" | "greater_than" | "less_than" | "contains"
+                "equals"
+                    | "not_equals"
+                    | "exists"
+                    | "greater_than"
+                    | "less_than"
+                    | "greater_or_equal"
+                    | "less_or_equal"
+                    | "within_range"
+                    | "contains"
             ) {
                 return Err(DispatchError::invalid(
                     "Một điều kiện hoặc phép so sánh không hợp lệ.",
@@ -106,12 +114,27 @@ fn workflow_conditions(workflow: &Value) -> DispatchResult<Vec<ConditionSpec>> {
                     "Điều kiện exists cần giá trị true hoặc false.",
                 ));
             }
-            if matches!(operator, "greater_than" | "less_than")
-                && expected.as_ref().and_then(safe_integer).is_none()
+            if matches!(
+                operator,
+                "greater_than" | "less_than" | "greater_or_equal" | "less_or_equal"
+            ) && expected.as_ref().and_then(safe_integer).is_none()
             {
                 return Err(DispatchError::invalid(
                     "Điều kiện so sánh số cần một số nguyên chính xác.",
                 ));
+            }
+            if operator == "within_range" {
+                let range_valid = expected.as_ref().and_then(|v| {
+                    let obj = v.as_object()?;
+                    let min = safe_integer(obj.get("min")?)?;
+                    let max = safe_integer(obj.get("max")?)?;
+                    (min <= max).then_some(())
+                });
+                if range_valid.is_none() {
+                    return Err(DispatchError::invalid(
+                        "Điều kiện within_range cần đối tượng { min, max } nguyên với min <= max.",
+                    ));
+                }
             }
             if operator != "exists" && expected.is_none() {
                 return Err(DispatchError::invalid("Giá trị điều kiện không hợp lệ."));
@@ -217,6 +240,24 @@ fn condition_matches(condition: &ConditionSpec, event: &Value) -> bool {
             .and_then(safe_integer)
             .zip(expected.and_then(safe_integer))
             .is_some_and(|(left, right)| left < right),
+        "greater_or_equal" => actual
+            .and_then(safe_integer)
+            .zip(expected.and_then(safe_integer))
+            .is_some_and(|(left, right)| left >= right),
+        "less_or_equal" => actual
+            .and_then(safe_integer)
+            .zip(expected.and_then(safe_integer))
+            .is_some_and(|(left, right)| left <= right),
+        "within_range" => actual.and_then(safe_integer).is_some_and(|left| {
+            expected
+                .and_then(|v| {
+                    let obj = v.as_object()?;
+                    let min = safe_integer(obj.get("min")?)?;
+                    let max = safe_integer(obj.get("max")?)?;
+                    Some(left >= min && left <= max)
+                })
+                .unwrap_or(false)
+        }),
         _ => false,
     }
 }
@@ -306,7 +347,12 @@ pub fn dispatch_json(message_json: &str) -> DispatchResult<String> {
     }
     let message: Value = serde_json::from_str(message_json)
         .map_err(|_| DispatchError::invalid("Thông điệp phải là JSON hợp lệ."))?;
-    if !is_record(&message) {
+    dispatch_parsed(&message)
+}
+
+/// Dispatches an already-parsed envelope JSON object without double JSON decoding.
+pub fn dispatch_parsed(message: &Value) -> DispatchResult<String> {
+    if !is_record(message) {
         return Err(DispatchError::invalid(
             "Thông điệp phải là một đối tượng JSON.",
         ));
@@ -316,9 +362,9 @@ pub fn dispatch_json(message_json: &str) -> DispatchResult<String> {
             "Phiên bản hợp đồng AoLinks không được hỗ trợ.",
         ));
     }
-    let message_id = required_string(&message, "id", "Thiếu mã thông điệp.")?;
-    let kind = required_string(&message, "kind", "Loại thông điệp không hợp lệ.")?;
-    let name = required_string(&message, "name", "Tên thông điệp không hợp lệ.")?;
+    let message_id = required_string(message, "id", "Thiếu mã thông điệp.")?;
+    let kind = required_string(message, "kind", "Loại thông điệp không hợp lệ.")?;
+    let name = required_string(message, "name", "Tên thông điệp không hợp lệ.")?;
     let payload = message
         .get("payload")
         .ok_or_else(|| DispatchError::invalid("Thông điệp thiếu payload."))?;
@@ -376,7 +422,7 @@ pub fn dispatch_json(message_json: &str) -> DispatchResult<String> {
             };
             (result_name, evaluated, vec![output_event])
         }
-        ("command", "workflow.dry_run") => {
+        ("command", "workflow.dry_run" | "workflow.evaluate_device_event") => {
             let workflow = payload
                 .get("workflow")
                 .cloned()
@@ -400,10 +446,19 @@ pub fn dispatch_json(message_json: &str) -> DispatchResult<String> {
                 "version": 1,
                 "id": event_id,
                 "kind": "event",
-                "name": "workflow.dry_run.completed",
+                "name": if name == "workflow.evaluate_device_event" {
+                    "workflow.evaluate_device_event.completed"
+                } else {
+                    "workflow.dry_run.completed"
+                },
                 "payload": event_data,
             });
-            ("workflow.dry_run.result", evaluated, vec![output_event])
+            let result_name = if name == "workflow.evaluate_device_event" {
+                "workflow.evaluate_device_event.result"
+            } else {
+                "workflow.dry_run.result"
+            };
+            (result_name, evaluated, vec![output_event])
         }
         ("command" | "query", _) => {
             return Err(DispatchError::invalid(
@@ -504,5 +559,36 @@ mod tests {
         unsafe_command["payload"]["workflow"]["conditions"][0]["path"] =
             json!("data.constructor.prototype");
         assert!(dispatch_json(&unsafe_command.to_string()).is_err());
+    }
+
+    #[test]
+    fn evaluates_device_event_within_range_and_threshold_operators() {
+        let msg = json!({
+            "version": 1,
+            "id": "evt-eval-1",
+            "kind": "command",
+            "name": "workflow.evaluate_device_event",
+            "payload": {
+                "workflow": {
+                    "id": "scale-tolerance-gate",
+                    "name": "Scale tolerance gate",
+                    "trigger": { "type": "scale.weight_updated" },
+                    "conditions": [
+                        { "path": "data.weight_grams", "operator": "within_range", "value": { "min": 1000, "max": 2500 } },
+                        { "path": "data.weight_grams", "operator": "greater_or_equal", "value": 1000 },
+                        { "path": "data.weight_grams", "operator": "less_or_equal", "value": 2500 }
+                    ],
+                    "actions": [{ "id": "divert-lane-1", "type": "device.divert_preview" }]
+                },
+                "event": { "type": "scale.weight_updated", "data": { "weight_grams": 1500 } }
+            }
+        });
+        let parsed: Value = serde_json::from_str(&dispatch_parsed(&msg).unwrap()).unwrap();
+        assert_eq!(parsed["name"], "workflow.evaluate_device_event.result");
+        assert_eq!(parsed["payload"]["status"], "matched");
+        assert_eq!(
+            parsed["events"][0]["name"],
+            "workflow.evaluate_device_event.completed"
+        );
     }
 }

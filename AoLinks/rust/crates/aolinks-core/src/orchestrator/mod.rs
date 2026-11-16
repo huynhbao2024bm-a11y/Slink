@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub use automotive::{
     AUTOMOTIVE_PIPELINE_ID, AUTOMOTIVE_PIPELINE_NAME_VI, automotive_blueprint_value,
-    automotive_factory_v1, shop_name_for,
+    automotive_factory_v1, cached_automotive_schedule, shop_name_for,
 };
 use parser::{
     ControlMode, FaultInjection, FaultType, parse_custom_pipeline_specs, parse_run_params,
@@ -273,9 +273,13 @@ impl Fnv1a64 {
         }
     }
 
-    fn finish_hex(self) -> String {
-        format!("0x{:016x}", self.hash)
+    fn finish_u64(self) -> u64 {
+        self.hash
     }
+}
+
+fn format_digest_hex(digest: u64) -> String {
+    format!("0x{digest:016x}")
 }
 
 /// Validates DAG structure against cycles, missing deps, and bounds, then schedules waves via Kahn's algorithm.
@@ -547,8 +551,8 @@ fn run_integer_pi_controller(
 }
 
 #[derive(Debug, Clone)]
-struct StationAccumulator {
-    spec: ScheduledStation,
+struct StationAccumulator<'a> {
+    spec: &'a ScheduledStation,
     executions: u64,
     last_measured: Option<i64>,
     min_measured: Option<i64>,
@@ -560,8 +564,8 @@ struct StationAccumulator {
     skipped_on_abort: bool,
 }
 
-impl StationAccumulator {
-    fn new(spec: ScheduledStation) -> Self {
+impl<'a> StationAccumulator<'a> {
+    fn new(spec: &'a ScheduledStation) -> Self {
         Self {
             spec,
             executions: 0,
@@ -574,6 +578,10 @@ impl StationAccumulator {
             aborted: false,
             skipped_on_abort: false,
         }
+    }
+
+    fn scale_zero_drift_runs(&mut self, runs: u64) {
+        self.executions = self.executions.saturating_mul(runs);
     }
 
     fn record_pass(&mut self, measured: i64, correction_steps: u32) {
@@ -652,26 +660,96 @@ impl StationAccumulator {
 
 /// Runs the canonical 6-shop, 18-station automotive DAG orchestrator batch simulation.
 pub fn run_automotive_batch(payload: &Value) -> Result<Value, DispatchError> {
-    let base_specs = automotive_factory_v1();
-    execute_pipeline_batch(
+    let schedule = cached_automotive_schedule()?;
+    let known_stations: BTreeSet<String> = schedule
+        .ordered_stations
+        .iter()
+        .map(|s| s.station_id.clone())
+        .collect();
+    let default_station = schedule
+        .ordered_stations
+        .first()
+        .map(|s| s.station_id.as_str())
+        .unwrap_or("ST-01");
+    let (runs, mode, seed, requested_disturbance, fault_injection) =
+        parse_run_params(payload, &known_stations, default_station)?;
+
+    if matches!(
+        fault_injection.as_ref().map(|f| &f.fault_type),
+        Some(FaultType::DagCycle)
+    ) {
+        let mut cyclic_specs = automotive_factory_v1();
+        if let (Some(first), Some(last)) = (
+            cyclic_specs.first_mut(),
+            automotive_factory_v1().last().map(|s| s.station_id.clone()),
+        ) {
+            first.depends_on.push(last);
+        }
+        plan_dag_waves(&cyclic_specs)?;
+        return Err(DispatchError::new(
+            "invalid_dag_cycle",
+            "Phát hiện chu trình phụ thuộc trong đồ thị DAG.",
+        ));
+    }
+
+    execute_scheduled_batch(
         AUTOMOTIVE_PIPELINE_ID,
         AUTOMOTIVE_PIPELINE_NAME_VI,
-        &base_specs,
-        payload,
+        schedule,
+        runs,
+        mode,
+        seed,
+        requested_disturbance,
+        fault_injection,
     )
 }
 
 /// Validates and runs a caller-defined multi-station production DAG batch simulation.
 pub fn run_custom_dag_batch(payload: &Value) -> Result<Value, DispatchError> {
     let (pipeline_id, name_vi, base_specs) = parse_custom_pipeline_specs(payload)?;
-    execute_pipeline_batch(&pipeline_id, &name_vi, &base_specs, payload)
+    let known_stations: BTreeSet<String> =
+        base_specs.iter().map(|s| s.station_id.clone()).collect();
+    let default_station = base_specs
+        .first()
+        .map(|s| s.station_id.as_str())
+        .unwrap_or("ST-01");
+    let (runs, mode, seed, requested_disturbance, fault_injection) =
+        parse_run_params(payload, &known_stations, default_station)?;
+
+    if matches!(
+        fault_injection.as_ref().map(|f| &f.fault_type),
+        Some(FaultType::DagCycle)
+    ) {
+        let mut cyclic_specs = base_specs.to_vec();
+        let last_id = cyclic_specs.last().map(|s| s.station_id.clone());
+        if let (Some(first), Some(last)) = (cyclic_specs.first_mut(), last_id) {
+            first.depends_on.push(last);
+        }
+        plan_dag_waves(&cyclic_specs)?;
+        return Err(DispatchError::new(
+            "invalid_dag_cycle",
+            "Phát hiện chu trình phụ thuộc trong đồ thị DAG.",
+        ));
+    }
+
+    let schedule = plan_dag_waves(&base_specs)?;
+    execute_scheduled_batch(
+        &pipeline_id,
+        &name_vi,
+        &schedule,
+        runs,
+        mode,
+        seed,
+        requested_disturbance,
+        fault_injection,
+    )
 }
 
 struct VehicleRunOutcome {
     aborted_station: Option<String>,
     abort_reason: Option<String>,
     elapsed_ms: u64,
-    digest: String,
+    digest: u64,
     out_of_tolerance: u64,
 }
 
@@ -682,7 +760,7 @@ fn execute_single_vehicle(
     effective_disturbance_level: u64,
     fault_injection: Option<&FaultInjection>,
     rng: &mut XorShift64Star,
-    accumulators: &mut [StationAccumulator],
+    accumulators: &mut [StationAccumulator<'_>],
 ) -> VehicleRunOutcome {
     let mut hasher = Fnv1a64::new();
     hasher.write_str(pipeline_id);
@@ -804,43 +882,22 @@ fn execute_single_vehicle(
         aborted_station,
         abort_reason,
         elapsed_ms,
-        digest: hasher.finish_hex(),
+        digest: hasher.finish_u64(),
         out_of_tolerance,
     }
 }
 
-fn execute_pipeline_batch(
+#[allow(clippy::too_many_arguments)]
+fn execute_scheduled_batch(
     pipeline_id: &str,
     pipeline_name_vi: &str,
-    base_specs: &[StationSpec],
-    payload: &Value,
+    schedule: &DagSchedule,
+    runs: u64,
+    mode: ControlMode,
+    seed: u64,
+    requested_disturbance: u64,
+    fault_injection: Option<FaultInjection>,
 ) -> Result<Value, DispatchError> {
-    let known_stations: BTreeSet<String> =
-        base_specs.iter().map(|s| s.station_id.clone()).collect();
-    let default_station = base_specs
-        .first()
-        .map(|s| s.station_id.as_str())
-        .unwrap_or("ST-01");
-    let (runs, mode, seed, requested_disturbance, fault_injection) =
-        parse_run_params(payload, &known_stations, default_station)?;
-
-    if matches!(
-        fault_injection.as_ref().map(|f| &f.fault_type),
-        Some(FaultType::DagCycle)
-    ) {
-        let mut cyclic_specs = base_specs.to_vec();
-        let last_id = cyclic_specs.last().map(|s| s.station_id.clone());
-        if let (Some(first), Some(last)) = (cyclic_specs.first_mut(), last_id) {
-            first.depends_on.push(last);
-        }
-        plan_dag_waves(&cyclic_specs)?;
-        return Err(DispatchError::new(
-            "invalid_dag_cycle",
-            "Phát hiện chu trình phụ thuộc trong đồ thị DAG.",
-        ));
-    }
-
-    let schedule = plan_dag_waves(base_specs)?;
     let effective_disturbance_level = match mode {
         ControlMode::ZeroDrift => 0,
         ControlMode::ToleranceControlled => requested_disturbance,
@@ -863,10 +920,9 @@ fn execute_pipeline_batch(
     )?;
 
     let mut rng = XorShift64Star::new(seed);
-    let mut accumulators: Vec<StationAccumulator> = schedule
+    let mut accumulators: Vec<StationAccumulator<'_>> = schedule
         .ordered_stations
         .iter()
-        .cloned()
         .map(StationAccumulator::new)
         .collect();
 
@@ -875,60 +931,86 @@ fn execute_pipeline_batch(
     let mut aborted_at_station: Option<String> = None;
     let mut abort_reason: Option<String> = None;
     let mut virtual_sim_time_ms: u64 = 0;
-    let mut reference_digest: Option<String> = None;
+    let mut reference_digest_u64: Option<u64> = None;
     let mut digest_mismatch_count: u64 = 0;
     let mut total_out_of_tolerance: u64 = 0;
     let mut sample_vehicles: Vec<Value> = Vec::new();
 
-    for run_idx in 0..runs {
-        let outcome = execute_single_vehicle(
-            pipeline_id,
-            run_idx,
-            effective_disturbance_level,
-            fault_injection.as_ref(),
-            &mut rng,
-            &mut accumulators,
-        );
-
-        total_out_of_tolerance = total_out_of_tolerance.saturating_add(outcome.out_of_tolerance);
-        virtual_sim_time_ms = virtual_sim_time_ms.saturating_add(outcome.elapsed_ms);
-
-        match &reference_digest {
-            None => reference_digest = Some(outcome.digest.clone()),
-            Some(ref_d) if ref_d != &outcome.digest => {
-                digest_mismatch_count = digest_mismatch_count.saturating_add(1);
+    if effective_disturbance_level == 0 && fault_injection.is_none() {
+        // Exact Zero-Drift O(N_stations) invariant fast path
+        let canonical =
+            execute_single_vehicle(pipeline_id, 0, 0, None, &mut rng, &mut accumulators);
+        for acc in &mut accumulators {
+            acc.scale_zero_drift_runs(runs);
+        }
+        completed_vehicles = runs;
+        virtual_sim_time_ms = canonical.elapsed_ms.saturating_mul(runs);
+        reference_digest_u64 = Some(canonical.digest);
+        total_out_of_tolerance = canonical.out_of_tolerance.saturating_mul(runs);
+        let hex = format_digest_hex(canonical.digest);
+        for run_idx in 0..runs {
+            if run_idx < 5 || run_idx + 1 == runs {
+                sample_vehicles.push(json!({
+                    "runIndex": run_idx,
+                    "status": "complete",
+                    "stateDigest": hex,
+                    "simTimeMs": canonical.elapsed_ms,
+                    "abortedAtStation": Value::Null,
+                }));
             }
-            Some(_) => {}
         }
+    } else {
+        for run_idx in 0..runs {
+            let outcome = execute_single_vehicle(
+                pipeline_id,
+                run_idx,
+                effective_disturbance_level,
+                fault_injection.as_ref(),
+                &mut rng,
+                &mut accumulators,
+            );
 
-        let vehicle_aborted = outcome.aborted_station.is_some();
-        if run_idx < 5 || run_idx + 1 == runs || vehicle_aborted {
-            sample_vehicles.push(json!({
-                "runIndex": run_idx,
-                "status": if vehicle_aborted { "aborted" } else { "complete" },
-                "stateDigest": outcome.digest,
-                "simTimeMs": outcome.elapsed_ms,
-                "abortedAtStation": outcome.aborted_station,
-            }));
+            total_out_of_tolerance =
+                total_out_of_tolerance.saturating_add(outcome.out_of_tolerance);
+            virtual_sim_time_ms = virtual_sim_time_ms.saturating_add(outcome.elapsed_ms);
+
+            match reference_digest_u64 {
+                None => reference_digest_u64 = Some(outcome.digest),
+                Some(ref_d) if ref_d != outcome.digest => {
+                    digest_mismatch_count = digest_mismatch_count.saturating_add(1);
+                }
+                Some(_) => {}
+            }
+
+            let vehicle_aborted = outcome.aborted_station.is_some();
+            if run_idx < 5 || run_idx + 1 == runs || vehicle_aborted {
+                sample_vehicles.push(json!({
+                    "runIndex": run_idx,
+                    "status": if vehicle_aborted { "aborted" } else { "complete" },
+                    "stateDigest": format_digest_hex(outcome.digest),
+                    "simTimeMs": outcome.elapsed_ms,
+                    "abortedAtStation": outcome.aborted_station,
+                }));
+            }
+
+            if vehicle_aborted {
+                aborted_at_run = Some(run_idx);
+                aborted_at_station = outcome.aborted_station;
+                abort_reason = outcome.abort_reason;
+                let reason_text = abort_reason
+                    .clone()
+                    .unwrap_or_else(|| "Dây chuyền dừng khẩn cấp.".to_owned());
+                packml.transition(
+                    PackMlState::Aborting,
+                    virtual_sim_time_ms,
+                    reason_text.clone(),
+                )?;
+                packml.transition(PackMlState::Aborted, virtual_sim_time_ms, reason_text)?;
+                break;
+            }
+
+            completed_vehicles = completed_vehicles.saturating_add(1);
         }
-
-        if vehicle_aborted {
-            aborted_at_run = Some(run_idx);
-            aborted_at_station = outcome.aborted_station;
-            abort_reason = outcome.abort_reason;
-            let reason_text = abort_reason
-                .clone()
-                .unwrap_or_else(|| "Dây chuyền dừng khẩn cấp.".to_owned());
-            packml.transition(
-                PackMlState::Aborting,
-                virtual_sim_time_ms,
-                reason_text.clone(),
-            )?;
-            packml.transition(PackMlState::Aborted, virtual_sim_time_ms, reason_text)?;
-            break;
-        }
-
-        completed_vehicles = completed_vehicles.saturating_add(1);
     }
 
     if aborted_at_station.is_none() {
@@ -969,6 +1051,21 @@ fn execute_pipeline_batch(
         && digest_mismatch_count == 0
         && total_out_of_tolerance == 0;
 
+    let (
+        oee_bps,
+        availability_bps,
+        quality_bps,
+        bottleneck_station_id,
+        bottleneck_shop_id,
+        shop_metrics,
+    ) = compute_integer_oee_and_bottleneck(
+        &accumulators,
+        runs,
+        completed_vehicles,
+        total_out_of_tolerance,
+        schedule.critical_path_cycle_time_ms,
+    );
+
     Ok(json!({
         "pipelineId": pipeline_id,
         "nameVi": pipeline_name_vi,
@@ -982,10 +1079,16 @@ fn execute_pipeline_batch(
         "zeroDriftVerified": zero_drift_verified,
         "outOfToleranceCount": total_out_of_tolerance,
         "withinToleranceAllRuns": within_tolerance_all_runs,
-        "referenceDigest": reference_digest.unwrap_or_else(|| "0x0000000000000000".to_owned()),
+        "referenceDigest": format_digest_hex(reference_digest_u64.unwrap_or(0)),
         "digestMismatchCount": digest_mismatch_count,
         "criticalPathCycleTimeMs": schedule.critical_path_cycle_time_ms,
         "virtualSimTimeMs": virtual_sim_time_ms,
+        "oeeBps": oee_bps,
+        "availabilityBps": availability_bps,
+        "qualityBps": quality_bps,
+        "bottleneckStationId": bottleneck_station_id,
+        "bottleneckShopId": bottleneck_shop_id,
+        "shopMetrics": shop_metrics,
         "waveCount": schedule.waves.len(),
         "shops": build_shops_summary(&schedule.ordered_stations),
         "waves": schedule.waves,
@@ -997,4 +1100,104 @@ fn execute_pipeline_batch(
         "stationSummaries": accumulators.iter().map(StationAccumulator::to_json).collect::<Vec<Value>>(),
         "sampleVehicles": sample_vehicles,
     }))
+}
+
+fn compute_integer_oee_and_bottleneck(
+    accumulators: &[StationAccumulator<'_>],
+    runs: u64,
+    completed_vehicles: u64,
+    total_out_of_tolerance: u64,
+    critical_path_cycle_time_ms: u64,
+) -> (u64, u64, u64, String, String, Vec<Value>) {
+    let availability_bps = completed_vehicles
+        .saturating_mul(10_000)
+        .checked_div(runs)
+        .unwrap_or(0);
+    let total_executions: u64 = accumulators
+        .iter()
+        .fold(0_u64, |sum, a| sum.saturating_add(a.executions));
+    let passed = total_executions.saturating_sub(total_out_of_tolerance);
+    let quality_bps = passed
+        .saturating_mul(10_000)
+        .checked_div(total_executions)
+        .unwrap_or(0);
+    let oee_bps = (availability_bps.saturating_mul(quality_bps)) / 10_000;
+
+    let mut bottleneck_station_id = String::new();
+    let mut bottleneck_shop_id = String::new();
+    let mut bottleneck_cycle: u64 = 0;
+
+    struct ShopAgg<'b> {
+        name_vi: &'b str,
+        station_count: u64,
+        total_cycle_ms: u64,
+        bottleneck_st: &'b str,
+        bottleneck_ms: u64,
+        executions: u64,
+        out_of_tol: u64,
+    }
+    let mut by_shop: BTreeMap<&str, ShopAgg<'_>> = BTreeMap::new();
+
+    for acc in accumulators {
+        if acc.spec.cycle_time_ms >= bottleneck_cycle {
+            bottleneck_cycle = acc.spec.cycle_time_ms;
+            bottleneck_station_id = acc.spec.station_id.clone();
+            bottleneck_shop_id = acc.spec.shop_id.clone();
+        }
+        let entry = by_shop
+            .entry(acc.spec.shop_id.as_str())
+            .or_insert_with(|| ShopAgg {
+                name_vi: acc.spec.shop_name.as_str(),
+                station_count: 0,
+                total_cycle_ms: 0,
+                bottleneck_st: acc.spec.station_id.as_str(),
+                bottleneck_ms: 0,
+                executions: 0,
+                out_of_tol: 0,
+            });
+        entry.station_count += 1;
+        entry.total_cycle_ms = entry.total_cycle_ms.saturating_add(acc.spec.cycle_time_ms);
+        entry.executions = entry.executions.saturating_add(acc.executions);
+        entry.out_of_tol = entry.out_of_tol.saturating_add(acc.out_of_tolerance_count);
+        if acc.spec.cycle_time_ms >= entry.bottleneck_ms {
+            entry.bottleneck_ms = acc.spec.cycle_time_ms;
+            entry.bottleneck_st = acc.spec.station_id.as_str();
+        }
+    }
+
+    let shop_metrics: Vec<Value> = by_shop
+        .into_iter()
+        .map(|(shop_id, agg)| {
+            let shop_quality_bps = agg
+                .executions
+                .saturating_sub(agg.out_of_tol)
+                .saturating_mul(10_000)
+                .checked_div(agg.executions)
+                .unwrap_or(0);
+            let critical_share_bps = agg
+                .total_cycle_ms
+                .saturating_mul(10_000)
+                .checked_div(critical_path_cycle_time_ms)
+                .unwrap_or(0);
+            json!({
+                "shopId": shop_id,
+                "nameVi": agg.name_vi,
+                "stationCount": agg.station_count,
+                "totalCycleTimeMs": agg.total_cycle_ms,
+                "bottleneckStationId": agg.bottleneck_st,
+                "bottleneckCycleTimeMs": agg.bottleneck_ms,
+                "qualityBps": shop_quality_bps,
+                "criticalShareBps": critical_share_bps,
+            })
+        })
+        .collect();
+
+    (
+        oee_bps,
+        availability_bps,
+        quality_bps,
+        bottleneck_station_id,
+        bottleneck_shop_id,
+        shop_metrics,
+    )
 }

@@ -234,6 +234,7 @@ impl DeviceDriver for DigitalTwinSimulator {
                 Ok(json!({ "status": "weighted", "weight_grams": weight }))
             }
             "tare_scale" => {
+                self.safety.check_operational(&self.id, &self.tags, true)?;
                 self.emit_simulated_weight(0);
                 Ok(json!({ "status": "tared", "weight_grams": 0 }))
             }

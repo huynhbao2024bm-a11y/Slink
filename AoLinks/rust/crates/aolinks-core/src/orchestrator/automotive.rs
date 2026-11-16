@@ -1,11 +1,15 @@
-use super::{StationSpec, build_shops_summary, plan_dag_waves};
+use super::{DagSchedule, StationSpec, build_shops_summary, plan_dag_waves};
 use crate::DispatchError;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 pub const AUTOMOTIVE_PIPELINE_ID: &str = "automotive_factory_v1";
 pub const AUTOMOTIVE_PIPELINE_NAME_VI: &str =
     "Dây chuyền Sản xuất Ô tô Toàn trình (6 Phân xưởng · 18 Trạm)";
+
+static AUTOMOTIVE_SCHEDULE_CACHE: OnceLock<DagSchedule> = OnceLock::new();
+static AUTOMOTIVE_BLUEPRINT_CACHE: OnceLock<Value> = OnceLock::new();
 
 pub fn shop_name_for(shop_id: &str) -> &'static str {
     match shop_id {
@@ -293,12 +297,26 @@ pub fn automotive_factory_v1() -> Vec<StationSpec> {
     ]
 }
 
-/// Serializes the scheduled automotive factory blueprint payload.
+/// Returns the process-cached topological schedule for `automotive_factory_v1`.
+pub fn cached_automotive_schedule() -> Result<&'static DagSchedule, DispatchError> {
+    if let Some(schedule) = AUTOMOTIVE_SCHEDULE_CACHE.get() {
+        return Ok(schedule);
+    }
+    let computed = plan_dag_waves(&automotive_factory_v1())?;
+    let _ = AUTOMOTIVE_SCHEDULE_CACHE.set(computed);
+    AUTOMOTIVE_SCHEDULE_CACHE
+        .get()
+        .ok_or_else(|| DispatchError::invalid("Không thể khởi tạo lịch DAG ô tô."))
+}
+
+/// Serializes the scheduled automotive factory blueprint payload (cached per process).
 pub fn automotive_blueprint_value() -> Result<Value, DispatchError> {
-    let specs = automotive_factory_v1();
-    let schedule = plan_dag_waves(&specs)?;
+    if let Some(cached) = AUTOMOTIVE_BLUEPRINT_CACHE.get() {
+        return Ok(cached.clone());
+    }
+    let schedule = cached_automotive_schedule()?;
     let shops = build_shops_summary(&schedule.ordered_stations);
-    Ok(json!({
+    let val = json!({
         "pipelineId": AUTOMOTIVE_PIPELINE_ID,
         "nameVi": AUTOMOTIVE_PIPELINE_NAME_VI,
         "criticalPathCycleTimeMs": schedule.critical_path_cycle_time_ms,
@@ -307,5 +325,7 @@ pub fn automotive_blueprint_value() -> Result<Value, DispatchError> {
         "shops": shops,
         "waves": schedule.waves,
         "stations": schedule.ordered_stations,
-    }))
+    });
+    let _ = AUTOMOTIVE_BLUEPRINT_CACHE.set(val.clone());
+    Ok(val)
 }
