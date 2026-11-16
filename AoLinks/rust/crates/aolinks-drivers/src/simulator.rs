@@ -1,18 +1,13 @@
-use crate::types::{DeviceDriver, DeviceEvent, DriverError, DriverStatus, TagValue};
+use crate::types::{
+    DeviceDriver, DeviceEvent, DriverError, DriverSafetyState, DriverStatus, TagValue,
+    is_safety_tag, push_bounded_event,
+};
 use serde_json::json;
 use std::collections::{BTreeMap, VecDeque};
-use std::time::{SystemTime, UNIX_EPOCH};
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
 
 pub struct DigitalTwinSimulator {
     id: String,
-    status: DriverStatus,
+    safety: DriverSafetyState,
     tags: BTreeMap<String, TagValue>,
     pending_events: VecDeque<DeviceEvent>,
     event_seq: u64,
@@ -21,7 +16,6 @@ pub struct DigitalTwinSimulator {
 impl DigitalTwinSimulator {
     pub fn new(id: impl Into<String>) -> Self {
         let mut tags = BTreeMap::new();
-        // Initialize default tags
         tags.insert("conveyor.power".to_string(), TagValue::Bool(false));
         tags.insert("conveyor.speed_rpm".to_string(), TagValue::Int(0));
         tags.insert("sorter.lane_1".to_string(), TagValue::Bool(false));
@@ -29,68 +23,54 @@ impl DigitalTwinSimulator {
         tags.insert("sorter.lane_3".to_string(), TagValue::Bool(false));
         tags.insert("scale.weight_grams".to_string(), TagValue::Int(0));
         tags.insert("scale.stable".to_string(), TagValue::Bool(true));
-        tags.insert("scanner.barcode".to_string(), TagValue::String(String::new()));
+        tags.insert(
+            "scanner.barcode".to_string(),
+            TagValue::String(String::new()),
+        );
         tags.insert("safety.estop_active".to_string(), TagValue::Bool(false));
         tags.insert("safety.door_open".to_string(), TagValue::Bool(false));
 
         Self {
             id: id.into(),
-            status: DriverStatus::Connected,
+            safety: DriverSafetyState::new(DriverStatus::Connected),
             tags,
             pending_events: VecDeque::new(),
             event_seq: 0,
         }
     }
 
-    fn next_event_id(&mut self) -> String {
-        self.event_seq = self.event_seq.saturating_add(1);
-        format!("{}-evt-{:06}", self.id, self.event_seq)
-    }
-
-    fn check_safety(&self) -> Result<(), DriverError> {
-        if let Some(TagValue::Bool(true)) = self.tags.get("safety.estop_active") {
-            return Err(DriverError::emergency_stop_active());
-        }
-        if let Some(TagValue::Bool(true)) = self.tags.get("safety.door_open") {
-            return Err(DriverError::new(
-                "interlock_open",
-                "Safety door interlock is open. Mechanical movement inhibited.",
-            ));
-        }
-        Ok(())
-    }
-
     pub fn emit_simulated_scan(&mut self, barcode: &str) {
-        self.tags
-            .insert("scanner.barcode".to_string(), TagValue::String(barcode.to_string()));
-        let timestamp = now_ms();
-        let event_id = self.next_event_id();
-        self.pending_events.push_back(DeviceEvent {
-            id: event_id,
-            device_id: self.id.clone(),
-            event_type: "barcode.scanned".to_string(),
-            tag: Some("scanner.barcode".to_string()),
-            value: Some(TagValue::String(barcode.to_string())),
-            payload: json!({ "barcode": barcode }),
-            timestamp_ms: timestamp,
-        });
+        self.tags.insert(
+            "scanner.barcode".to_string(),
+            TagValue::String(barcode.to_string()),
+        );
+        push_bounded_event(
+            &mut self.pending_events,
+            &mut self.event_seq,
+            &self.id,
+            "barcode.scanned",
+            Some("scanner.barcode".to_string()),
+            Some(TagValue::String(barcode.to_string())),
+            json!({ "barcode": barcode }),
+        );
     }
 
     pub fn emit_simulated_weight(&mut self, weight_grams: i64) {
+        self.tags.insert(
+            "scale.weight_grams".to_string(),
+            TagValue::Int(weight_grams),
+        );
         self.tags
-            .insert("scale.weight_grams".to_string(), TagValue::Int(weight_grams));
-        self.tags.insert("scale.stable".to_string(), TagValue::Bool(true));
-        let timestamp = now_ms();
-        let event_id = self.next_event_id();
-        self.pending_events.push_back(DeviceEvent {
-            id: event_id,
-            device_id: self.id.clone(),
-            event_type: "scale.weight_updated".to_string(),
-            tag: Some("scale.weight_grams".to_string()),
-            value: Some(TagValue::Int(weight_grams)),
-            payload: json!({ "weight_grams": weight_grams }),
-            timestamp_ms: timestamp,
-        });
+            .insert("scale.stable".to_string(), TagValue::Bool(true));
+        push_bounded_event(
+            &mut self.pending_events,
+            &mut self.event_seq,
+            &self.id,
+            "scale.weight_updated",
+            Some("scale.weight_grams".to_string()),
+            Some(TagValue::Int(weight_grams)),
+            json!({ "weight_grams": weight_grams }),
+        );
     }
 }
 
@@ -104,21 +84,15 @@ impl DeviceDriver for DigitalTwinSimulator {
     }
 
     fn status(&self) -> DriverStatus {
-        if let Some(TagValue::Bool(true)) = self.tags.get("safety.estop_active") {
-            DriverStatus::EmergencyStopped
-        } else {
-            self.status.clone()
-        }
+        self.safety.effective_status(&self.tags)
     }
 
     fn connect(&mut self) -> Result<(), DriverError> {
-        self.status = DriverStatus::Connected;
-        Ok(())
+        self.safety.connect(&self.tags)
     }
 
     fn disconnect(&mut self) -> Result<(), DriverError> {
-        self.status = DriverStatus::Disconnected;
-        Ok(())
+        self.safety.disconnect(&self.tags)
     }
 
     fn read_tag(&self, tag: &str) -> Result<TagValue, DriverError> {
@@ -129,26 +103,27 @@ impl DeviceDriver for DigitalTwinSimulator {
     }
 
     fn write_tag(&mut self, tag: &str, value: &TagValue) -> Result<(), DriverError> {
-        if tag.starts_with("conveyor.") || tag.starts_with("sorter.") {
-            self.check_safety()?;
+        if is_safety_tag(tag) {
+            return Err(DriverError::interlock_open(
+                "Safety interlock tags are read-only; use trip_estop / reset_estop commands.",
+            ));
         }
+        self.safety.check_operational(&self.id, &self.tags, true)?;
 
         if !self.tags.contains_key(tag) {
             return Err(DriverError::tag_not_found(tag));
         }
 
         self.tags.insert(tag.to_string(), value.clone());
-        let timestamp = now_ms();
-        let event_id = self.next_event_id();
-        self.pending_events.push_back(DeviceEvent {
-            id: event_id,
-            device_id: self.id.clone(),
-            event_type: "tag.written".to_string(),
-            tag: Some(tag.to_string()),
-            value: Some(value.clone()),
-            payload: json!({ "tag": tag, "value": value }),
-            timestamp_ms: timestamp,
-        });
+        push_bounded_event(
+            &mut self.pending_events,
+            &mut self.event_seq,
+            &self.id,
+            "tag.written",
+            Some(tag.to_string()),
+            Some(value.clone()),
+            json!({ "tag": tag, "value": value }),
+        );
         Ok(())
     }
 
@@ -159,66 +134,88 @@ impl DeviceDriver for DigitalTwinSimulator {
     ) -> Result<serde_json::Value, DriverError> {
         match command {
             "start_conveyor" => {
-                self.check_safety()?;
+                self.safety.check_operational(&self.id, &self.tags, true)?;
                 let speed = params
                     .get("speed_rpm")
                     .and_then(|v| v.as_i64())
                     .unwrap_or(60);
-                self.tags.insert("conveyor.power".to_string(), TagValue::Bool(true));
-                self.tags.insert("conveyor.speed_rpm".to_string(), TagValue::Int(speed));
+                if !(0..=5000).contains(&speed) {
+                    return Err(DriverError::invalid_parameter(
+                        "Conveyor speed_rpm must be within 0..=5000",
+                    ));
+                }
+                self.tags
+                    .insert("conveyor.power".to_string(), TagValue::Bool(true));
+                self.tags
+                    .insert("conveyor.speed_rpm".to_string(), TagValue::Int(speed));
                 Ok(json!({ "status": "running", "speed_rpm": speed }))
             }
             "stop_conveyor" => {
-                self.tags.insert("conveyor.power".to_string(), TagValue::Bool(false));
-                self.tags.insert("conveyor.speed_rpm".to_string(), TagValue::Int(0));
+                self.tags
+                    .insert("conveyor.power".to_string(), TagValue::Bool(false));
+                self.tags
+                    .insert("conveyor.speed_rpm".to_string(), TagValue::Int(0));
                 Ok(json!({ "status": "stopped" }))
             }
             "divert_package" => {
-                self.check_safety()?;
+                self.safety.check_operational(&self.id, &self.tags, true)?;
                 let lane = params
                     .get("lane")
                     .and_then(|v| v.as_u64())
                     .ok_or_else(|| DriverError::invalid_parameter("Missing lane number (1-3)"))?;
                 let tag_name = format!("sorter.lane_{lane}");
                 if !self.tags.contains_key(&tag_name) {
-                    return Err(DriverError::invalid_parameter(format!("Invalid lane {lane}")));
+                    return Err(DriverError::invalid_parameter(format!(
+                        "Invalid lane {lane}"
+                    )));
                 }
                 self.tags.insert(tag_name.clone(), TagValue::Bool(true));
-                let timestamp = now_ms();
-                let event_id = self.next_event_id();
-                self.pending_events.push_back(DeviceEvent {
-                    id: event_id,
-                    device_id: self.id.clone(),
-                    event_type: "package.diverted".to_string(),
-                    tag: Some(tag_name),
-                    value: Some(TagValue::Bool(true)),
-                    payload: json!({ "lane": lane, "diverted": true }),
-                    timestamp_ms: timestamp,
-                });
+                push_bounded_event(
+                    &mut self.pending_events,
+                    &mut self.event_seq,
+                    &self.id,
+                    "package.diverted",
+                    Some(tag_name),
+                    Some(TagValue::Bool(true)),
+                    json!({ "lane": lane, "diverted": true }),
+                );
                 Ok(json!({ "diverted_to_lane": lane, "status": "actuated" }))
             }
             "trip_estop" => {
-                self.tags.insert("safety.estop_active".to_string(), TagValue::Bool(true));
-                self.tags.insert("conveyor.power".to_string(), TagValue::Bool(false));
-                self.tags.insert("conveyor.speed_rpm".to_string(), TagValue::Int(0));
-                self.status = DriverStatus::EmergencyStopped;
-                let timestamp = now_ms();
-                let event_id = self.next_event_id();
-                self.pending_events.push_back(DeviceEvent {
-                    id: event_id,
-                    device_id: self.id.clone(),
-                    event_type: "safety.estop_tripped".to_string(),
-                    tag: Some("safety.estop_active".to_string()),
-                    value: Some(TagValue::Bool(true)),
-                    payload: json!({ "emergency_stop": true }),
-                    timestamp_ms: timestamp,
-                });
+                self.tags
+                    .insert("conveyor.power".to_string(), TagValue::Bool(false));
+                self.tags
+                    .insert("conveyor.speed_rpm".to_string(), TagValue::Int(0));
+                self.safety.trip_estop(
+                    &self.id,
+                    &mut self.tags,
+                    &mut self.pending_events,
+                    &mut self.event_seq,
+                );
                 Ok(json!({ "estop_active": true }))
             }
             "reset_estop" => {
-                self.tags.insert("safety.estop_active".to_string(), TagValue::Bool(false));
-                self.status = DriverStatus::Connected;
-                Ok(json!({ "estop_active": false, "status": "ready" }))
+                let next_status = self.safety.reset_estop(
+                    &self.id,
+                    &mut self.tags,
+                    &mut self.pending_events,
+                    &mut self.event_seq,
+                )?;
+                Ok(json!({ "estop_active": false, "status": next_status }))
+            }
+            "open_safety_door" => {
+                self.tags
+                    .insert("safety.door_open".to_string(), TagValue::Bool(true));
+                self.tags
+                    .insert("conveyor.power".to_string(), TagValue::Bool(false));
+                self.tags
+                    .insert("conveyor.speed_rpm".to_string(), TagValue::Int(0));
+                Ok(json!({ "door_open": true }))
+            }
+            "close_safety_door" => {
+                self.tags
+                    .insert("safety.door_open".to_string(), TagValue::Bool(false));
+                Ok(json!({ "door_open": false }))
             }
             "simulate_scan" => {
                 let barcode = params

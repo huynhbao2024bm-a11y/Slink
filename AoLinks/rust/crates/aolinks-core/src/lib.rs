@@ -31,6 +31,7 @@ impl DispatchError {
 }
 
 type DispatchResult<T> = Result<T, DispatchError>;
+type ConditionSpec = (Vec<String>, String, Option<Value>);
 
 fn is_record(value: &Value) -> bool {
     value.is_object()
@@ -51,9 +52,7 @@ fn required_string<'a>(value: &'a Value, key: &str, message: &str) -> DispatchRe
         .ok_or_else(|| DispatchError::invalid(message))
 }
 
-fn workflow_conditions(
-    workflow: &Value,
-) -> DispatchResult<Vec<(Vec<String>, String, Option<Value>)>> {
+fn workflow_conditions(workflow: &Value) -> DispatchResult<Vec<ConditionSpec>> {
     let conditions = workflow
         .get("conditions")
         .cloned()
@@ -194,7 +193,7 @@ fn read_path<'a>(root: &'a Value, path: &[String]) -> Option<&'a Value> {
     Some(current)
 }
 
-fn condition_matches(condition: &(Vec<String>, String, Option<Value>), event: &Value) -> bool {
+fn condition_matches(condition: &ConditionSpec, event: &Value) -> bool {
     let actual = read_path(event, &condition.0);
     let expected = condition.2.as_ref();
     match condition.1.as_str() {
@@ -338,13 +337,18 @@ pub fn dispatch_json(message_json: &str) -> DispatchResult<String> {
             orchestrator::automotive_blueprint_value()?,
             Vec::new(),
         ),
-        ("command", "orchestrator.run_automotive") => {
-            let evaluated = orchestrator::run_automotive_batch(payload)?;
+        ("command", "orchestrator.run_automotive" | "orchestrator.run_dag") => {
+            let evaluated = if name == "orchestrator.run_dag" {
+                orchestrator::run_custom_dag_batch(payload)?
+            } else {
+                orchestrator::run_automotive_batch(payload)?
+            };
+            let prefix = name;
             let event_id = format!("{message_id}.completed");
             let event_name = if evaluated["status"] == "aborted" {
-                "orchestrator.run_automotive.aborted"
+                format!("{prefix}.aborted")
             } else {
-                "orchestrator.run_automotive.completed"
+                format!("{prefix}.completed")
             };
             let output_event = json!({
                 "version": 1,
@@ -365,11 +369,12 @@ pub fn dispatch_json(message_json: &str) -> DispatchResult<String> {
                     "abortedAtStation": evaluated["abortedAtStation"],
                 },
             });
-            (
-                "orchestrator.run_automotive.result",
-                evaluated,
-                vec![output_event],
-            )
+            let result_name = if name == "orchestrator.run_dag" {
+                "orchestrator.run_dag.result"
+            } else {
+                "orchestrator.run_automotive.result"
+            };
+            (result_name, evaluated, vec![output_event])
         }
         ("command", "workflow.dry_run") => {
             let workflow = payload

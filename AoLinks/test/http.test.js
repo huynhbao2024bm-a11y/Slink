@@ -540,13 +540,26 @@ test('POST /orchestrator/automotive-runs satisfies real PostgreSQL CHECK constra
     },
   });
 
-  // 1. Complete batch inserts with mode='dry_run', status='matched'
+  // 1. Complete batch inserts with mode='dry_run', status='matched' (with Idempotency-Key)
   const okRes = await app.inject({
     method: 'POST',
     url: `/api/stores/${storeId}/aolinks/orchestrator/automotive-runs`,
+    headers: { 'idempotency-key': 'pg-auto-idem-1' },
     payload: { runs: 10, mode: 'zero_drift' },
   });
   assert.equal(okRes.statusCode, 201, okRes.body);
+  const originalRunId = okRes.json().runId;
+
+  // Replay exact same Idempotency-Key -> returns 200 with original runId and ZERO duplicate DB row!
+  const replayOkRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/automotive-runs`,
+    headers: { 'idempotency-key': 'pg-auto-idem-1' },
+    payload: { runs: 10, mode: 'zero_drift' },
+  });
+  assert.equal(replayOkRes.statusCode, 200, replayOkRes.body);
+  assert.equal(replayOkRes.json().runId, originalRunId);
+  assert.deepEqual(replayOkRes.json().idempotency, { key: 'pg-auto-idem-1', replayed: true });
 
   // 2. Aborted batch inserts with mode='dry_run', status='not_matched'
   const abortRes = await app.inject({
@@ -560,14 +573,334 @@ test('POST /orchestrator/automotive-runs satisfies real PostgreSQL CHECK constra
   });
   assert.equal(abortRes.statusCode, 201, abortRes.body);
 
-  // 3. GET /devices returns both persisted rows from automation_runs
+  // 3. Custom DAG run also persists cleanly under PGlite RLS + CHECK constraints
+  const dagPgRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/dag-runs`,
+    payload: {
+      pipelineId: 'pg-custom-dag-v1',
+      nameVi: 'Dây chuyền PGlite Custom DAG',
+      runs: 5,
+      mode: 'zero_drift',
+      stations: [
+        {
+          stationId: 'PG-01',
+          metricName: 'torque',
+          unit: 'mN·m',
+          targetValue: 500,
+          minAcceptable: 490,
+          maxAcceptable: 510,
+          dependsOn: [],
+          cycleTimeMs: 250,
+        },
+      ],
+    },
+  });
+  assert.equal(dagPgRes.statusCode, 201, dagPgRes.body);
+
+  // 4. GET /devices returns exactly 3 persisted rows (no duplicate row from replay)
   const devRes = await app.inject({
     method: 'GET',
     url: `/api/stores/${storeId}/aolinks/devices`,
   });
   assert.equal(devRes.statusCode, 200, devRes.body);
   const runs = devRes.json().runs;
-  assert.equal(runs.length, 2);
-  assert.deepEqual(runs.map((r) => r.status).sort(), ['matched', 'not_matched']);
-  assert.ok(runs.every((r) => r.mode === 'dry_run' && r.workflow_id === 'automotive_factory_v1'));
+  assert.equal(runs.length, 3);
+  assert.deepEqual(runs.map((r) => r.status).sort(), ['matched', 'matched', 'not_matched']);
+  assert.ok(runs.every((r) => r.mode === 'dry_run'));
+});
+
+test('POST /devices/command enforces Idempotency-Key replay and 409 conflict', async (t) => {
+  const { app, logged } = setup({ role: 'owner' });
+  t.after(() => app.close());
+
+  const idemKey = `cmd-scan-${Date.now()}`;
+  const reqPayload = {
+    driverId: 'sim-warehouse-01',
+    command: 'simulate_scan',
+    params: { barcode: 'IDEM-893001' },
+  };
+
+  // First execution succeeds normally
+  const firstRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/devices/command`,
+    headers: { 'idempotency-key': idemKey },
+    payload: reqPayload,
+  });
+  assert.equal(firstRes.statusCode, 200, firstRes.body);
+  assert.equal(firstRes.json().idempotency, undefined);
+  assert.equal(firstRes.json().events.length, 1);
+
+  // Exact retry returns cached replay metadata
+  const replayRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/devices/command`,
+    headers: { 'idempotency-key': idemKey },
+    payload: reqPayload,
+  });
+  assert.equal(replayRes.statusCode, 200, replayRes.body);
+  assert.deepEqual(replayRes.json().idempotency, { key: idemKey, replayed: true });
+  assert.ok(logged.some((l) => l.status === 'replayed'));
+
+  // Reusing same key with modified payload returns 409 idempotency_conflict
+  const conflictRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/devices/command`,
+    headers: { 'idempotency-key': idemKey },
+    payload: {
+      driverId: 'sim-warehouse-01',
+      command: 'simulate_scan',
+      params: { barcode: 'DIFFERENT-999' },
+    },
+  });
+  assert.equal(conflictRes.statusCode, 409, conflictRes.body);
+  assert.equal(conflictRes.json().error.code, 'idempotency_conflict');
+
+  // Invalid Idempotency-Key returns 400
+  const invalidKeyRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/devices/command`,
+    headers: { 'idempotency-key': 'bad key with spaces!' },
+    payload: reqPayload,
+  });
+  assert.equal(invalidKeyRes.statusCode, 400);
+  assert.equal(invalidKeyRes.json().error.code, 'invalid_parameter');
+});
+
+test('GET /events and POST /orchestrator/dag-runs support event cursoring, custom DAGs, and role gating', async (t) => {
+  const { app, inserted } = setup({ role: 'manager' });
+  const cashier = setup({ role: 'cashier' });
+  t.after(async () => Promise.all([app.close(), cashier.app.close()]));
+
+  // Generate an event and query /events incrementally
+  const beforePoll = await app.inject({
+    method: 'GET',
+    url: `/api/stores/${storeId}/aolinks/events?sinceSeq=0&limit=50`,
+  });
+  assert.equal(beforePoll.statusCode, 200, beforePoll.body);
+  const startSeq = beforePoll.json().latestSeq;
+
+  await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/devices/command`,
+    payload: { driverId: 'sim-warehouse-01', command: 'simulate_weight', params: { weight_grams: 2222 } },
+  });
+
+  const afterPoll = await app.inject({
+    method: 'GET',
+    url: `/api/stores/${storeId}/aolinks/events?sinceSeq=${startSeq}&limit=50`,
+  });
+  assert.equal(afterPoll.statusCode, 200, afterPoll.body);
+  assert.ok(afterPoll.json().latestSeq > startSeq);
+  assert.ok(afterPoll.json().events.some((entry) => entry.event.event_type === 'scale.weight_updated'));
+
+  // Cashier rejected on /events
+  const cashierEvents = await cashier.app.inject({
+    method: 'GET',
+    url: `/api/stores/${storeId}/aolinks/events`,
+  });
+  assert.equal(cashierEvents.statusCode, 403);
+
+  // Invalid query params return 400
+  const badPoll = await app.inject({
+    method: 'GET',
+    url: `/api/stores/${storeId}/aolinks/events?sinceSeq=-1`,
+  });
+  assert.equal(badPoll.statusCode, 400);
+
+  // Custom DAG zero_drift run
+  const customPayload = {
+    pipelineId: 'smt-pcb-line-v1',
+    nameVi: 'Dây chuyền Dán linh kiện SMT',
+    runs: 25,
+    mode: 'zero_drift',
+    stations: [
+      {
+        stationId: 'SMT-01',
+        shopId: 'SHOP-PASTE',
+        nameVi: 'In kem hàn SPI',
+        metricName: 'solder_thickness_um',
+        unit: 'µm',
+        targetValue: 120,
+        minAcceptable: 110,
+        maxAcceptable: 130,
+        dependsOn: [],
+        cycleTimeMs: 400,
+      },
+      {
+        stationId: 'SMT-02',
+        shopId: 'SHOP-REFLOW',
+        nameVi: 'Lò hàn Reflow 10 vùng nhiệt',
+        metricName: 'peak_temp_cdeg_c',
+        unit: '0.01°C',
+        targetValue: 24500,
+        minAcceptable: 24200,
+        maxAcceptable: 24800,
+        dependsOn: ['SMT-01'],
+        cycleTimeMs: 900,
+      },
+    ],
+  };
+  const dagRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/dag-runs`,
+    payload: customPayload,
+  });
+  assert.equal(dagRes.statusCode, 201, dagRes.body);
+  assert.equal(dagRes.json().pipelineId, 'smt-pcb-line-v1');
+  assert.equal(dagRes.json().zeroDriftVerified, true);
+  assert.equal(dagRes.json().maxRepeatabilityError, 0);
+  assert.equal(inserted[0].params[3], 'smt-pcb-line-v1');
+  assert.equal(inserted[0].params[6], 'matched');
+
+  // Cyclic custom DAG returns 400 invalid_dag_cycle
+  const cycRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/dag-runs`,
+    payload: {
+      ...customPayload,
+      stations: [
+        { ...customPayload.stations[0], dependsOn: ['SMT-02'] },
+        customPayload.stations[1],
+      ],
+    },
+  });
+  assert.equal(cycRes.statusCode, 400, cycRes.body);
+  assert.equal(cycRes.json().error.code, 'invalid_dag_cycle');
+
+  // Cashier rejected on custom DAG run
+  const cashierDag = await cashier.app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/dag-runs`,
+    payload: customPayload,
+  });
+  assert.equal(cashierDag.statusCode, 403);
+
+  // Blank or overflowing sinceSeq query params must fail with 400 invalid_parameter
+  const blankSeq = await app.inject({
+    method: 'GET',
+    url: `/api/stores/${storeId}/aolinks/events?sinceSeq=`,
+  });
+  assert.equal(blankSeq.statusCode, 400);
+  const unsafeSeq = await app.inject({
+    method: 'GET',
+    url: `/api/stores/${storeId}/aolinks/events?sinceSeq=9007199254740992`,
+  });
+  assert.equal(unsafeSeq.statusCode, 400);
+});
+
+test('Multi-tenant isolation across stores and dispatchDaemon timeout/auth/error handling', async (t) => {
+  const storeB = 'e91d4fa2-51ac-4c11-94b2-2a4f1c9a0d77';
+  const app = Fastify({ logger: false });
+  t.after(() => app.close());
+
+  registerAoLinksRoutes(app, {
+    pool: {},
+    env: {},
+    authenticateSession: async () => ({ userId }),
+    verifyCsrf: () => {},
+    runWithStore: async (_pool, _actorId, requestedStoreId, operation) => (
+      operation({ query: async () => ({ rows: [] }) }, { role: 'owner' })
+    ),
+    recordRunLog: async () => {},
+  });
+
+  // Store A trips E-Stop and runs an idempotent barcode scan
+  await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/devices/command`,
+    headers: { 'idempotency-key': 'shared-cross-store-key' },
+    payload: { driverId: 'sim-warehouse-01', command: 'simulate_scan', params: { barcode: 'SECRET-A' } },
+  });
+  await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/devices/command`,
+    payload: { driverId: 'sim-warehouse-01', command: 'trip_estop' },
+  });
+
+  // Store A automotive run is blocked (409)
+  const aBlocked = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/orchestrator/automotive-runs`,
+    payload: { runs: 2, mode: 'zero_drift' },
+  });
+  assert.equal(aBlocked.statusCode, 409);
+
+  // Store B must NOT see Store A's barcode, E-Stop, or idempotency key!
+  const bDevices = await app.inject({
+    method: 'GET',
+    url: `/api/stores/${storeB}/aolinks/devices`,
+  });
+  assert.equal(bDevices.statusCode, 200);
+  const bSim = bDevices.json().devices.find((d) => d.id === 'sim-warehouse-01');
+  assert.equal(bSim.tags['scanner.barcode'].value, '');
+  assert.equal(bSim.tags['safety.estop_active'].value, false);
+
+  const bCmd = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeB}/aolinks/devices/command`,
+    headers: { 'idempotency-key': 'shared-cross-store-key' },
+    payload: { driverId: 'sim-warehouse-01', command: 'simulate_scan', params: { barcode: 'STORE-B' } },
+  });
+  assert.equal(bCmd.statusCode, 200);
+  assert.equal(bCmd.json().idempotency, undefined);
+
+  const bAuto = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeB}/aolinks/orchestrator/automotive-runs`,
+    payload: { runs: 2, mode: 'zero_drift' },
+  });
+  assert.equal(bAuto.statusCode, 201);
+
+  // Reset Store A E-Stop for clean state
+  await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/devices/command`,
+    payload: { driverId: 'sim-warehouse-01', command: 'reset_estop' },
+  });
+
+  // Verify dispatchDaemon timeout (504), Bearer auth header, and WAL error sanitization (500)
+  const { dispatchDaemon } = require('../src/core/engine');
+  const http = require('node:http');
+
+  const slowServer = http.createServer((req, res) => {
+    if (req.headers.authorization !== 'Bearer daemon-secret') {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'unauthorized: bad token' }));
+      return;
+    }
+    setTimeout(() => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ version: 1, id: 'x', kind: 'result', name: 'engine.health.result', payload: {}, events: [] }));
+    }, 300);
+  });
+  await new Promise((resolve) => slowServer.listen(0, '127.0.0.1', resolve));
+  t.after(() => slowServer.close());
+  const port = slowServer.address().port;
+
+  await assert.rejects(
+    () => dispatchDaemon(
+      { version: 1, id: 't1', kind: 'query', name: 'engine.health', payload: {} },
+      { AOLINKS_DAEMON_URL: `http://127.0.0.1:${port}`, AOLINKS_DAEMON_TOKEN: 'daemon-secret', AOLINKS_DAEMON_TIMEOUT_MS: '60' },
+    ),
+    (err) => err.statusCode === 504 && err.code === 'daemon_timeout',
+  );
+
+  // Verify WAL internal error sanitization maps to 500 without leaking OS paths
+  const errServer = http.createServer((_req, res) => {
+    res.writeHead(500, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'wal_io_error: failed writing C:\\secret\\path\\wal.jsonl' }));
+  });
+  await new Promise((resolve) => errServer.listen(0, '127.0.0.1', resolve));
+  t.after(() => errServer.close());
+  const errPort = errServer.address().port;
+
+  await assert.rejects(
+    () => dispatchDaemon(
+      { version: 1, id: 't2', kind: 'query', name: 'engine.health', payload: {} },
+      { AOLINKS_DAEMON_URL: `http://127.0.0.1:${errPort}` },
+    ),
+    (err) => err.statusCode === 500 && err.code === 'wal_io_error' && !err.message.includes('C:\\secret'),
+  );
 });

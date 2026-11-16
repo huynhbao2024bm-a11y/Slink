@@ -1,14 +1,9 @@
-use crate::types::{DeviceDriver, DeviceEvent, DriverError, DriverStatus, TagValue};
+use crate::types::{
+    DeviceDriver, DeviceEvent, DriverError, DriverSafetyState, DriverStatus, TagValue,
+    is_safety_tag, push_bounded_event,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
-use std::time::{SystemTime, UNIX_EPOCH};
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -21,11 +16,11 @@ pub enum SerialDeviceProfile {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SerialPortConfig {
-    pub port_name: String, // e.g. "COM3" on Windows or "/dev/ttyUSB0" on Linux
-    pub baud_rate: u32,    // e.g. 9600, 115200
-    pub data_bits: u8,     // 7 or 8
-    pub stop_bits: u8,     // 1 or 2
-    pub parity: String,    // "None", "Even", "Odd"
+    pub port_name: String,
+    pub baud_rate: u32,
+    pub data_bits: u8,
+    pub stop_bits: u8,
+    pub parity: String,
     pub profile: SerialDeviceProfile,
 }
 
@@ -42,12 +37,32 @@ impl Default for SerialPortConfig {
     }
 }
 
+pub fn valid_serial_port_name(port_name: &str) -> bool {
+    let trimmed = port_name.trim();
+    if let Some(num) = trimmed
+        .strip_prefix("COM")
+        .or_else(|| trimmed.strip_prefix("com"))
+    {
+        return !num.is_empty()
+            && num.len() <= 3
+            && num.chars().all(|c| c.is_ascii_digit())
+            && num != "0";
+    }
+    for prefix in ["/dev/ttyUSB", "/dev/ttyACM", "/dev/ttyAMA", "/dev/ttyS"] {
+        if let Some(num) = trimmed.strip_prefix(prefix) {
+            return !num.is_empty() && num.len() <= 3 && num.chars().all(|c| c.is_ascii_digit());
+        }
+    }
+    false
+}
+
 pub struct SerialDriver {
     id: String,
     config: SerialPortConfig,
-    status: DriverStatus,
+    safety: DriverSafetyState,
     tags: BTreeMap<String, TagValue>,
     pending_events: VecDeque<DeviceEvent>,
+    event_seq: u64,
 }
 
 impl SerialDriver {
@@ -67,64 +82,150 @@ impl SerialDriver {
             }
             SerialDeviceProfile::GenericAscii => {}
         }
+        tags.insert("safety.estop_active".to_string(), TagValue::Bool(false));
+        tags.insert("safety.door_open".to_string(), TagValue::Bool(false));
 
         Self {
             id: id.into(),
             config,
-            status: DriverStatus::Disconnected,
+            safety: DriverSafetyState::new(DriverStatus::Disconnected),
             tags,
             pending_events: VecDeque::new(),
+            event_seq: 0,
         }
     }
 
+    /// Parses ASCII scale weight frame into exact integer grams without floating-point arithmetic.
     pub fn parse_scale_ascii_frame(frame: &str) -> Option<(i64, bool)> {
-        // Common indicator pattern e.g. "ST,GS,+0012.50kg" or "=0012.50(kg)"
         let clean = frame.trim();
-        let stable = !clean.contains("US") && !clean.contains("?");
-        // Find numeric portion
-        let num_str: String = clean
-            .chars()
-            .filter(|c| c.is_ascii_digit() || *c == '.' || *c == '-')
-            .collect();
-        let parsed_float: f64 = num_str.parse().ok()?;
-        // Convert to integer grams
-        let grams = (parsed_float * 1000.0).round() as i64;
-        Some((grams, stable))
+        if clean.is_empty() {
+            return None;
+        }
+        let upper = clean.to_ascii_uppercase();
+        let has_us_token = upper
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|tok| tok == "US");
+        let stable = !has_us_token && !clean.contains('?');
+
+        // Match number immediately followed by an explicit weight unit (`kg` or `g`), skipping prefixes like `CH1:`
+        let bytes = upper.as_bytes();
+        let mut cursor = 0;
+        while cursor < bytes.len() {
+            let b = bytes[cursor];
+            let is_signed_num = (b == b'+' || b == b'-')
+                && cursor + 1 < bytes.len()
+                && bytes[cursor + 1].is_ascii_digit();
+            if !(b.is_ascii_digit() || is_signed_num) {
+                cursor += 1;
+                continue;
+            }
+
+            let start = cursor;
+            let negative = b == b'-';
+            if b == b'+' || b == b'-' {
+                cursor += 1;
+            }
+            let mut int_part: i128 = 0;
+            let mut overflowed = false;
+            while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
+                match int_part
+                    .checked_mul(10)
+                    .and_then(|v| v.checked_add(i128::from(bytes[cursor] - b'0')))
+                {
+                    Some(v) => int_part = v,
+                    None => {
+                        overflowed = true;
+                        break;
+                    }
+                }
+                cursor += 1;
+            }
+            if overflowed {
+                cursor = start + 1;
+                continue;
+            }
+
+            let mut frac_millis: i128 = 0;
+            let mut frac_digits: u32 = 0;
+            let mut round_up_digit = 0_u8;
+            if cursor < bytes.len() && bytes[cursor] == b'.' {
+                cursor += 1;
+                while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
+                    let d = bytes[cursor] - b'0';
+                    if frac_digits < 3 {
+                        let mult = match frac_digits {
+                            0 => 100,
+                            1 => 10,
+                            _ => 1,
+                        };
+                        frac_millis += i128::from(d) * mult;
+                    } else if frac_digits == 3 {
+                        round_up_digit = d;
+                    }
+                    frac_digits += 1;
+                    cursor += 1;
+                }
+            }
+
+            let tail = upper[cursor..].trim_start();
+            let unit_is_kg = tail.starts_with("KG") || tail.starts_with("(KG)");
+            let unit_is_g = !unit_is_kg && (tail.starts_with('G') || tail.starts_with("(G)"));
+            if !unit_is_kg && !unit_is_g {
+                cursor += 1;
+                continue;
+            }
+
+            let magnitude = if unit_is_g {
+                let extra = if frac_millis >= 500 { 1 } else { 0 };
+                int_part.checked_add(extra)?
+            } else {
+                let extra = if round_up_digit >= 5 { 1 } else { 0 };
+                int_part
+                    .checked_mul(1000)?
+                    .checked_add(frac_millis + extra)?
+            };
+            let signed = if negative { -magnitude } else { magnitude };
+            return i64::try_from(signed).ok().map(|g| (g, stable));
+        }
+
+        None
     }
 
     pub fn feed_raw_line(&mut self, line: &str) {
         match self.config.profile {
             SerialDeviceProfile::ElectronicScale => {
                 if let Some((grams, stable)) = Self::parse_scale_ascii_frame(line) {
-                    self.tags.insert("weight_grams".to_string(), TagValue::Int(grams));
-                    self.tags.insert("stable".to_string(), TagValue::Bool(stable));
-                    let timestamp = now_ms();
-                    self.pending_events.push_back(DeviceEvent {
-                        id: format!("{}-{timestamp}", self.id),
-                        device_id: self.id.clone(),
-                        event_type: "scale.reading".to_string(),
-                        tag: Some("weight_grams".to_string()),
-                        value: Some(TagValue::Int(grams)),
-                        payload: serde_json::json!({ "weight_grams": grams, "stable": stable }),
-                        timestamp_ms: timestamp,
-                    });
+                    self.tags
+                        .insert("weight_grams".to_string(), TagValue::Int(grams));
+                    self.tags
+                        .insert("stable".to_string(), TagValue::Bool(stable));
+                    push_bounded_event(
+                        &mut self.pending_events,
+                        &mut self.event_seq,
+                        &self.id,
+                        "scale.reading",
+                        Some("weight_grams".to_string()),
+                        Some(TagValue::Int(grams)),
+                        serde_json::json!({ "weight_grams": grams, "stable": stable }),
+                    );
                 }
             }
             SerialDeviceProfile::BarcodeScanner => {
                 let barcode = line.trim().to_string();
-                if !barcode.is_empty() {
-                    self.tags
-                        .insert("last_barcode".to_string(), TagValue::String(barcode.clone()));
-                    let timestamp = now_ms();
-                    self.pending_events.push_back(DeviceEvent {
-                        id: format!("{}-{timestamp}", self.id),
-                        device_id: self.id.clone(),
-                        event_type: "barcode.scanned".to_string(),
-                        tag: Some("last_barcode".to_string()),
-                        value: Some(TagValue::String(barcode.clone())),
-                        payload: serde_json::json!({ "barcode": barcode }),
-                        timestamp_ms: timestamp,
-                    });
+                if !barcode.is_empty() && barcode.len() <= 256 {
+                    self.tags.insert(
+                        "last_barcode".to_string(),
+                        TagValue::String(barcode.clone()),
+                    );
+                    push_bounded_event(
+                        &mut self.pending_events,
+                        &mut self.event_seq,
+                        &self.id,
+                        "barcode.scanned",
+                        Some("last_barcode".to_string()),
+                        Some(TagValue::String(barcode.clone())),
+                        serde_json::json!({ "barcode": barcode }),
+                    );
                 }
             }
             _ => {}
@@ -142,17 +243,15 @@ impl DeviceDriver for SerialDriver {
     }
 
     fn status(&self) -> DriverStatus {
-        self.status.clone()
+        self.safety.effective_status(&self.tags)
     }
 
     fn connect(&mut self) -> Result<(), DriverError> {
-        self.status = DriverStatus::Connected;
-        Ok(())
+        self.safety.connect(&self.tags)
     }
 
     fn disconnect(&mut self) -> Result<(), DriverError> {
-        self.status = DriverStatus::Disconnected;
-        Ok(())
+        self.safety.disconnect(&self.tags)
     }
 
     fn read_tag(&self, tag: &str) -> Result<TagValue, DriverError> {
@@ -163,7 +262,37 @@ impl DeviceDriver for SerialDriver {
     }
 
     fn write_tag(&mut self, tag: &str, value: &TagValue) -> Result<(), DriverError> {
+        if is_safety_tag(tag) {
+            return Err(DriverError::interlock_open(
+                "Safety interlock tags are read-only; use trip_estop / reset_estop commands.",
+            ));
+        }
+        self.safety.check_operational(&self.id, &self.tags, true)?;
+        let Some(existing) = self.tags.get(tag) else {
+            return Err(DriverError::tag_not_found(tag));
+        };
+        let type_matches = matches!(
+            (existing, value),
+            (TagValue::Bool(_), TagValue::Bool(_))
+                | (TagValue::Int(_), TagValue::Int(_))
+                | (TagValue::String(_), TagValue::String(_))
+        );
+        if !type_matches {
+            return Err(DriverError::invalid_parameter(format!(
+                "Tag '{tag}' value type mismatch"
+            )));
+        }
+
         self.tags.insert(tag.to_string(), value.clone());
+        push_bounded_event(
+            &mut self.pending_events,
+            &mut self.event_seq,
+            &self.id,
+            "tag.written",
+            Some(tag.to_string()),
+            Some(value.clone()),
+            serde_json::json!({ "tag": tag, "value": value }),
+        );
         Ok(())
     }
 
@@ -173,17 +302,84 @@ impl DeviceDriver for SerialDriver {
         params: &serde_json::Value,
     ) -> Result<serde_json::Value, DriverError> {
         match command {
+            "trip_estop" => {
+                self.safety.trip_estop(
+                    &self.id,
+                    &mut self.tags,
+                    &mut self.pending_events,
+                    &mut self.event_seq,
+                );
+                Ok(serde_json::json!({ "estop_active": true }))
+            }
+            "reset_estop" => {
+                let status = self.safety.reset_estop(
+                    &self.id,
+                    &mut self.tags,
+                    &mut self.pending_events,
+                    &mut self.event_seq,
+                )?;
+                Ok(serde_json::json!({ "estop_active": false, "status": status }))
+            }
+            "open_safety_door" => {
+                self.tags
+                    .insert("safety.door_open".to_string(), TagValue::Bool(true));
+                Ok(serde_json::json!({ "door_open": true }))
+            }
+            "close_safety_door" => {
+                self.tags
+                    .insert("safety.door_open".to_string(), TagValue::Bool(false));
+                Ok(serde_json::json!({ "door_open": false }))
+            }
             "tare_scale" => {
-                self.tags.insert("weight_grams".to_string(), TagValue::Int(0));
-                Ok(serde_json::json!({ "command": "tare", "status": "ok" }))
+                self.safety.check_operational(&self.id, &self.tags, true)?;
+                if self.config.profile != SerialDeviceProfile::ElectronicScale {
+                    return Err(DriverError::invalid_parameter(
+                        "tare_scale is only supported on ElectronicScale profile",
+                    ));
+                }
+                self.tags
+                    .insert("weight_grams".to_string(), TagValue::Int(0));
+                push_bounded_event(
+                    &mut self.pending_events,
+                    &mut self.event_seq,
+                    &self.id,
+                    "scale.tared",
+                    Some("weight_grams".to_string()),
+                    Some(TagValue::Int(0)),
+                    serde_json::json!({ "weight_grams": 0 }),
+                );
+                Ok(serde_json::json!({ "command": "tare", "status": "ok", "weight_grams": 0 }))
             }
             "trigger_relay" => {
+                self.safety.check_operational(&self.id, &self.tags, true)?;
+                if self.config.profile != SerialDeviceProfile::RelayBoard {
+                    return Err(DriverError::invalid_parameter(
+                        "trigger_relay is only supported on RelayBoard profile",
+                    ));
+                }
                 let relay = params
                     .get("relay")
                     .and_then(|v| v.as_str())
                     .unwrap_or("relay_1");
-                let state = params.get("state").and_then(|v| v.as_bool()).unwrap_or(true);
+                if !matches!(relay, "relay_1" | "relay_2") {
+                    return Err(DriverError::invalid_parameter(format!(
+                        "Unknown relay '{relay}'; expected 'relay_1' or 'relay_2'"
+                    )));
+                }
+                let state = params
+                    .get("state")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
                 self.tags.insert(relay.to_string(), TagValue::Bool(state));
+                push_bounded_event(
+                    &mut self.pending_events,
+                    &mut self.event_seq,
+                    &self.id,
+                    "serial.relay_changed",
+                    Some(relay.to_string()),
+                    Some(TagValue::Bool(state)),
+                    serde_json::json!({ "relay": relay, "state": state }),
+                );
                 Ok(serde_json::json!({ "relay": relay, "state": state }))
             }
             _ => Err(DriverError::invalid_parameter(format!(

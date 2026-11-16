@@ -1,11 +1,12 @@
 'use strict';
 
 const { randomUUID } = require('node:crypto');
-const { dispatch, resolveTransport } = require('../core/engine');
+const { dispatch, normalizeEngineError, resolveTransport } = require('../core/engine');
 const { writeRunLog } = require('../observability/run-log');
 
 const MANAGEMENT_ROLES = new Set(['owner', 'manager']);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const IDEMPOTENCY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}$/;
 
 class HostApiError extends Error {
   constructor(statusCode, code, message) {
@@ -16,32 +17,59 @@ class HostApiError extends Error {
 }
 
 function wrapEngineError(err) {
-  const msg = String(err?.message || '');
-  if (!err.statusCode) {
-    if (msg.startsWith('emergency_stop_active:')) {
-      err.statusCode = 409;
-      err.code = 'emergency_stop_active';
-    } else if (msg.startsWith('interlock_open:')) {
-      err.statusCode = 409;
-      err.code = 'interlock_open';
-    } else if (msg.startsWith('driver_not_found:')) {
-      err.statusCode = 404;
-      err.code = 'driver_not_found';
-    } else if (msg.startsWith('tag_not_found:')) {
-      err.statusCode = 404;
-      err.code = 'tag_not_found';
-    } else if (msg.startsWith('invalid_dag_cycle:')) {
-      err.statusCode = 400;
-      err.code = 'invalid_dag_cycle';
-    } else if (msg.startsWith('invalid_parameter:')) {
-      err.statusCode = 400;
-      err.code = 'invalid_parameter';
-    } else if (err.code === 'InvalidArg' || msg.startsWith('invalid_message:')) {
-      err.statusCode = 400;
-      err.code = 'workflow_validation_error';
-    }
+  return err?.statusCode ? err : normalizeEngineError(err);
+}
+
+function assertValidStoreId(storeId) {
+  if (!UUID_PATTERN.test(storeId)) {
+    throw new HostApiError(400, 'validation_error', 'Cửa hàng không hợp lệ.');
   }
-  return err;
+}
+
+function assertManagementRole(membership, message) {
+  if (!MANAGEMENT_ROLES.has(membership?.role)) {
+    throw new HostApiError(403, 'forbidden', message);
+  }
+}
+
+function extractIdempotencyKey(request) {
+  const headerVal = request.headers?.['idempotency-key'];
+  const bodyVal = request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+    ? request.body.idempotencyKey
+    : undefined;
+  const raw = headerVal !== undefined ? headerVal : bodyVal;
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'string' || !IDEMPOTENCY_PATTERN.test(raw.trim())) {
+    throw new HostApiError(400, 'invalid_parameter', 'Mã Idempotency-Key không hợp lệ.');
+  }
+  return raw.trim();
+}
+
+function parseNonNegativeSafeInt(raw, fallback, { min = 0, max = Number.MAX_SAFE_INTEGER, label }) {
+  if (raw === undefined || raw === null) return fallback;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      throw new HostApiError(400, 'invalid_parameter', `Tham số ${label} không hợp lệ.`);
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+      throw new HostApiError(400, 'invalid_parameter', `Tham số ${label} nằm ngoài giới hạn [${min}..${max}].`);
+    }
+    return parsed;
+  }
+  if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= min && raw <= max) {
+    return raw;
+  }
+  throw new HostApiError(400, 'invalid_parameter', `Tham số ${label} không hợp lệ.`);
+}
+
+async function dispatchStoreEnvelope(dispatchMessage, env, storeId, envelope) {
+  try {
+    return await dispatchMessage({ ...envelope, storeId }, env);
+  } catch (err) {
+    throw wrapEngineError(err);
+  }
 }
 
 function registerAoLinksRoutes(app, {
@@ -64,106 +92,96 @@ function registerAoLinksRoutes(app, {
     const auth = await authenticateSession(pool, request);
     verifyCsrf(request, env);
     const storeId = request.params.storeId;
-    if (!UUID_PATTERN.test(storeId)) {
-      throw new HostApiError(400, 'validation_error', 'Cửa hàng không hợp lệ.');
-    }
-    const runId = randomUUID();
-    const result = await runWithStore(pool, auth.userId, storeId, async (client, membership) => {
-      if (!MANAGEMENT_ROLES.has(membership.role)) {
-        throw new HostApiError(403, 'forbidden', 'Chỉ chủ cửa hàng hoặc quản lý được chạy mô phỏng.');
-      }
-      let evaluatedEnvelope;
-      try {
-        evaluatedEnvelope = await dispatchMessage({
-          version: 1,
-          id: runId,
-          kind: 'command',
-          name: 'workflow.dry_run',
-          payload: {
-            workflow: request.body?.workflow,
-            event: request.body?.event,
-          },
-        });
-      } catch (err) {
-        throw wrapEngineError(err);
-      }
-      if (evaluatedEnvelope?.version !== 1 || evaluatedEnvelope?.id !== runId
+    assertValidStoreId(storeId);
+    const idempotencyKey = extractIdempotencyKey(request);
+    const reqId = randomUUID();
+
+    const { payload, isReplayed, persistedRunId } = await runWithStore(pool, auth.userId, storeId, async (client, membership) => {
+      assertManagementRole(membership, 'Chỉ chủ cửa hàng hoặc quản lý được chạy mô phỏng.');
+      const evaluatedEnvelope = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+        version: 1,
+        id: reqId,
+        ...(idempotencyKey ? { idempotencyKey } : {}),
+        kind: 'command',
+        name: 'workflow.dry_run',
+        payload: {
+          workflow: request.body?.workflow,
+          event: request.body?.event,
+        },
+      });
+      if (evaluatedEnvelope?.version !== 1
         || evaluatedEnvelope?.kind !== 'result'
         || evaluatedEnvelope?.name !== 'workflow.dry_run.result'
         || !evaluatedEnvelope?.payload || evaluatedEnvelope.payload.mode !== 'dry_run') {
         throw new Error('AoLinks engine returned an invalid command response.');
       }
+      const replayed = Boolean(evaluatedEnvelope.idempotency?.replayed);
+      const effectiveRunId = replayed && evaluatedEnvelope.id ? evaluatedEnvelope.id : reqId;
       const evaluated = evaluatedEnvelope.payload;
       const occurredAt = new Date().toISOString();
-      await client.query(
-        `INSERT INTO automation_runs
-           (id, store_id, actor_user_id, workflow_id, workflow_name, event_type, mode, status, result, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, 'dry_run', $7, $8::jsonb, $9)`,
-        [
-          runId,
-          storeId,
-          auth.userId,
-          evaluated.workflow.id,
-          evaluated.workflow.name,
-          evaluated.eventType,
-          evaluated.status,
-          JSON.stringify(evaluated),
-          occurredAt,
-        ]
-      );
+
+      if (!replayed) {
+        await client.query(
+          `INSERT INTO automation_runs
+             (id, store_id, actor_user_id, workflow_id, workflow_name, event_type, mode, status, result, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, 'dry_run', $7, $8::jsonb, $9)`,
+          [
+            effectiveRunId,
+            storeId,
+            auth.userId,
+            evaluated.workflow.id,
+            evaluated.workflow.name,
+            evaluated.eventType,
+            evaluated.status,
+            JSON.stringify(evaluated),
+            occurredAt,
+          ]
+        );
+      }
       await recordRunLog({
-        runId,
+        runId: effectiveRunId,
         workflowId: evaluated.workflow.id,
-        status: evaluated.status,
+        status: replayed ? 'replayed' : evaluated.status,
         occurredAt,
       });
-      return evaluated;
+      return {
+        payload: {
+          ...evaluated,
+          ...(evaluatedEnvelope.idempotency ? { idempotency: evaluatedEnvelope.idempotency } : {}),
+        },
+        isReplayed: replayed,
+        persistedRunId: effectiveRunId,
+      };
     });
-    return reply.code(201).send({ runId, ...result });
+    return reply.code(isReplayed ? 200 : 201).send({ runId: persistedRunId, ...payload });
   });
 
   // 2. Devices and Status Query Endpoint
   app.get('/api/stores/:storeId/aolinks/devices', async (request, reply) => {
     const auth = await authenticateSession(pool, request);
     const storeId = request.params.storeId;
-    if (!UUID_PATTERN.test(storeId)) {
-      throw new HostApiError(400, 'validation_error', 'Cửa hàng không hợp lệ.');
-    }
+    assertValidStoreId(storeId);
     const result = await runWithStore(pool, auth.userId, storeId, async (client, membership) => {
-      if (!MANAGEMENT_ROLES.has(membership.role)) {
-        throw new HostApiError(403, 'forbidden', 'Chỉ chủ cửa hàng hoặc quản lý được xem danh sách thiết bị.');
-      }
+      assertManagementRole(membership, 'Chỉ chủ cửa hàng hoặc quản lý được xem danh sách thiết bị.');
 
-      let healthEnvelope;
-      try {
-        healthEnvelope = await dispatchMessage({
-          version: 1,
-          id: randomUUID(),
-          kind: 'query',
-          name: 'engine.health',
-          payload: {},
-        });
-      } catch (err) {
-        throw wrapEngineError(err);
-      }
+      const healthEnvelope = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+        version: 1,
+        id: randomUUID(),
+        kind: 'query',
+        name: 'engine.health',
+        payload: {},
+      });
+      const listEnvelope = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+        version: 1,
+        id: randomUUID(),
+        kind: 'query',
+        name: 'device.list',
+        payload: {},
+      });
 
-      let listEnvelope;
-      try {
-        listEnvelope = await dispatchMessage({
-          version: 1,
-          id: randomUUID(),
-          kind: 'query',
-          name: 'device.list',
-          payload: {},
-        });
-      } catch (err) {
-        throw wrapEngineError(err);
-      }
-
-      const transport = resolveTransport(env);
       const engine = {
-        ...(healthEnvelope?.payload || { status: 'ready', executionMode: 'dry_run' }),
-        transport,
+        ...(healthEnvelope?.payload || { status: 'ready', mode: 'dry_run' }),
+        transport: resolveTransport(env),
       };
       const devices = listEnvelope?.payload?.drivers || listEnvelope?.payload?.devices || [];
 
@@ -178,9 +196,12 @@ function registerAoLinksRoutes(app, {
           [storeId]
         );
         runs = queryResult?.rows || [];
-      } catch {
-        // Mock DBs or environments without PostgreSQL tables return empty list safely
-        runs = [];
+      } catch (err) {
+        if (err?.code === '42P01' || String(err?.message || '').includes('does not exist')) {
+          runs = [];
+        } else {
+          throw err;
+        }
       }
 
       return { engine, devices, runs };
@@ -193,57 +214,62 @@ function registerAoLinksRoutes(app, {
     const auth = await authenticateSession(pool, request);
     verifyCsrf(request, env);
     const storeId = request.params.storeId;
-    if (!UUID_PATTERN.test(storeId)) {
-      throw new HostApiError(400, 'validation_error', 'Cửa hàng không hợp lệ.');
-    }
+    assertValidStoreId(storeId);
+
     const body = request.body || {};
+    if (typeof body !== 'object' || Array.isArray(body)) {
+      throw new HostApiError(400, 'validation_error', 'Dữ liệu lệnh phải là một đối tượng JSON.');
+    }
     const command = body.command;
     if (!command || typeof command !== 'string' || !command.trim()) {
       throw new HostApiError(400, 'validation_error', 'Lệnh điều khiển thiết bị không hợp lệ.');
     }
-    const driverId = typeof body.driverId === 'string' && body.driverId.trim()
-      ? body.driverId.trim()
-      : 'sim-warehouse-01';
-    const params = body.params && typeof body.params === 'object' ? body.params : {};
+    if (body.driverId !== undefined && (typeof body.driverId !== 'string' || !body.driverId.trim())) {
+      throw new HostApiError(400, 'validation_error', 'Mã driverId không hợp lệ.');
+    }
+    if (body.params !== undefined && body.params !== null && (typeof body.params !== 'object' || Array.isArray(body.params))) {
+      throw new HostApiError(400, 'validation_error', 'Tham số params phải là một đối tượng JSON.');
+    }
 
-    const commandId = randomUUID();
+    const driverId = typeof body.driverId === 'string' ? body.driverId.trim() : 'sim-warehouse-01';
+    const params = body.params && typeof body.params === 'object' ? body.params : {};
+    const idempotencyKey = extractIdempotencyKey(request);
+    const reqId = randomUUID();
+
     const result = await runWithStore(pool, auth.userId, storeId, async (_client, membership) => {
-      if (!MANAGEMENT_ROLES.has(membership.role)) {
-        throw new HostApiError(403, 'forbidden', 'Chỉ chủ cửa hàng hoặc quản lý được điều khiển thiết bị.');
-      }
-      let response;
-      try {
-        response = await dispatchMessage({
-          version: 1,
-          id: commandId,
-          kind: 'command',
-          name: 'device.command',
-          payload: {
-            driverId,
-            command: command.trim(),
-            params,
-          },
-        });
-      } catch (err) {
-        throw wrapEngineError(err);
-      }
+      assertManagementRole(membership, 'Chỉ chủ cửa hàng hoặc quản lý được điều khiển thiết bị.');
+      const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+        version: 1,
+        id: reqId,
+        ...(idempotencyKey ? { idempotencyKey } : {}),
+        kind: 'command',
+        name: 'device.command',
+        payload: {
+          driverId,
+          command: command.trim(),
+          params,
+        },
+      });
 
       if (response?.kind !== 'result' || response?.name !== 'device.command.result') {
         throw new Error('AoLinks engine returned an invalid command response.');
       }
 
+      const replayed = Boolean(response.idempotency?.replayed);
+      const effectiveCommandId = replayed && response.id ? response.id : reqId;
       const occurredAt = new Date().toISOString();
       await recordRunLog({
-        runId: commandId,
+        runId: effectiveCommandId,
         workflowId: 'device.command',
-        status: 'executed',
+        status: replayed ? 'replayed' : 'executed',
         occurredAt,
       });
 
       return {
-        commandId,
+        commandId: effectiveCommandId,
         result: response.payload,
         events: response.events || [],
+        ...(response.idempotency ? { idempotency: response.idempotency } : {}),
       };
     });
     return reply.code(200).send(result);
@@ -253,25 +279,16 @@ function registerAoLinksRoutes(app, {
   app.get('/api/stores/:storeId/aolinks/orchestrator/blueprint', async (request, reply) => {
     const auth = await authenticateSession(pool, request);
     const storeId = request.params.storeId;
-    if (!UUID_PATTERN.test(storeId)) {
-      throw new HostApiError(400, 'validation_error', 'Cửa hàng không hợp lệ.');
-    }
+    assertValidStoreId(storeId);
     const result = await runWithStore(pool, auth.userId, storeId, async (_client, membership) => {
-      if (!MANAGEMENT_ROLES.has(membership.role)) {
-        throw new HostApiError(403, 'forbidden', 'Chỉ chủ cửa hàng hoặc quản lý được xem sơ đồ dây chuyền.');
-      }
-      let blueprintEnvelope;
-      try {
-        blueprintEnvelope = await dispatchMessage({
-          version: 1,
-          id: randomUUID(),
-          kind: 'query',
-          name: 'orchestrator.blueprint',
-          payload: {},
-        });
-      } catch (err) {
-        throw wrapEngineError(err);
-      }
+      assertManagementRole(membership, 'Chỉ chủ cửa hàng hoặc quản lý được xem sơ đồ dây chuyền.');
+      const blueprintEnvelope = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+        version: 1,
+        id: randomUUID(),
+        kind: 'query',
+        name: 'orchestrator.blueprint',
+        payload: {},
+      });
       if (blueprintEnvelope?.version !== 1
         || blueprintEnvelope?.kind !== 'result'
         || blueprintEnvelope?.name !== 'orchestrator.blueprint.result'
@@ -283,81 +300,151 @@ function registerAoLinksRoutes(app, {
     return reply.code(200).send(result);
   });
 
-  // 5. Automotive Manufacturing DAG Orchestrator Run Endpoint
-  app.post('/api/stores/:storeId/aolinks/orchestrator/automotive-runs', async (request, reply) => {
+  async function handleOrchestratorBatchRoute(request, reply, {
+    envelopeName,
+    expectedResultName,
+    defaultWorkflowId,
+    defaultWorkflowName,
+    eventTypePrefix,
+    forbiddenMessage,
+  }) {
     const auth = await authenticateSession(pool, request);
     verifyCsrf(request, env);
     const storeId = request.params.storeId;
-    if (!UUID_PATTERN.test(storeId)) {
-      throw new HostApiError(400, 'validation_error', 'Cửa hàng không hợp lệ.');
-    }
+    assertValidStoreId(storeId);
     if (request.body !== undefined && request.body !== null
       && (typeof request.body !== 'object' || Array.isArray(request.body))) {
       throw new HostApiError(400, 'invalid_parameter', 'Dữ liệu đầu vào phải là một đối tượng JSON.');
     }
-    const payload = request.body && typeof request.body === 'object' ? request.body : {};
-    const runId = randomUUID();
+    const idempotencyKey = extractIdempotencyKey(request);
+    const rawBody = request.body && typeof request.body === 'object' ? { ...request.body } : {};
+    delete rawBody.idempotencyKey;
+    const reqId = randomUUID();
 
-    const result = await runWithStore(pool, auth.userId, storeId, async (client, membership) => {
-      if (!MANAGEMENT_ROLES.has(membership.role)) {
-        throw new HostApiError(403, 'forbidden', 'Chỉ chủ cửa hàng hoặc quản lý được vận hành dây chuyền ô tô.');
-      }
-      let evaluatedEnvelope;
-      try {
-        evaluatedEnvelope = await dispatchMessage({
-          version: 1,
-          id: runId,
-          kind: 'command',
-          name: 'orchestrator.run_automotive',
-          payload,
-        });
-      } catch (err) {
-        throw wrapEngineError(err);
-      }
+    const { payload, isReplayed, persistedRunId } = await runWithStore(pool, auth.userId, storeId, async (client, membership) => {
+      assertManagementRole(membership, forbiddenMessage);
+      const evaluatedEnvelope = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+        version: 1,
+        id: reqId,
+        ...(idempotencyKey ? { idempotencyKey } : {}),
+        kind: 'command',
+        name: envelopeName,
+        payload: rawBody,
+      });
 
       if (evaluatedEnvelope?.version !== 1
-        || evaluatedEnvelope?.id !== runId
         || evaluatedEnvelope?.kind !== 'result'
-        || evaluatedEnvelope?.name !== 'orchestrator.run_automotive.result'
+        || evaluatedEnvelope?.name !== expectedResultName
         || !evaluatedEnvelope?.payload) {
         throw new Error('AoLinks engine returned an invalid orchestrator response.');
       }
 
+      const replayed = Boolean(evaluatedEnvelope.idempotency?.replayed);
+      const effectiveRunId = replayed && evaluatedEnvelope.id ? evaluatedEnvelope.id : reqId;
       const evaluated = evaluatedEnvelope.payload;
       const occurredAt = new Date().toISOString();
       const dbStatus = (evaluated.status === 'complete' && evaluated.withinToleranceAllRuns === true)
         ? 'matched'
         : 'not_matched';
-      const workflowId = 'automotive_factory_v1';
-      const workflowName = 'Dây chuyền Sản xuất Ô tô (18 Trạm · 6 Phân xưởng)';
-      const eventType = `orchestrator.automotive.${evaluated.mode || 'zero_drift'}`.slice(0, 80);
+      const workflowId = String(evaluated.pipelineId || defaultWorkflowId).slice(0, 80);
+      const workflowName = String(evaluated.nameVi || evaluated.pipelineId || defaultWorkflowName).slice(0, 120);
+      const eventType = `${eventTypePrefix}.${evaluated.mode || 'zero_drift'}`.slice(0, 80);
 
-      await client.query(
-        `INSERT INTO automation_runs
-           (id, store_id, actor_user_id, workflow_id, workflow_name, event_type, mode, status, result, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, 'dry_run', $7, $8::jsonb, $9)`,
-        [
-          runId,
-          storeId,
-          auth.userId,
-          workflowId,
-          workflowName,
-          eventType,
-          dbStatus,
-          JSON.stringify(evaluated),
-          occurredAt,
-        ]
-      );
+      if (!replayed) {
+        await client.query(
+          `INSERT INTO automation_runs
+             (id, store_id, actor_user_id, workflow_id, workflow_name, event_type, mode, status, result, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, 'dry_run', $7, $8::jsonb, $9)`,
+          [
+            effectiveRunId,
+            storeId,
+            auth.userId,
+            workflowId,
+            workflowName,
+            eventType,
+            dbStatus,
+            JSON.stringify(evaluated),
+            occurredAt,
+          ]
+        );
+      }
       await recordRunLog({
-        runId,
+        runId: effectiveRunId,
         workflowId,
-        status: dbStatus,
+        status: replayed ? 'replayed' : dbStatus,
         occurredAt,
       });
-      return evaluated;
+      return {
+        payload: {
+          ...evaluated,
+          ...(evaluatedEnvelope.idempotency ? { idempotency: evaluatedEnvelope.idempotency } : {}),
+        },
+        isReplayed: replayed,
+        persistedRunId: effectiveRunId,
+      };
     });
 
-    return reply.code(201).send({ runId, ...result });
+    return reply.code(isReplayed ? 200 : 201).send({ runId: persistedRunId, ...payload });
+  }
+
+  // 5. Automotive Manufacturing DAG Orchestrator Run Endpoint
+  app.post('/api/stores/:storeId/aolinks/orchestrator/automotive-runs', async (request, reply) => (
+    handleOrchestratorBatchRoute(request, reply, {
+      envelopeName: 'orchestrator.run_automotive',
+      expectedResultName: 'orchestrator.run_automotive.result',
+      defaultWorkflowId: 'automotive_factory_v1',
+      defaultWorkflowName: 'Dây chuyền Sản xuất Ô tô (18 Trạm · 6 Phân xưởng)',
+      eventTypePrefix: 'orchestrator.automotive',
+      forbiddenMessage: 'Chỉ chủ cửa hàng hoặc quản lý được vận hành dây chuyền ô tô.',
+    })
+  ));
+
+  // 6. Custom Industrial DAG Orchestrator Run Endpoint
+  app.post('/api/stores/:storeId/aolinks/orchestrator/dag-runs', async (request, reply) => (
+    handleOrchestratorBatchRoute(request, reply, {
+      envelopeName: 'orchestrator.run_dag',
+      expectedResultName: 'orchestrator.run_dag.result',
+      defaultWorkflowId: 'custom_dag',
+      defaultWorkflowName: 'Dây chuyền DAG Tùy chỉnh AoLinks',
+      eventTypePrefix: 'orchestrator.dag',
+      forbiddenMessage: 'Chỉ chủ cửa hàng hoặc quản lý được vận hành dây chuyền DAG.',
+    })
+  ));
+
+  // 7. Buffered Hardware / Simulator Event Polling Endpoint
+  app.get('/api/stores/:storeId/aolinks/events', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+    const sinceSeq = parseNonNegativeSafeInt(request.query?.sinceSeq, 0, {
+      min: 0,
+      max: Number.MAX_SAFE_INTEGER,
+      label: 'sinceSeq',
+    });
+    const limit = parseNonNegativeSafeInt(request.query?.limit, 50, {
+      min: 1,
+      max: 200,
+      label: 'limit',
+    });
+
+    const result = await runWithStore(pool, auth.userId, storeId, async (_client, membership) => {
+      assertManagementRole(membership, 'Chỉ chủ cửa hàng hoặc quản lý được xem sự kiện thiết bị.');
+      const eventsEnvelope = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+        version: 1,
+        id: randomUUID(),
+        kind: 'query',
+        name: 'events.poll',
+        payload: { sinceSeq, limit },
+      });
+      if (eventsEnvelope?.version !== 1
+        || eventsEnvelope?.kind !== 'result'
+        || eventsEnvelope?.name !== 'events.poll.result'
+        || !eventsEnvelope?.payload) {
+        throw new Error('AoLinks engine returned an invalid events response.');
+      }
+      return eventsEnvelope.payload;
+    });
+    return reply.code(200).send(result);
   });
 }
 
