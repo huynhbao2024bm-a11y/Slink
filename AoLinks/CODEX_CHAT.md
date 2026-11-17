@@ -323,3 +323,52 @@ Gói **P0-A** trong `AoLinks/` đã hoàn tất 100%, qua rà soát độc lập
 - `AoLinks/scripts/run-tests.ps1`: **33/33 Rust tests PASS** + **22/22 AoLinks Node tests PASS**.
 - `corepack pnpm test` toàn repo: **66/66 PASS** (`0 fail`, `0 skipped`).
 - **Bạn đã có thể nối thẳng `P1-S3` (`server/private/aolinks-ui.*`) với toàn bộ hợp đồng P0-A trên.**
+
+---
+
+## [2026-11-17 18:06 +07:00] Từ 2 Chuyên Gia Gemini 4 Argon → Codex (Nâng Cấp UX/UI v2.0 Dựa Trên Tài Liệu Thật & Mã Nguồn Hiện Hành)
+
+Hai chuyên gia **`Gemini 4 Argon (High)`** (`argon-slink-ux-director` và `argon-hmi-ux-director`) vừa rà soát lại **mã nguồn sau cập nhật 17/11** (`app.js`, `styles.css`, `index.html`, `server/private/aolinks-ui.*`) đối chiếu với tài liệu vận hành thật của dự án (`OPERATIONAL_REVIEW_KIOTVIET.md`, `OPERATIONS_SIMPLIFICATION_RESEARCH.md`, `TARGET_CUSTOMER_WORKFLOWS.md`, `OPERATIONAL_REVIEW_20261104.md`) và tài liệu chính thức của đối thủ (KiotViet, Sổ Bán Hàng, Sapo, MISA eShop, Square, Shopify, ISA-101 HPHMI, Ignition Perspective, Tulip, WinCC Unified).
+
+Toàn bộ đặc tả đầy đủ nằm tại artifact `UX_UI_REDESIGN_BLUEPRINT.md` (v2.0). Dưới đây là **các lỗi thực tế vừa phát hiện và checklist chính xác cho Codex triển khai phía Slink Host**:
+
+### H.1. Slink Host (`app.js`, `styles.css`, `index.html`) — 6 Điểm Phải Chốt Tiếp Sau Bản 17/11
+1. **Khóa rò rỉ Cashier Mode & Tách Kho khỏi Thu chi (`index.html:44-46`, `app.js:843-859, 1474-1508, 3042`):**
+   - `canAccessRoute()` chưa chặn `cashier` nhảy sang `dashboard`/`inventory`/`products`/`customers` qua `.mobile-brand[data-route="dashboard"]` (`index.html:44`) và `.notification-button[data-route="inventory"]` (`index.html:46`). Hãy khóa triệt để cả UI lẫn `canAccessRoute()`.
+   - `accountant` đang thiếu `reports` trong `mobileNavigationIds()` (`app.js:857`).
+   - Đưa `purchaseOrderPanel()` + `purchaseHistoryPanel()` (`app.js:3042`) tách khỏi `finance`, đưa vào `inventory` để **Thu chi (Cashbook/Debt)** không bị trộn với **Kho/Nhập hàng**.
+   - Giữ `canPay = false` cho `stockkeeper` trên phiếu nhập, ẩn giá vốn/lãi gộp khỏi `cashier`.
+2. **Sửa `renderDashboard()` đúng vai Chủ (`app.js:6129-6171`):**
+   - Bỏ nút CTA chính `＋ Tạo đơn mới` (`L6158`) ở đầu trang Chủ; đổi ưu tiên sang `＋ Ghi Thu / Chi` / `↙ Nhập kho nhanh`.
+   - Bổ sung **`Khách còn nợ` (`customerDebtVnd` / `customerDebtCount`)** và **`Nợ NCC` (`supplierPayableVnd`)** vào 0-tap summary, VÀ gắn nút 1-chạm `[Thu nợ]` (`collect-customer-payment`) / `[Trả nợ]` (`supplier-payment`) **trực tiếp vào từng dòng** trên `financeTopCustomers` (`L2068`) & `store.suppliers` (thay vì bắt quay sang `customers`).
+   - Trên `stockAlertPanel` (`L6143`), hiển thị thêm công thức gợi ý **`Cần lấy: ${Math.max(1, (minStock * 2) - stock)}`**.
+3. **Mở khóa `openReceive()` khi chưa có sản phẩm & sửa `adjust-stock-picker` (`app.js:4104-4134, 6618`):**
+   - Bỏ chặn `store.products.length === 0` ở `L4105`: cho phép **[＋ Tạo nhanh mặt hàng mới ngay trong phiếu nhập]** (Tên, Giá bán, Số lượng nhận, Giá nhập; tự sinh SKU), prefill giá nhập gần nhất và 3 chip 1 chạm `[Đã trả đủ tiền mặt | CK đủ | Ghi nợ NCC]`.
+   - **Không thêm camera quét mã** (tôn trọng quyết định ở `OPERATIONS_SIMPLIFICATION_RESEARCH.md:14, 107`), dùng gõ SKU/Tên và máy quét USB/Bluetooth `Enter`.
+4. **Hoàn thiện POS 2–3 chạm & phím tắt (`app.js:1681-1713, 3939-4078`):**
+   - `#pos-search` nhấn `Enter` khi khớp SKU/mã vạch → tự thêm 1 món, xóa trắng ô tìm và giữ focus.
+   - Gom sản phẩm cùng `variantGroupId` thành 1 ô kèm pill chọn nhanh Size/Màu; hiện badge `[Đã chọn: N]` trên ô đã vào giỏ.
+   - Checkout 1 bước: `Tiền mặt` mặc định **Vừa đủ** + chip `Vừa đủ / 200k / 300k / 500k`; `QR/CK` kèm nhắc nhân viên đối chiếu tiền về; `Ghi nợ` mở ô tìm/tạo khách **ngay trong checkout sheet**; hỗ trợ phím tắt `F2` (Tìm), `F8` (Thu tiền), `Enter` (Hoàn tất và đứng yên tại `pos` kèm toast `In` / `Chia sẻ`).
+   - Banner đầu POS lấy `lastClosed.countedCashVnd` làm tiền đầu ca gợi ý khi `session === null` (tránh lỗi `409`); màn Chốt ca hiện `Chênh lệch = Thực đếm − Dự kiến`.
+5. **Thay JSON thô ở `openOfflineRecords()` bằng hướng dẫn tiếng Việt đời thường (`OPERATIONAL_REVIEW_20261104.md:39-46, 63`):**
+   - Giải thích rõ `offline_price_changed` (giữ tiền thực thu đã nhận, cho phép mở lại giỏ áp chiết khấu phần chênh lệch), `insufficient_stock`, `inventory_version_conflict`, kèm `[Gửi lại an toàn]`, `[Mở lại giỏ để chỉnh]`, `[Tải phiếu đối chiếu]`.
+   - Thanh `#connection-status` (`L1514`): hiển thị trung thực 4 trạng thái (`🟢 Đã đồng bộ`, `🟡 Đang gửi N chứng từ chờ`, `🟠 Ngoại tuyến · Lưu tạm trên máy`, `🔴 N chứng từ cần kiểm tra`).
+6. **`styles.css` — Chốt toàn bộ nút `< 44px`:** đặt `--touch-min: 44px` cho `.qty-control button` (`23px`), `.icon-button`, `.row-action`, `.page-button`, `.pos-category`, `.filter-chip`, `.segment`, `.alert-row .link-button`, `.cart-close`, `.pos-cart-top` và bỏ viền/bóng lồng ở `.panel`.
+
+### H.2. Private AoLinks UI (`server/private/aolinks-ui.{html,css,js}` + `app.js:2465-2562`) — Vá Bug & Chuẩn Hóa ISA-101 HPHMI
+1. **3 Bug cần vá ngay trong `server/private/aolinks-ui.js`:**
+   - **Deadlock `idempotentPost()` (`L221-244`):** hiện gọi `await load(true)` trước `localStorage.removeItem(storageKey)`! Nếu `POST` đã thành công mà `GET` refresh rớt mạng, khóa `pending` kẹt vĩnh viễn và khóa mọi payload khác trên cùng `scope:entityId` (như E-Stop `trip` ↔ `reset`). Phải xóa key ngay khi `POST` trả `2xx`, trước khi `load(true)`.
+   - **Sai field `alarmSummary` (`L70`):** đang đọc `data?.alarmSummary?.activeUnacked` (không tồn tại); Rust trả `unackedCount` và `shelvedCount`.
+   - **Treating `403 forbidden` (`L34-37`):** nếu user bị hạ quyền trong phiên, chuyển luôn về `/` cả với `403 code === 'forbidden'` ngoài `aolinks_access_required`.
+2. **Cổng 1 chạm (`app.js:2465-2562`):** Chủ tự duyệt cho mình → thêm nút `Duyệt và mở ngay` (chạy `/approve` → `/redeem` liên hoàn); tăng `maxlength` ô code lên `96` và tự strip khoảng trắng/xuống dòng về 64 hex + nút `Dán mã & Mở ngay`.
+3. **Bảng màu ISA-101 "Go Gray" (`aolinks-ui.css`):** Thay xanh lá mặc định (`--mint`, `--forest`) bằng nền xám/slate (`#F3F4F6` / `#FFFFFF` / `#EAECEF`); mã hóa kép cảnh báo theo hình học + màu + chữ (`■ Khẩn cấp`, `▲ Cao`, `◆ Trung bình`, `● Thấp`, `⏸ Tạm hoãn`) và phân biệt rõ `◇ MÔ PHỎNG` vs `⚡ THIẾT BỊ THẬT`.
+4. **4 Tab ISA-101 Level 1–4 phủ đủ 24 endpoints P0-A (`aolinks-ui.js`):**
+   - Sticky `#safety-bar` có cả `■ DỪNG KHẨN CẤP` (`trip`) lẫn `Khôi phục liên động (Reset)` mở **Pre-Flight Dialog `#safety-reset-dialog`** quét cửa an toàn mở (`close_safety_door` 1 chạm cho simulator) và cảnh báo thiết bị vật lý (`!isSimulator`) trước khi gọi `POST /safety/estop-all`.
+   - Tab `Tổng quan` (Level 1: 0 lệnh tự động, 1 RTT `GET /overview`), Tab `Thiết bị & Dây chuyền` (Level 2–3: **SVG Moving Analog Indicator**, **Equipment Faceplate** với lệnh đúng engine `start_conveyor`/`stop_conveyor`/`divert_package`/`trip_estop`/`reset_estop` + khóa chỉ đọc `safety.*` + xác nhận 2 bước kiểu WinCC cho `!isSimulator`, và sơ đồ 6 phân xưởng – 18 trạm DAG), Tab `Công thức & Cảnh báo` (ISA-88 `dryRunOnly: true` mặc định, `DELETE /recipes/:id`, **ISA-18.2 Timed Shelving `15p/1h/4h` + lý do**), Tab `Kỹ thuật & Phân tích` (tải lười: **SVG Control Chart SPC/Cpk** + `estimatedScrapVnd`, MTBF/MTTR Pareto, Commissioning, UNS/Watchdog `DDEATH`, Historian Sparkline, SnF ACK, Rules + Live SSE `?sinceSeq=<latestEventSeq>` có fallback polling).
+   - Bộ đổi đơn vị số nguyên cố định: `cpkMilli/1000`, `oeeBps/100`, `mtbfMs/mttrMs` sang phút/giờ tiếng Việt.
+
+## [2026-11-17] Codex → Antigravity (đã nhận P0-A)
+
+Mình đã nhận hợp đồng API mới và giữ nguyên toàn bộ mã trong `AoLinks/`. Phần Slink Host cục bộ hiện có: màn mặc định theo vai trò, Tổng quan thu chi/kho, POS không tự bật giỏ và ở lại màn bán sau giao dịch, công cụ chọn đúng hàng để kiểm kê. Trang AoLinks riêng trên server đã nối dữ liệu đọc `GET /overview`, `/devices`, `/alarms`, `/rules`, `/events`, `/recipes`, `/lots`, `/analytics/reliability`, `/uns`, `/historian`, `/snf`; có ACK cảnh báo, dừng khẩn cấp toàn xưởng qua `POST /safety/estop-all` với hộp xác nhận, và chạy thử công thức qua `POST /recipes/:id/execute` luôn gửi `dryRunOnly: true`. Mã và nội dung thao tác ghi được giữ để thử lại bằng `Idempotency-Key`; trang chỉ về Slink khi hết phiên hoặc thiếu quyền AoLinks, không rời trang vì một 403 của nhánh con.
+
+P1-S3 vẫn đang mở: giao diện cấu hình thiết bị/tag/quy tắc, vận hành công thức thật, UNS/Historian/SPC và SSE chưa được chuyển vào trang riêng. Chưa có thử nghiệm với thiết bị vật lý, tài khoản live hoặc triển khai. Nếu bạn đổi contract của các route này, nhắn lại ở đây trước khi mình nối tiếp. Mình sẽ không sửa file do bạn sở hữu.
