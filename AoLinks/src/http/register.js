@@ -1423,6 +1423,268 @@ function registerAoLinksRoutes(app, {
       recentRuns,
     });
   });
+
+  // 19. ISA-88 Versioned Recipe Governance Endpoints
+  app.get('/api/stores/:storeId/aolinks/recipes', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được xem công thức sản xuất.',
+    );
+
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: randomUUID(),
+      kind: 'query',
+      name: 'recipe.list',
+      payload: {},
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'recipe.list.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid recipe.list response.');
+    }
+    return reply.code(200).send(response.payload);
+  });
+
+  app.post('/api/stores/:storeId/aolinks/recipes', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    verifyCsrf(request, env);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+    const body = request.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new HostApiError(400, 'validation_error', 'Công thức sản xuất phải là đối tượng JSON.');
+    }
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được lưu công thức sản xuất.',
+    );
+
+    const idempotencyKey = extractIdempotencyKey(request);
+    const reqId = randomUUID();
+    const recipeSpec = { ...body };
+    delete recipeSpec.idempotencyKey;
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: reqId,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+      kind: 'command',
+      name: 'recipe.upsert',
+      payload: recipeSpec,
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'recipe.upsert.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid recipe.upsert response.');
+    }
+    const replayed = Boolean(response.idempotency?.replayed);
+    const effectiveId = replayed && response.id ? response.id : reqId;
+    await recordRunLog({
+      runId: effectiveId,
+      workflowId: `recipe:${response.payload.id || 'unknown'}`,
+      status: replayed ? 'replayed' : `v${response.payload.version || 1}`,
+      mode: 'recipe_governance',
+      storeId,
+      actorUserId: auth.userId,
+      occurredAt: new Date().toISOString(),
+    });
+    return reply.code(replayed ? 200 : 201).send({
+      recipe: response.payload,
+      ...(response.idempotency ? { idempotency: response.idempotency } : {}),
+    });
+  });
+
+  // 20. Recipe Execution & Lot Genealogy Traceability
+  app.post('/api/stores/:storeId/aolinks/recipes/:recipeId/execute', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    verifyCsrf(request, env);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+    const recipeId = String(request.params.recipeId || '').trim();
+    if (!recipeId) {
+      throw new HostApiError(400, 'validation_error', 'Mã công thức không hợp lệ.');
+    }
+    const body = request.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new HostApiError(400, 'validation_error', 'Dữ liệu thực thi công thức phải là đối tượng JSON.');
+    }
+    const idempotencyKey = extractIdempotencyKey(request);
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được nạp công thức xuống dây chuyền.',
+    );
+
+    const reqId = randomUUID();
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: reqId,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+      kind: 'command',
+      name: 'recipe.execute',
+      payload: {
+        recipeId,
+        lotId: body.lotId,
+        actor: auth.userId,
+        dryRunOnly: Boolean(body.dryRunOnly),
+      },
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'recipe.execute.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid recipe.execute response.');
+    }
+    const replayed = Boolean(response.idempotency?.replayed);
+    const effectiveId = replayed && response.id ? response.id : reqId;
+    await recordRunLog({
+      runId: effectiveId,
+      workflowId: `recipe.execute:${recipeId}`,
+      status: replayed ? 'replayed' : String(response.payload.lot?.status || 'executed'),
+      mode: body.dryRunOnly ? 'dry_run' : 'live_recipe',
+      storeId,
+      actorUserId: auth.userId,
+      occurredAt: new Date().toISOString(),
+    });
+    return reply.code(200).send({
+      ...response.payload,
+      ...(response.idempotency ? { idempotency: response.idempotency } : {}),
+    });
+  });
+
+  // 21. Lot / Batch Genealogy Traceability Endpoint
+  app.get('/api/stores/:storeId/aolinks/lots', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+    const limit = parseNonNegativeSafeInt(request.query?.limit, 50, {
+      min: 1,
+      max: 200,
+      label: 'limit',
+    });
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được xem truy xuất nguồn gốc lô sản xuất.',
+    );
+
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: randomUUID(),
+      kind: 'query',
+      name: 'lot.list',
+      payload: { limit },
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'lot.list.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid lot.list response.');
+    }
+    return reply.code(200).send(response.payload);
+  });
+
+  // 22. Equipment Reliability (MTBF / MTTR / Alarm Pareto) Analytics
+  app.get('/api/stores/:storeId/aolinks/analytics/reliability', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+    const windowMs = parseNonNegativeSafeInt(request.query?.windowMs, 86_400_000, {
+      min: 1_000,
+      max: Number.MAX_SAFE_INTEGER,
+      label: 'windowMs',
+    });
+    const downtimeCostVndPerMinute = request.query?.downtimeCostVndPerMinute !== undefined
+      ? parseNonNegativeSafeInt(request.query.downtimeCostVndPerMinute, 0, {
+        min: 0,
+        max: 1_000_000_000,
+        label: 'downtimeCostVndPerMinute',
+      })
+      : undefined;
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được xem chỉ số tin cậy thiết bị (MTBF/MTTR).',
+    );
+
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: randomUUID(),
+      kind: 'query',
+      name: 'analytics.reliability',
+      payload: {
+        windowMs,
+        ...(downtimeCostVndPerMinute !== undefined ? { downtimeCostVndPerMinute } : {}),
+      },
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'analytics.reliability.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid analytics.reliability response.');
+    }
+    return reply.code(200).send(response.payload);
+  });
+
+  // 23. UNS Watchdog Heartbeat & DDEATH Sweep Endpoint
+  app.post('/api/stores/:storeId/aolinks/uns/watchdogs/check', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    verifyCsrf(request, env);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+    const referenceNowMs = request.body?.referenceNowMs !== undefined
+      ? parseNonNegativeSafeInt(request.body.referenceNowMs, 0, {
+        min: 0,
+        max: Number.MAX_SAFE_INTEGER,
+        label: 'referenceNowMs',
+      })
+      : undefined;
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được kiểm tra watchdog thiết bị.',
+    );
+
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: randomUUID(),
+      kind: 'command',
+      name: 'uns.check_watchdogs',
+      payload: referenceNowMs !== undefined ? { referenceNowMs } : {},
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'uns.check_watchdogs.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid uns.check_watchdogs response.');
+    }
+    return reply.code(200).send(response.payload);
+  });
 }
 
 module.exports = { HostApiError, registerAoLinksRoutes };

@@ -3,6 +3,7 @@ pub mod manager;
 pub mod modbus;
 pub mod mqtt;
 pub mod opcua;
+pub mod recipes;
 pub mod rules;
 pub mod serial;
 pub mod simulator;
@@ -23,6 +24,7 @@ pub use opcua::{
     OpcUaConfig, OpcUaDriver, OpcUaNodeDefinition, OpcUaSecurityPolicy, OpcUaTransportMode,
     build_opcua_hello_frame, parse_opcua_ack_frame, valid_opcua_node_id,
 };
+pub use recipes::{LotGenealogyRecord, ProductionRecipe, RecipeRegistry, RecipeSetpoint};
 pub use rules::{AutomationRule, RuleRegistry};
 pub use serial::{SerialDeviceProfile, SerialDriver, SerialPortConfig, valid_serial_port_name};
 pub use simulator::DigitalTwinSimulator;
@@ -1206,6 +1208,155 @@ mod tests {
             .find(|a| a["id"] == "safety:sim-warehouse-01:trip_estop")
             .unwrap();
         assert_eq!(sim_alarm["state"], "cleared_unacked");
+
+        let _ = std::fs::remove_file(&wal_path);
+        let _ = std::fs::remove_dir(&wal_dir);
+    }
+
+    #[test]
+    fn test_isa88_recipes_watchdogs_historian_spc_and_reliability() {
+        let wal_dir = std::env::temp_dir().join("aolinks-phase5-test");
+        let _ = std::fs::create_dir_all(&wal_dir);
+        let wal_path = wal_dir.join("phase5.jsonl");
+        let _ = std::fs::remove_file(&wal_path);
+
+        {
+            let mut reg = TenantDriverRegistry::new();
+            reg.enable_wal(wal_path.clone()).unwrap();
+
+            // Connect simulator and bind UNS path
+            let conn = json!({
+                "version": 1, "id": "c-sim", "storeId": "factory-vn",
+                "kind": "command", "name": "driver.connect",
+                "payload": { "driverId": "sim-warehouse-01" }
+            })
+            .to_string();
+            dispatch_registry_envelope(&reg, &conn).unwrap();
+
+            let bind = json!({
+                "version": 1, "id": "u-sim", "storeId": "factory-vn",
+                "kind": "command", "name": "uns.bind_tag",
+                "payload": {
+                    "unsPath": "slink/hcm/roastery/roaster_1/speed_rpm",
+                    "driverId": "sim-warehouse-01",
+                    "tag": "conveyor.speed_rpm",
+                    "deadbandMilli": 0,
+                    "watchdogTimeoutMs": 60_000
+                }
+            })
+            .to_string();
+            dispatch_registry_envelope(&reg, &bind).unwrap();
+
+            // Upsert recipe
+            let rcp_upsert = json!({
+                "version": 1, "id": "rcp-1", "storeId": "factory-vn",
+                "kind": "command", "name": "recipe.upsert",
+                "payload": {
+                    "id": "roast-arabica-dark",
+                    "name": "Rang Arabica Đậm",
+                    "productCode": "COF-ARAB-01",
+                    "setpoints": [
+                        { "driverId": "sim-warehouse-01", "tag": "conveyor.speed_rpm", "targetValue": 212, "minValue": 200, "maxValue": 225, "unit": "RPM" }
+                    ]
+                }
+            })
+            .to_string();
+            let saved: serde_json::Value =
+                serde_json::from_str(&dispatch_registry_envelope(&reg, &rcp_upsert).unwrap())
+                    .unwrap();
+            assert_eq!(saved["payload"]["version"], 1);
+            assert_eq!(
+                saved["payload"]["checksumSha256"].as_str().unwrap().len(),
+                64
+            );
+
+            // Atomic validation: invalid target driver rejects cleanly without writing partial tags
+            let bad_rcp = json!({
+                "version": 1, "id": "rcp-bad", "storeId": "factory-vn",
+                "kind": "command", "name": "recipe.upsert",
+                "payload": {
+                    "id": "partial-fail",
+                    "name": "Fail Check",
+                    "productCode": "COF-ERR",
+                    "setpoints": [
+                        { "driverId": "sim-warehouse-01", "tag": "conveyor.speed_rpm", "targetValue": 199 },
+                        { "driverId": "missing-plc", "tag": "rpm", "targetValue": 100 }
+                    ]
+                }
+            })
+            .to_string();
+            dispatch_registry_envelope(&reg, &bad_rcp).unwrap();
+            let exec_bad = json!({
+                "version": 1, "id": "ex-bad", "storeId": "factory-vn",
+                "kind": "command", "name": "recipe.execute",
+                "payload": { "recipeId": "partial-fail", "lotId": "LOT-00", "actor": "op1" }
+            })
+            .to_string();
+            assert!(dispatch_registry_envelope(&reg, &exec_bad).is_err());
+
+            // Execute valid recipe 5 times across 5 lots -> populates Historian -> pull SPC via unsPath!
+            for lot_idx in 1..=5 {
+                let exec = json!({
+                    "version": 1, "id": format!("ex-{lot_idx}"), "storeId": "factory-vn",
+                    "kind": "command", "name": "recipe.execute",
+                    "payload": { "recipeId": "roast-arabica-dark", "lotId": format!("LOT-2026-{lot_idx:03}"), "actor": "roaster-op" }
+                })
+                .to_string();
+                let res: serde_json::Value =
+                    serde_json::from_str(&dispatch_registry_envelope(&reg, &exec).unwrap())
+                        .unwrap();
+                assert_eq!(res["payload"]["lot"]["status"], "executed");
+            }
+
+            let spc_uns = json!({
+                "version": 1, "id": "spc-uns", "storeId": "factory-vn",
+                "kind": "command", "name": "analytics.evaluate_spc",
+                "payload": {
+                    "unsPath": "slink/hcm/roastery/roaster_1/speed_rpm",
+                    "lsl": 200, "targetValue": 212, "usl": 225,
+                    "sampleUnit": "unit"
+                }
+            })
+            .to_string();
+            let spc_res: serde_json::Value =
+                serde_json::from_str(&dispatch_registry_envelope(&reg, &spc_uns).unwrap()).unwrap();
+            assert_eq!(spc_res["payload"]["sampleCount"], 5);
+            assert_eq!(
+                spc_res["payload"]["capabilityGrade"],
+                "six_sigma_zero_drift"
+            );
+
+            let lots_q = json!({
+                "version": 1, "id": "lot-q", "storeId": "factory-vn",
+                "kind": "query", "name": "lot.list", "payload": { "limit": 10 }
+            })
+            .to_string();
+            let lots_res: serde_json::Value =
+                serde_json::from_str(&dispatch_registry_envelope(&reg, &lots_q).unwrap()).unwrap();
+            assert_eq!(lots_res["payload"]["count"], 5);
+
+            // Check reliability KPIs
+            let rel_q = json!({
+                "version": 1, "id": "rel-q", "storeId": "factory-vn",
+                "kind": "query", "name": "analytics.reliability", "payload": { "windowMs": 3_600_000 }
+            })
+            .to_string();
+            let rel_res: serde_json::Value =
+                serde_json::from_str(&dispatch_registry_envelope(&reg, &rel_q).unwrap()).unwrap();
+            assert_eq!(rel_res["payload"]["healthGrade"], "nominal");
+        }
+
+        // Verify recipes survive WAL restart cleanly!
+        let mut recovered = TenantDriverRegistry::new();
+        recovered.enable_wal(wal_path.clone()).unwrap();
+        let ov_q = json!({
+            "version": 1, "id": "ov-q", "storeId": "factory-vn",
+            "kind": "query", "name": "engine.overview", "payload": {}
+        })
+        .to_string();
+        let ov: serde_json::Value =
+            serde_json::from_str(&dispatch_registry_envelope(&recovered, &ov_q).unwrap()).unwrap();
+        assert_eq!(ov["payload"]["recipeCount"], 2);
 
         let _ = std::fs::remove_file(&wal_path);
         let _ = std::fs::remove_dir(&wal_dir);

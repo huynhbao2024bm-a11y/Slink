@@ -170,21 +170,34 @@ impl OpcUaDriver {
     fn perform_live_hello_handshake(&self) -> Result<(), DriverError> {
         let timeout = Duration::from_millis(self.config.timeout_ms.clamp(100, 10_000));
         let addr_str = format!("{}:{}", self.config.host, self.config.port);
-        let sock_addr = addr_str
+        let resolved: Vec<std::net::SocketAddr> = addr_str
             .to_socket_addrs()
             .map_err(|e| DriverError::connection_failed(format!("OPC UA resolve failed: {e}")))?
-            .next()
-            .ok_or_else(|| DriverError::connection_failed("No resolved OPC UA socket address"))?;
-        if !self.config.allow_loopback && !crate::manager::is_allowed_resolved_ip(sock_addr.ip()) {
-            return Err(DriverError::invalid_parameter(format!(
-                "OPC UA resolved address {} violates SSRF network policy",
-                sock_addr.ip()
-            )));
+            .collect();
+        if resolved.is_empty() {
+            return Err(DriverError::connection_failed(
+                "No resolved OPC UA socket address",
+            ));
         }
+        if !self.config.allow_loopback {
+            for addr in &resolved {
+                if !crate::manager::is_allowed_resolved_ip(addr.ip()) {
+                    return Err(DriverError::invalid_parameter(format!(
+                        "OPC UA resolved address {} violates SSRF network policy",
+                        addr.ip()
+                    )));
+                }
+            }
+        }
+        let sock_addr = resolved[0];
         let mut stream = TcpStream::connect_timeout(&sock_addr, timeout)
             .map_err(|e| DriverError::connection_failed(format!("OPC UA connect failed: {e}")))?;
-        let _ = stream.set_read_timeout(Some(timeout));
-        let _ = stream.set_write_timeout(Some(timeout));
+        stream.set_read_timeout(Some(timeout)).map_err(|e| {
+            DriverError::connection_failed(format!("OPC UA read timeout config failed: {e}"))
+        })?;
+        stream.set_write_timeout(Some(timeout)).map_err(|e| {
+            DriverError::connection_failed(format!("OPC UA write timeout config failed: {e}"))
+        })?;
 
         let endpoint_url = format!("opc.tcp://{}:{}", self.config.host, self.config.port);
         let hel = build_opcua_hello_frame(&endpoint_url)?;
@@ -192,9 +205,16 @@ impl OpcUaDriver {
             .write_all(&hel)
             .map_err(|e| DriverError::connection_failed(format!("OPC UA HEL write failed: {e}")))?;
         let mut ack = [0_u8; 28];
-        stream
-            .read_exact(&mut ack)
-            .map_err(|e| DriverError::timeout(format!("OPC UA ACK read failed: {e}")))?;
+        stream.read_exact(&mut ack).map_err(|e| {
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            ) {
+                DriverError::timeout(format!("OPC UA ACK timed out: {e}"))
+            } else {
+                DriverError::connection_failed(format!("OPC UA ACK read failed: {e}"))
+            }
+        })?;
         let _ = parse_opcua_ack_frame(&ack)?;
         Ok(())
     }
@@ -249,6 +269,13 @@ impl DeviceDriver for OpcUaDriver {
         if !valid_tag_key(tag) {
             return Err(DriverError::invalid_parameter("Invalid OPC UA tag key"));
         }
+        if let TagValue::String(s) = value
+            && s.len() > 1024
+        {
+            return Err(DriverError::invalid_parameter(
+                "OPC UA string value exceeds 1024 bytes",
+            ));
+        }
         if let Some(def) = self.config.nodes.iter().find(|n| n.tag == tag) {
             if !def.writable {
                 return Err(DriverError::invalid_parameter(format!(
@@ -256,7 +283,7 @@ impl DeviceDriver for OpcUaDriver {
                     tag, def.node_id
                 )));
             }
-        } else if self.tag_cache.len() >= MAX_DYNAMIC_TAGS {
+        } else if !self.tag_cache.contains_key(tag) && self.tag_cache.len() >= MAX_DYNAMIC_TAGS {
             return Err(DriverError::invalid_parameter(
                 "OPC UA dynamic tag limit exceeded",
             ));

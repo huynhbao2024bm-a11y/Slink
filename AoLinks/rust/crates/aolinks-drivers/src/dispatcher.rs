@@ -1,7 +1,7 @@
 use crate::manager::{DriverManager, TenantDriverRegistry};
-use crate::types::TagValue;
+use crate::types::{DriverStatus, TagValue};
 use crate::wal::IdempotencyLedger;
-use aolinks_core::dispatch_parsed;
+use aolinks_core::{analytics, dispatch_parsed};
 use serde_json::{Value, json};
 
 const MAX_MESSAGE_BYTES: usize = 256 * 1024;
@@ -138,6 +138,9 @@ fn is_store_local_route(kind: &str, name: &str) -> bool {
                 | "historian.query"
                 | "alarm.list"
                 | "snf.peek"
+                | "recipe.list"
+                | "lot.list"
+                | "analytics.reliability"
         ) | (
             "command",
             "driver.register_profile"
@@ -148,12 +151,17 @@ fn is_store_local_route(kind: &str, name: &str) -> bool {
                 | "rule.upsert"
                 | "rule.delete"
                 | "uns.bind_tag"
+                | "uns.check_watchdogs"
                 | "historian.record"
                 | "alarm.raise"
                 | "alarm.acknowledge"
                 | "alarm.shelve"
                 | "alarm.clear"
                 | "snf.ack"
+                | "recipe.upsert"
+                | "recipe.execute"
+                | "analytics.evaluate_spc"
+                | "analytics.reliability"
         )
     )
 }
@@ -269,11 +277,26 @@ pub fn dispatch_registry_envelope(
     };
 
     if header.idempotency_key.is_some() || persist_payload {
+        let mut wal_payload_owned: Option<Value> = None;
+        if persist_payload
+            && header.name == "alarm.shelve"
+            && header.payload.get("shelvedUntilMs").is_none()
+            && let Ok(resp_val) = serde_json::from_str::<Value>(&response_json)
+            && let Some(until_ms) = resp_val
+                .get("payload")
+                .and_then(|p| p.get("shelvedUntilMs"))
+                .and_then(Value::as_u64)
+            && let Some(mut obj) = header.payload.as_object().cloned()
+        {
+            obj.insert("shelvedUntilMs".to_string(), json!(until_ms));
+            wal_payload_owned = Some(Value::Object(obj));
+        }
+        let wal_payload = wal_payload_owned.as_ref().unwrap_or(&header.payload);
         registry.commit_executed_command(
             &header.store_id,
             header.kind,
             header.name,
-            &header.payload,
+            wal_payload,
             header.idempotency_key.as_deref(),
             final_digest,
             &response_json,
@@ -374,7 +397,7 @@ fn dispatch_on_store_manager(
                     } else {
                         has_live_hardware = true;
                     }
-                    if format!("{status:?}") == "Connected" {
+                    if matches!(status, DriverStatus::Connected) {
                         connected_count += 1;
                     }
                     json!({
@@ -392,22 +415,9 @@ fn dispatch_on_store_manager(
                 (true, false) => "hardware",
                 _ => "simulated",
             };
-            let alarms_val = driver_manager.telemetry().list_alarms();
-            let active_alarms: Vec<Value> = alarms_val["alarms"]
-                .as_array()
-                .map(|arr| {
-                    arr.iter()
-                        .filter(|a| {
-                            matches!(
-                                a["state"].as_str(),
-                                Some("active_unacked" | "active_acked" | "cleared_unacked")
-                            )
-                        })
-                        .cloned()
-                        .collect()
-                })
-                .unwrap_or_default();
-            let snf_val = driver_manager.telemetry().peek_snf(1);
+            let (alarm_summary, active_alarms) =
+                driver_manager.telemetry().alarm_summary_and_active();
+            let snf_buffered_count = driver_manager.telemetry().snf_buffered_count();
             let safety_interlock = driver_manager.safety_interlock_error();
             Ok((
                 json!({
@@ -426,11 +436,13 @@ fn dispatch_on_store_manager(
                         "deviceCount": devices.len(),
                         "connectedCount": connected_count,
                         "devices": devices,
-                        "alarmSummary": alarms_val["summary"],
+                        "alarmSummary": alarm_summary,
                         "activeAlarms": active_alarms,
                         "ruleCount": driver_manager.list_rules().len(),
+                        "recipeCount": driver_manager.recipes().len(),
                         "unsBindingCount": driver_manager.telemetry().list_uns_bindings().len(),
-                        "snfBufferedCount": snf_val["bufferedCount"],
+                        "badQualityTagCount": driver_manager.telemetry().bad_quality_count(),
+                        "snfBufferedCount": snf_buffered_count,
                     },
                     "events": []
                 })
@@ -611,13 +623,37 @@ fn dispatch_on_store_manager(
             ))
         }
         ("query", "historian.query") => {
-            let uns_path = payload.get("unsPath").and_then(Value::as_str);
-            let since_seq = payload.get("sinceSeq").and_then(Value::as_u64).unwrap_or(0);
-            let limit = payload
-                .get("limit")
-                .and_then(Value::as_u64)
-                .unwrap_or(100)
-                .clamp(1, 500) as usize;
+            let uns_path = match payload.get("unsPath") {
+                None | Some(Value::Null) => None,
+                Some(v) => v
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        "invalid_parameter: unsPath must be a non-empty string".to_string()
+                    })
+                    .map(Some)?,
+            };
+            let since_seq = match payload.get("sinceSeq") {
+                None | Some(Value::Null) => 0_u64,
+                Some(v) => v.as_u64().ok_or_else(|| {
+                    "invalid_parameter: sinceSeq must be a non-negative integer".to_string()
+                })?,
+            };
+            let limit = match payload.get("limit") {
+                None | Some(Value::Null) => 100_usize,
+                Some(v) => {
+                    let n = v.as_u64().ok_or_else(|| {
+                        "invalid_parameter: limit must be an integer between 1 and 500".to_string()
+                    })?;
+                    if !(1..=500).contains(&n) {
+                        return Err(
+                            "invalid_parameter: limit must be between 1 and 500".to_string()
+                        );
+                    }
+                    n as usize
+                }
+            };
             let out = driver_manager
                 .telemetry()
                 .query_historian(uns_path, since_seq, limit);
@@ -627,6 +663,30 @@ fn dispatch_on_store_manager(
                     "id": id,
                     "kind": "result",
                     "name": "historian.query.result",
+                    "payload": out,
+                    "events": []
+                })
+                .to_string(),
+                false,
+            ))
+        }
+        ("command", "uns.check_watchdogs") => {
+            let ref_now_ms = match payload.get("referenceNowMs") {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(v.as_u64().ok_or_else(|| {
+                    "invalid_parameter: referenceNowMs must be a non-negative integer".to_string()
+                })?),
+            };
+            let out = driver_manager
+                .telemetry_mut()
+                .check_watchdogs(ref_now_ms)
+                .map_err(|e| format!("{}: {}", e.code, e.message))?;
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "uns.check_watchdogs.result",
                     "payload": out,
                     "events": []
                 })
@@ -702,13 +762,20 @@ fn dispatch_on_store_manager(
                 .get("actor")
                 .and_then(Value::as_str)
                 .unwrap_or("operator");
-            let duration_sec = payload
-                .get("durationSec")
-                .and_then(Value::as_u64)
-                .unwrap_or(900);
+            let duration_sec = match payload.get("durationSec") {
+                None | Some(Value::Null) => 900_u64,
+                Some(v) => v.as_u64().ok_or_else(|| {
+                    "invalid_parameter: durationSec must be a positive integer".to_string()
+                })?,
+            };
+            let explicit_until_ms = if record_history {
+                None
+            } else {
+                payload.get("shelvedUntilMs").and_then(Value::as_u64)
+            };
             let alarm = driver_manager
                 .telemetry_mut()
-                .shelve_alarm(alarm_id, actor, duration_sec)
+                .shelve_alarm_at(alarm_id, actor, duration_sec, explicit_until_ms)
                 .map_err(|e| format!("{}: {}", e.code, e.message))?;
             Ok((
                 json!({
@@ -746,11 +813,20 @@ fn dispatch_on_store_manager(
             ))
         }
         ("query", "snf.peek") => {
-            let limit = payload
-                .get("limit")
-                .and_then(Value::as_u64)
-                .unwrap_or(100)
-                .clamp(1, 200) as usize;
+            let limit = match payload.get("limit") {
+                None | Some(Value::Null) => 100_usize,
+                Some(v) => {
+                    let n = v.as_u64().ok_or_else(|| {
+                        "invalid_parameter: limit must be an integer between 1 and 200".to_string()
+                    })?;
+                    if !(1..=200).contains(&n) {
+                        return Err(
+                            "invalid_parameter: limit must be between 1 and 200".to_string()
+                        );
+                    }
+                    n as usize
+                }
+            };
             let out = driver_manager.telemetry().peek_snf(limit);
             Ok((
                 json!({
@@ -759,6 +835,204 @@ fn dispatch_on_store_manager(
                     "kind": "result",
                     "name": "snf.peek.result",
                     "payload": out,
+                    "events": []
+                })
+                .to_string(),
+                false,
+            ))
+        }
+        ("query", "recipe.list") => {
+            let recipes = driver_manager.recipes().list_recipes();
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "recipe.list.result",
+                    "payload": { "recipes": recipes, "count": recipes.len() },
+                    "events": []
+                })
+                .to_string(),
+                false,
+            ))
+        }
+        ("command", "recipe.upsert") => {
+            let saved = driver_manager
+                .recipes_mut()
+                .upsert_recipe(payload)
+                .map_err(|e| format!("{}: {}", e.code, e.message))?;
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "recipe.upsert.result",
+                    "payload": saved,
+                    "events": []
+                })
+                .to_string(),
+                true,
+            ))
+        }
+        ("command", "recipe.execute") => {
+            let recipe_id = payload
+                .get("recipeId")
+                .or_else(|| payload.get("id"))
+                .and_then(Value::as_str)
+                .ok_or_else(|| "invalid_message: Missing recipeId".to_string())?;
+            let lot_id = payload
+                .get("lotId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "invalid_message: Missing lotId".to_string())?;
+            let actor = payload
+                .get("actor")
+                .and_then(Value::as_str)
+                .unwrap_or("operator");
+            let dry_run_only = payload
+                .get("dryRunOnly")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let out = driver_manager
+                .execute_recipe(recipe_id, lot_id, actor, dry_run_only)
+                .map_err(|e| format!("{}: {}", e.code, e.message))?;
+            let events = if dry_run_only {
+                Vec::new()
+            } else {
+                driver_manager.poll_all_events_internal(record_history)
+            };
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "recipe.execute.result",
+                    "payload": out,
+                    "events": events
+                })
+                .to_string(),
+                false,
+            ))
+        }
+        ("query", "lot.list") => {
+            let limit = match payload.get("limit") {
+                None | Some(Value::Null) => 50_usize,
+                Some(v) => {
+                    let n = v.as_u64().ok_or_else(|| {
+                        "invalid_parameter: limit must be an integer between 1 and 200".to_string()
+                    })?;
+                    if !(1..=200).contains(&n) {
+                        return Err(
+                            "invalid_parameter: limit must be between 1 and 200".to_string()
+                        );
+                    }
+                    n as usize
+                }
+            };
+            let lots = driver_manager.recipes().list_lots(limit);
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "lot.list.result",
+                    "payload": { "lots": lots, "count": lots.len() },
+                    "events": []
+                })
+                .to_string(),
+                false,
+            ))
+        }
+        ("command", "analytics.evaluate_spc") => {
+            let mut effective_payload = payload.clone();
+            if effective_payload.get("samples").is_none()
+                && let Some(uns_path) = effective_payload
+                    .get("unsPath")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            {
+                let limit = match effective_payload.get("limit") {
+                    None | Some(Value::Null) => 100_usize,
+                    Some(v) => {
+                        let n = v.as_u64().ok_or_else(|| {
+                            "invalid_parameter: limit must be an integer between 1 and 500"
+                                .to_string()
+                        })?;
+                        if !(1..=500).contains(&n) {
+                            return Err(
+                                "invalid_parameter: limit must be between 1 and 500".to_string()
+                            );
+                        }
+                        n as usize
+                    }
+                };
+                let sample_unit = effective_payload
+                    .get("sampleUnit")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("unit");
+                if !matches!(sample_unit, "unit" | "milli") {
+                    return Err(
+                        "invalid_parameter: sampleUnit must be 'unit' or 'milli'".to_string()
+                    );
+                }
+                let pulled = driver_manager
+                    .telemetry()
+                    .historian_samples_for_spc(&uns_path, limit, sample_unit)
+                    .map_err(|e| format!("{}: {}", e.code, e.message))?;
+                if let Some(obj) = effective_payload.as_object_mut() {
+                    obj.insert("samples".to_string(), json!(pulled));
+                    if !obj.contains_key("metricName") {
+                        let metric = uns_path.trim().rsplit('/').next().unwrap_or("uns_metric");
+                        obj.insert("metricName".to_string(), json!(metric));
+                    }
+                }
+            }
+            let evaluated = analytics::evaluate_spc_and_predictive_drift(&effective_payload)
+                .map_err(|e| format!("{}: {}", e.code, e.message))?;
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "analytics.evaluate_spc.result",
+                    "payload": evaluated,
+                    "events": [{
+                        "version": 1,
+                        "id": format!("{id}.completed"),
+                        "kind": "event",
+                        "name": "analytics.evaluate_spc.completed",
+                        "payload": {
+                            "metricName": evaluated["metricName"],
+                            "healthStatus": evaluated["healthStatus"],
+                            "capabilityGrade": evaluated["capabilityGrade"],
+                        },
+                    }]
+                })
+                .to_string(),
+                false,
+            ))
+        }
+        ("query" | "command", "analytics.reliability") => {
+            let mut input = json!({
+                "alarms": driver_manager.telemetry().all_alarms(),
+                "safetyInterlockActive": driver_manager.safety_interlock_error().is_some(),
+            });
+            if let (Some(dst), Some(src)) = (input.as_object_mut(), payload.as_object()) {
+                for key in ["windowMs", "downtimeCostVndPerMinute"] {
+                    if let Some(v) = src.get(key) {
+                        dst.insert(key.to_string(), v.clone());
+                    }
+                }
+            }
+            let report = analytics::evaluate_reliability_kpis(&input)
+                .map_err(|e| format!("{}: {}", e.code, e.message))?;
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "analytics.reliability.result",
+                    "payload": report,
                     "events": []
                 })
                 .to_string(),

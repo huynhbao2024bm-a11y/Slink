@@ -329,6 +329,176 @@ pub fn evaluate_spc_and_predictive_drift(payload: &Value) -> Result<Value, Dispa
     }))
 }
 
+/// Evaluates industrial MTBF, MTTR, ACK latency, and top recurring alarm Pareto using
+/// deterministic integer arithmetic (zero floats).
+pub fn evaluate_reliability_kpis(payload: &Value) -> Result<Value, DispatchError> {
+    let obj = payload.as_object().ok_or_else(|| {
+        DispatchError::new(
+            "invalid_message",
+            "Payload reliability phải là JSON object.",
+        )
+    })?;
+    let alarms = obj
+        .get("alarms")
+        .and_then(Value::as_array)
+        .ok_or_else(|| DispatchError::new("invalid_parameter", "Thiếu danh sách alarms."))?;
+    if alarms.len() > 2_000 {
+        return Err(DispatchError::new(
+            "invalid_parameter",
+            "Số lượng alarms vượt giới hạn 2000.",
+        ));
+    }
+
+    let window_ms: u64 = match obj.get("windowMs") {
+        None | Some(Value::Null) => 86_400_000,
+        Some(v) => v.as_u64().filter(|&w| w > 0).ok_or_else(|| {
+            DispatchError::new("invalid_parameter", "windowMs phải là số nguyên > 0.")
+        })?,
+    };
+    let downtime_rate_vnd: Option<i128> = match obj.get("downtimeCostVndPerMinute") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let rate = v
+                .as_i64()
+                .filter(|&r| (0..=1_000_000_000).contains(&r))
+                .ok_or_else(|| {
+                    DispatchError::new(
+                        "invalid_parameter",
+                        "downtimeCostVndPerMinute phải trong 0..=1_000_000_000.",
+                    )
+                })?;
+            Some(i128::from(rate))
+        }
+    };
+    let safety_interlock_active = obj
+        .get("safetyInterlockActive")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    let mut total_alarms: u64 = 0;
+    let mut active_alarms: u64 = 0;
+    let mut unacked_alarms: u64 = 0;
+    let mut critical_active_alarms: u64 = 0;
+    let mut shelved_alarms: u64 = 0;
+    let mut failure_events: u64 = 0;
+    let mut resolved_durations: u128 = 0;
+    let mut resolved_count: u128 = 0;
+    let mut ack_durations: u128 = 0;
+    let mut ack_count: u128 = 0;
+    let mut total_downtime_ms: u128 = 0;
+    let mut by_source: std::collections::BTreeMap<String, (u64, u64)> =
+        std::collections::BTreeMap::new();
+
+    for item in alarms {
+        let Some(alarm) = item.as_object() else {
+            return Err(DispatchError::new(
+                "invalid_parameter",
+                "Mỗi phần tử alarm phải là JSON object.",
+            ));
+        };
+        total_alarms += 1;
+        let state = alarm.get("state").and_then(Value::as_str).unwrap_or("");
+        let priority = alarm.get("priority").and_then(Value::as_str).unwrap_or("");
+        let source = alarm
+            .get("source")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
+        let raised_at = alarm.get("raisedAtMs").and_then(Value::as_u64).unwrap_or(0);
+        let updated_at = alarm
+            .get("updatedAtMs")
+            .and_then(Value::as_u64)
+            .unwrap_or(raised_at);
+        let duration_ms = updated_at.saturating_sub(raised_at);
+
+        let is_active = matches!(state, "active_unacked" | "active_acked");
+        let is_cleared = matches!(state, "cleared_unacked" | "cleared_acked");
+        if is_active {
+            active_alarms += 1;
+            if priority == "critical" {
+                critical_active_alarms += 1;
+            }
+        }
+        if matches!(state, "active_unacked" | "cleared_unacked") {
+            unacked_alarms += 1;
+        }
+        if state == "shelved" {
+            shelved_alarms += 1;
+        }
+        if matches!(priority, "critical" | "high") {
+            failure_events += 1;
+            total_downtime_ms = total_downtime_ms.saturating_add(u128::from(duration_ms));
+        }
+        if alarm.get("ackedBy").and_then(Value::as_str).is_some() {
+            ack_durations = ack_durations.saturating_add(u128::from(duration_ms));
+            ack_count += 1;
+        }
+        if is_cleared {
+            resolved_durations = resolved_durations.saturating_add(u128::from(duration_ms));
+            resolved_count += 1;
+        }
+
+        let entry = by_source.entry(source.to_string()).or_insert((0, 0));
+        entry.0 += 1;
+        if priority == "critical" {
+            entry.1 += 1;
+        }
+    }
+
+    let mttr_ms: Option<u64> = resolved_durations
+        .checked_div(resolved_count)
+        .and_then(|v| u64::try_from(v).ok());
+    let mean_ack_ms: Option<u64> = ack_durations
+        .checked_div(ack_count)
+        .and_then(|v| u64::try_from(v).ok());
+    let mtbf_ms: u64 = window_ms.checked_div(failure_events).unwrap_or(window_ms);
+
+    let mut pareto: Vec<(String, u64, u64)> = by_source
+        .into_iter()
+        .map(|(src, (count, crit))| (src, count, crit))
+        .collect();
+    pareto.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let pareto_json: Vec<Value> = pareto
+        .into_iter()
+        .take(5)
+        .map(|(source, alarm_count, critical_count)| {
+            json!({
+                "source": source,
+                "alarmCount": alarm_count,
+                "criticalCount": critical_count,
+            })
+        })
+        .collect();
+
+    let estimated_downtime_vnd = downtime_rate_vnd.map(|rate_per_min| {
+        let mins = i128::try_from(total_downtime_ms / 60_000).unwrap_or(0);
+        mins.saturating_mul(rate_per_min)
+    });
+    let health_grade = if safety_interlock_active || critical_active_alarms > 0 {
+        "critical_interlock"
+    } else if unacked_alarms > 0 || active_alarms > 0 {
+        "attention_required"
+    } else {
+        "nominal"
+    };
+
+    Ok(json!({
+        "windowMs": window_ms,
+        "totalAlarms": total_alarms,
+        "activeAlarms": active_alarms,
+        "unackedAlarms": unacked_alarms,
+        "criticalActiveAlarms": critical_active_alarms,
+        "shelvedAlarms": shelved_alarms,
+        "failureEvents": failure_events,
+        "mtbfMs": mtbf_ms,
+        "mttrMs": mttr_ms,
+        "meanAckMs": mean_ack_ms,
+        "totalFailureDowntimeMs": u64::try_from(total_downtime_ms).unwrap_or(u64::MAX),
+        "estimatedDowntimeVnd": estimated_downtime_vnd,
+        "paretoBySource": pareto_json,
+        "healthGrade": health_grade,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,5 +586,42 @@ mod tests {
         assert_eq!(on_usl_boundary["sigmaMilli"], 0);
         assert_eq!(on_usl_boundary["cpkMilli"], 0);
         assert_eq!(on_usl_boundary["capabilityGrade"], "incapable");
+    }
+
+    #[test]
+    fn reliability_kpis_computes_mtbf_mttr_pareto_and_downtime_cost() {
+        let out = evaluate_reliability_kpis(&json!({
+            "windowMs": 3_600_000,
+            "downtimeCostVndPerMinute": 50_000,
+            "safetyInterlockActive": false,
+            "alarms": [
+                {
+                    "id": "a1", "source": "plc-press-01", "priority": "critical",
+                    "state": "cleared_acked", "raisedAtMs": 1_000, "updatedAtMs": 121_000, "ackedBy": "op1"
+                },
+                {
+                    "id": "a2", "source": "plc-press-01", "priority": "high",
+                    "state": "active_unacked", "raisedAtMs": 200_000, "updatedAtMs": 260_000
+                },
+                {
+                    "id": "a3", "source": "scale-02", "priority": "low",
+                    "state": "cleared_acked", "raisedAtMs": 300_000, "updatedAtMs": 310_000, "ackedBy": "op2"
+                }
+            ]
+        }))
+        .unwrap();
+
+        assert_eq!(out["totalAlarms"], 3);
+        assert_eq!(out["activeAlarms"], 1);
+        assert_eq!(out["unackedAlarms"], 1);
+        assert_eq!(out["failureEvents"], 2);
+        assert_eq!(out["mtbfMs"], 1_800_000);
+        assert_eq!(out["mttrMs"], 65_000);
+        assert_eq!(out["meanAckMs"], 65_000);
+        assert_eq!(out["totalFailureDowntimeMs"], 180_000);
+        assert_eq!(out["estimatedDowntimeVnd"], 150_000);
+        assert_eq!(out["paretoBySource"][0]["source"], "plc-press-01");
+        assert_eq!(out["paretoBySource"][0]["alarmCount"], 2);
+        assert_eq!(out["healthGrade"], "attention_required");
     }
 }

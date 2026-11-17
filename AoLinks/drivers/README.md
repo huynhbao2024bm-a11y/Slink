@@ -58,6 +58,10 @@ pub trait DeviceDriver: Send + Sync {
   * Barcode scanner feed
   * Hardware E-Stop and door interlock safety simulation.
 
+### E. Industrial OPC UA TCP (`opcua.rs`), ISA-95 UNS & ISA-88 Recipes (`uns_historian.rs`, `recipes.rs`)
+* **Protocol:** OPC UA Binary `HELF`/`ACKF` handshake (`opc.tcp`), NodeId allowlists (`ns=<u16>;s=<id>` / `i=<u32>`), SSRF resolved-IP checks, read-only `safety.*` protection.
+* **SCADA & MES Services:** ISA-95 UNS (`DBIRTH`/`DDEATH`), Report-by-Exception (RBE) deadband Tag Historian, Store-and-Forward (SnF) outbox, ISA-18.2 Alarm lifecycle & Watchdog comm-loss sweep, and versioned ISA-88 Recipe + Lot Genealogy execution persisted in WAL.
+
 ---
 
 ## 3. Physical Device Connection & Flashing Checklist

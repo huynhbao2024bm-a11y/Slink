@@ -481,6 +481,10 @@ pub fn dispatch_parsed(message: &Value) -> DispatchResult<String> {
                 vec![output_event],
             )
         }
+        ("query" | "command", "analytics.reliability") => {
+            let report = analytics::evaluate_reliability_kpis(payload)?;
+            ("analytics.reliability.result", report, vec![])
+        }
         ("command" | "query", _) => {
             return Err(DispatchError::invalid(
                 "Lệnh hoặc truy vấn AoLinks không được hỗ trợ.",

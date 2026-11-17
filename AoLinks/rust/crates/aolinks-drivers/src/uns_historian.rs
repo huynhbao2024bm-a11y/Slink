@@ -7,6 +7,16 @@ pub const MAX_UNS_BINDINGS: usize = 256;
 pub const MAX_HISTORIAN_SAMPLES: usize = 4_096;
 pub const MAX_SNF_RECORDS: usize = 2_048;
 pub const MAX_ALARMS: usize = 256;
+pub const MAX_ALARM_ID_LEN: usize = 120;
+
+fn default_quality_good() -> String {
+    "good".to_string()
+}
+
+pub fn comm_loss_alarm_id(uns_path: &str) -> String {
+    let hex = crate::wal::sha256_hex(uns_path.as_bytes());
+    format!("comm_loss:{}", &hex[..16])
+}
 
 /// Validates ISA-95 Unified Namespace paths such as `factory/site_1/area/line_1/station_a/temp_c`.
 pub fn valid_uns_path(path: &str) -> bool {
@@ -34,7 +44,7 @@ pub fn tag_value_to_milli(val: &TagValue) -> Option<i64> {
         TagValue::Int(i) => i.checked_mul(1_000),
         TagValue::Float(f) if f.is_finite() => {
             let scaled = (*f) * 1_000.0;
-            if scaled >= (i64::MIN as f64) && scaled <= (i64::MAX as f64) {
+            if scaled >= (i64::MIN as f64) && scaled < (i64::MAX as f64) {
                 Some(scaled.round() as i64)
             } else {
                 None
@@ -53,6 +63,12 @@ pub struct UnsNodeBinding {
     pub deadband_milli: i64,
     pub birth_status: String,
     pub birth_timestamp_ms: u64,
+    #[serde(default = "default_quality_good")]
+    pub last_quality: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_updated_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watchdog_timeout_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_value_milli: Option<i64>,
     pub suppressed_rbe_count: u64,
@@ -130,6 +146,8 @@ pub struct IndustrialAlarm {
     pub shelved_by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shelved_until_ms: Option<u64>,
+    #[serde(skip)]
+    updated_order: u64,
 }
 
 /// Manages ISA-95 UNS bindings, RBE Deadband Historian, Store-and-Forward buffer, and ISA-18.2 alarms.
@@ -144,6 +162,7 @@ pub struct TelemetryPlatform {
     snf_acked_count: u64,
     snf_dropped_oldest_count: u64,
     alarms: BTreeMap<String, IndustrialAlarm>,
+    next_alarm_order: u64,
 }
 
 impl TelemetryPlatform {
@@ -205,6 +224,21 @@ impl TelemetryPlatform {
             }
         };
 
+        let watchdog_timeout_ms = match obj.get("watchdogTimeoutMs") {
+            None | Some(Value::Null) => None,
+            Some(v) => {
+                let w = v.as_u64().ok_or_else(|| {
+                    DriverError::invalid_parameter("watchdogTimeoutMs must be an integer")
+                })?;
+                if !(1_000..=86_400_000).contains(&w) {
+                    return Err(DriverError::invalid_parameter(
+                        "watchdogTimeoutMs must be within 1000..=86400000",
+                    ));
+                }
+                Some(w)
+            }
+        };
+
         if let Some(prev) = self.bindings_by_path.get(uns_path) {
             self.driver_tag_index
                 .remove(&(prev.driver_id.clone(), prev.tag.clone()));
@@ -216,13 +250,17 @@ impl TelemetryPlatform {
         {
             self.bindings_by_path.remove(&prev_path);
         }
+        let ts = now_ms();
         let binding = UnsNodeBinding {
             uns_path: uns_path.to_string(),
             driver_id: driver_id.to_string(),
             tag: tag.to_string(),
             deadband_milli,
             birth_status: "DBIRTH".to_string(),
-            birth_timestamp_ms: now_ms(),
+            birth_timestamp_ms: ts,
+            last_quality: default_quality_good(),
+            last_updated_ms: Some(ts),
+            watchdog_timeout_ms,
             last_value_milli: None,
             suppressed_rbe_count: 0,
             published_count: 0,
@@ -321,17 +359,37 @@ impl TelemetryPlatform {
         quality: &str,
         enqueue_snf: bool,
     ) -> (bool, Option<HistorianSample>) {
-        if let Some(binding) = self.bindings_by_path.get_mut(uns_path)
-            && let Some(prev) = binding.last_value_milli
-            && binding.deadband_milli > 0
-            && (i128::from(value_milli) - i128::from(prev)).abs()
-                < i128::from(binding.deadband_milli)
-        {
-            binding.suppressed_rbe_count = binding.suppressed_rbe_count.saturating_add(1);
+        let ts = now_ms();
+        let rbe_suppressed = if let Some(binding) = self.bindings_by_path.get_mut(uns_path) {
+            binding.last_updated_ms = Some(ts);
+            binding.last_quality = quality.to_string();
+            if quality == "good" {
+                binding.birth_status = "DBIRTH".to_string();
+            } else if quality == "bad_comm_loss" {
+                binding.birth_status = "DDEATH".to_string();
+            }
+            if let Some(prev) = binding.last_value_milli
+                && binding.deadband_milli > 0
+                && quality == "good"
+                && (i128::from(value_milli) - i128::from(prev)).abs()
+                    < i128::from(binding.deadband_milli)
+            {
+                binding.suppressed_rbe_count = binding.suppressed_rbe_count.saturating_add(1);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+
+        if quality == "good" {
+            let _ = self.clear_alarm(&comm_loss_alarm_id(uns_path));
+        }
+        if rbe_suppressed {
             return (false, None);
         }
 
-        let ts = now_ms();
         self.next_historian_seq = self.next_historian_seq.saturating_add(1);
         let sample = HistorianSample {
             seq: self.next_historian_seq,
@@ -371,10 +429,11 @@ impl TelemetryPlatform {
 
     pub fn query_historian(&self, uns_path: Option<&str>, since_seq: u64, limit: usize) -> Value {
         let capped = limit.clamp(1, 500);
+        let trimmed_path = uns_path.map(str::trim).filter(|s| !s.is_empty());
         let samples: Vec<HistorianSample> = self
             .historian
             .iter()
-            .filter(|s| s.seq > since_seq && uns_path.is_none_or(|p| s.uns_path == p))
+            .filter(|s| s.seq > since_seq && trimmed_path.is_none_or(|p| s.uns_path == p))
             .take(capped)
             .cloned()
             .collect();
@@ -383,6 +442,108 @@ impl TelemetryPlatform {
             "count": samples.len(),
             "samples": samples,
         })
+    }
+
+    pub fn historian_samples_for_spc(
+        &self,
+        uns_path: &str,
+        limit: usize,
+        sample_unit: &str,
+    ) -> Result<Vec<i64>, DriverError> {
+        let trimmed = uns_path.trim();
+        if !valid_uns_path(trimmed) {
+            return Err(DriverError::invalid_parameter("Invalid unsPath"));
+        }
+        let capped = limit.clamp(1, 500);
+        let mut collected: Vec<i64> = self
+            .historian
+            .iter()
+            .rev()
+            .filter(|s| s.uns_path == trimmed && s.quality == "good")
+            .take(capped)
+            .map(|s| {
+                if sample_unit == "milli" {
+                    s.value_milli
+                } else {
+                    s.value_milli / 1_000
+                }
+            })
+            .collect();
+        collected.reverse();
+        if collected.is_empty() {
+            return Err(DriverError::new(
+                "tag_not_found",
+                format!("No good historian samples found for unsPath '{trimmed}'"),
+            ));
+        }
+        Ok(collected)
+    }
+
+    pub fn bad_quality_count(&self) -> usize {
+        self.bindings_by_path
+            .values()
+            .filter(|b| b.last_quality != "good")
+            .count()
+    }
+
+    pub fn snf_buffered_count(&self) -> usize {
+        self.snf_outbox.len()
+    }
+
+    pub fn check_watchdogs(&mut self, reference_now_ms: Option<u64>) -> Result<Value, DriverError> {
+        let now = reference_now_ms.unwrap_or_else(now_ms);
+        let mut tripped: Vec<Value> = Vec::new();
+        let mut stale_paths: Vec<(String, String, u64, u64)> = Vec::new();
+
+        for binding in self.bindings_by_path.values() {
+            let Some(timeout) = binding.watchdog_timeout_ms else {
+                continue;
+            };
+            let last_ts = binding
+                .last_updated_ms
+                .unwrap_or(binding.birth_timestamp_ms);
+            let elapsed = now.saturating_sub(last_ts);
+            if elapsed > timeout {
+                stale_paths.push((
+                    binding.uns_path.clone(),
+                    binding.driver_id.clone(),
+                    elapsed,
+                    timeout,
+                ));
+            }
+        }
+
+        for (uns_path, driver_id, elapsed, timeout) in stale_paths {
+            let alarm_id = comm_loss_alarm_id(&uns_path);
+            let alarm = self.raise_alarm(&json!({
+                "id": alarm_id,
+                "source": driver_id,
+                "title": format!("Mất tín hiệu watchdog UNS: {uns_path}"),
+                "priority": "high",
+                "details": {
+                    "unsPath": uns_path,
+                    "elapsedMs": elapsed,
+                    "watchdogTimeoutMs": timeout,
+                }
+            }))?;
+            if let Some(binding) = self.bindings_by_path.get_mut(&uns_path) {
+                binding.birth_status = "DDEATH".to_string();
+                binding.last_quality = "bad_comm_loss".to_string();
+            }
+            tripped.push(json!({
+                "unsPath": uns_path,
+                "driverId": driver_id,
+                "birthStatus": "DDEATH",
+                "quality": "bad_comm_loss",
+                "alarmId": alarm.id,
+            }));
+        }
+
+        Ok(json!({
+            "checkedAtMs": now,
+            "trippedCount": tripped.len(),
+            "tripped": tripped,
+        }))
     }
 
     pub fn enqueue_snf_record(&mut self, topic: String, payload: Value, captured_at_ms: u64) {
@@ -438,16 +599,36 @@ impl TelemetryPlatform {
             .get("id")
             .and_then(Value::as_str)
             .map(str::trim)
-            .filter(|s| !s.is_empty() && s.len() <= 80)
-            .ok_or_else(|| DriverError::invalid_parameter("Missing alarm id"))?;
+            .filter(|s| !s.is_empty() && s.len() <= MAX_ALARM_ID_LEN)
+            .ok_or_else(|| DriverError::invalid_parameter("Missing or oversized alarm id"))?;
+        let priority = match obj.get("priority").and_then(Value::as_str) {
+            Some(p) => AlarmPriority::parse(p)?,
+            None => AlarmPriority::High,
+        };
         if !self.alarms.contains_key(id) && self.alarms.len() >= MAX_ALARMS {
-            // Evict oldest ClearedAcked entry before rejecting
             if let Some(evict_id) = self
                 .alarms
                 .iter()
                 .filter(|(_, a)| a.state == AlarmState::ClearedAcked)
-                .min_by_key(|(_, a)| a.updated_at_ms)
+                .min_by_key(|(_, a)| (a.updated_at_ms, a.updated_order))
                 .map(|(k, _)| k.clone())
+            {
+                self.alarms.remove(&evict_id);
+            } else if priority == AlarmPriority::Critical
+                && let Some(evict_id) = self
+                    .alarms
+                    .iter()
+                    .filter(|(_, a)| a.priority != AlarmPriority::Critical)
+                    .min_by_key(|(_, a)| {
+                        let prio_rank = match a.priority {
+                            AlarmPriority::Low => 0_u8,
+                            AlarmPriority::Medium => 1,
+                            AlarmPriority::High => 2,
+                            AlarmPriority::Critical => 3,
+                        };
+                        (prio_rank, a.updated_at_ms, a.updated_order)
+                    })
+                    .map(|(k, _)| k.clone())
             {
                 self.alarms.remove(&evict_id);
             } else {
@@ -468,12 +649,15 @@ impl TelemetryPlatform {
             .map(str::trim)
             .filter(|s| !s.is_empty() && s.len() <= 160)
             .ok_or_else(|| DriverError::invalid_parameter("Missing alarm title"))?;
-        let priority = match obj.get("priority").and_then(Value::as_str) {
-            Some(p) => AlarmPriority::parse(p)?,
-            None => AlarmPriority::High,
-        };
         let details = obj.get("details").cloned().unwrap_or_else(|| json!({}));
+        if serde_json::to_string(&details).is_ok_and(|s| s.len() > 4_096) {
+            return Err(DriverError::invalid_parameter(
+                "Alarm details payload exceeds 4096 bytes",
+            ));
+        }
         let ts = now_ms();
+        self.next_alarm_order = self.next_alarm_order.saturating_add(1);
+        let order = self.next_alarm_order;
 
         let alarm = if let Some(existing) = self.alarms.get_mut(id) {
             if existing.state == AlarmState::Shelved {
@@ -491,6 +675,7 @@ impl TelemetryPlatform {
             existing.title = title.to_string();
             existing.details = details;
             existing.updated_at_ms = ts;
+            existing.updated_order = order;
             existing.clone()
         } else {
             let entry = IndustrialAlarm {
@@ -505,6 +690,7 @@ impl TelemetryPlatform {
                 acked_by: None,
                 shelved_by: None,
                 shelved_until_ms: None,
+                updated_order: order,
             };
             self.alarms.insert(entry.id.clone(), entry.clone());
             entry
@@ -517,12 +703,21 @@ impl TelemetryPlatform {
         alarm_id: &str,
         actor: &str,
     ) -> Result<IndustrialAlarm, DriverError> {
+        let trimmed_actor = actor.trim();
+        if trimmed_actor.is_empty() || trimmed_actor.len() > 80 {
+            return Err(DriverError::invalid_parameter(
+                "Alarm actor must be 1..=80 characters",
+            ));
+        }
+        self.next_alarm_order = self.next_alarm_order.saturating_add(1);
+        let order = self.next_alarm_order;
         let alarm = self.alarms.get_mut(alarm_id.trim()).ok_or_else(|| {
             DriverError::new("tag_not_found", format!("Alarm '{alarm_id}' not found"))
         })?;
         let ts = now_ms();
-        alarm.acked_by = Some(actor.to_string());
+        alarm.acked_by = Some(trimmed_actor.to_string());
         alarm.updated_at_ms = ts;
+        alarm.updated_order = order;
         alarm.state = match alarm.state {
             AlarmState::ActiveUnacked => AlarmState::ActiveAcked,
             AlarmState::ClearedUnacked => AlarmState::ClearedAcked,
@@ -537,6 +732,24 @@ impl TelemetryPlatform {
         actor: &str,
         duration_sec: u64,
     ) -> Result<IndustrialAlarm, DriverError> {
+        self.shelve_alarm_at(alarm_id, actor, duration_sec, None)
+    }
+
+    pub fn shelve_alarm_at(
+        &mut self,
+        alarm_id: &str,
+        actor: &str,
+        duration_sec: u64,
+        explicit_until_ms: Option<u64>,
+    ) -> Result<IndustrialAlarm, DriverError> {
+        let trimmed_actor = actor.trim();
+        if trimmed_actor.is_empty() || trimmed_actor.len() > 80 {
+            return Err(DriverError::invalid_parameter(
+                "Alarm actor must be 1..=80 characters",
+            ));
+        }
+        self.next_alarm_order = self.next_alarm_order.saturating_add(1);
+        let order = self.next_alarm_order;
         let alarm = self.alarms.get_mut(alarm_id.trim()).ok_or_else(|| {
             DriverError::new("tag_not_found", format!("Alarm '{alarm_id}' not found"))
         })?;
@@ -547,19 +760,31 @@ impl TelemetryPlatform {
         }
         let capped_sec = duration_sec.clamp(60, 86_400);
         let ts = now_ms();
-        alarm.state = AlarmState::Shelved;
-        alarm.shelved_by = Some(actor.to_string());
-        alarm.shelved_until_ms = Some(ts.saturating_add(capped_sec.saturating_mul(1_000)));
+        let until = explicit_until_ms
+            .unwrap_or_else(|| ts.saturating_add(capped_sec.saturating_mul(1_000)));
+        if explicit_until_ms.is_some() && ts >= until {
+            alarm.state = AlarmState::ActiveUnacked;
+            alarm.shelved_by = None;
+            alarm.shelved_until_ms = None;
+        } else {
+            alarm.state = AlarmState::Shelved;
+            alarm.shelved_by = Some(trimmed_actor.to_string());
+            alarm.shelved_until_ms = Some(until);
+        }
         alarm.updated_at_ms = ts;
+        alarm.updated_order = order;
         Ok(alarm.clone())
     }
 
     pub fn clear_alarm(&mut self, alarm_id: &str) -> Result<IndustrialAlarm, DriverError> {
+        self.next_alarm_order = self.next_alarm_order.saturating_add(1);
+        let order = self.next_alarm_order;
         let alarm = self.alarms.get_mut(alarm_id.trim()).ok_or_else(|| {
             DriverError::new("tag_not_found", format!("Alarm '{alarm_id}' not found"))
         })?;
         let ts = now_ms();
         alarm.updated_at_ms = ts;
+        alarm.updated_order = order;
         alarm.state = match alarm.state {
             AlarmState::ActiveUnacked => AlarmState::ClearedUnacked,
             AlarmState::ActiveAcked | AlarmState::Shelved => AlarmState::ClearedAcked,
@@ -568,40 +793,64 @@ impl TelemetryPlatform {
         Ok(alarm.clone())
     }
 
-    pub fn list_alarms(&self) -> Value {
-        let alarms: Vec<IndustrialAlarm> = self.alarms.values().cloned().collect();
-        let unacked_count = alarms
-            .iter()
+    fn compute_alarm_summary(&self) -> Value {
+        let mut total = 0_usize;
+        let mut active_count = 0_usize;
+        let mut unacked_count = 0_usize;
+        let mut critical_count = 0_usize;
+        let mut shelved_count = 0_usize;
+        for a in self.alarms.values() {
+            total += 1;
+            if matches!(
+                a.state,
+                AlarmState::ActiveUnacked | AlarmState::ClearedUnacked
+            ) {
+                unacked_count += 1;
+            }
+            if matches!(a.state, AlarmState::ActiveUnacked | AlarmState::ActiveAcked) {
+                active_count += 1;
+                if a.priority == AlarmPriority::Critical {
+                    critical_count += 1;
+                }
+            }
+            if a.state == AlarmState::Shelved {
+                shelved_count += 1;
+            }
+        }
+        json!({
+            "total": total,
+            "activeCount": active_count,
+            "unackedCount": unacked_count,
+            "criticalActiveCount": critical_count,
+            "shelvedCount": shelved_count,
+        })
+    }
+
+    pub fn alarm_summary_and_active(&self) -> (Value, Vec<IndustrialAlarm>) {
+        let active: Vec<IndustrialAlarm> = self
+            .alarms
+            .values()
             .filter(|a| {
                 matches!(
                     a.state,
-                    AlarmState::ActiveUnacked | AlarmState::ClearedUnacked
+                    AlarmState::ActiveUnacked
+                        | AlarmState::ActiveAcked
+                        | AlarmState::ClearedUnacked
                 )
             })
-            .count();
-        let active_count = alarms
-            .iter()
-            .filter(|a| matches!(a.state, AlarmState::ActiveUnacked | AlarmState::ActiveAcked))
-            .count();
-        let critical_count = alarms
-            .iter()
-            .filter(|a| {
-                a.priority == AlarmPriority::Critical
-                    && matches!(a.state, AlarmState::ActiveUnacked | AlarmState::ActiveAcked)
-            })
-            .count();
-        let shelved_count = alarms
-            .iter()
-            .filter(|a| a.state == AlarmState::Shelved)
-            .count();
+            .cloned()
+            .collect();
+        (self.compute_alarm_summary(), active)
+    }
+
+    pub fn all_alarms(&self) -> Vec<IndustrialAlarm> {
+        self.alarms.values().cloned().collect()
+    }
+
+    pub fn list_alarms(&self) -> Value {
+        let alarms: Vec<IndustrialAlarm> = self.alarms.values().cloned().collect();
         json!({
-            "summary": {
-                "total": alarms.len(),
-                "activeCount": active_count,
-                "unackedCount": unacked_count,
-                "criticalActiveCount": critical_count,
-                "shelvedCount": shelved_count,
-            },
+            "summary": self.compute_alarm_summary(),
             "alarms": alarms,
         })
     }
@@ -687,5 +936,51 @@ mod tests {
         .unwrap();
         assert!(!p.alarms.contains_key("a1"));
         assert!(p.alarms.contains_key("new-alarm"));
+    }
+
+    #[test]
+    fn watchdog_comm_loss_ddeath_and_good_recovery_plus_historian_spc_pull() {
+        let mut p = TelemetryPlatform::new();
+        let b = p
+            .bind_uns_tag(&json!({
+                "unsPath": "vinfast/hp/paint/oven_2/temp_c",
+                "driverId": "opc-oven-2",
+                "tag": "temp_c",
+                "deadbandMilli": 2_000,
+                "watchdogTimeoutMs": 5_000
+            }))
+            .unwrap();
+        assert_eq!(b.last_quality, "good");
+        assert_eq!(b.watchdog_timeout_ms, Some(5_000));
+
+        // Simulate elapsed time beyond 5_000 ms -> DDEATH + comm_loss alarm!
+        let future_ms = b.birth_timestamp_ms.saturating_add(10_000);
+        let wd = p.check_watchdogs(Some(future_ms)).unwrap();
+        assert_eq!(wd["trippedCount"], 1);
+        assert_eq!(p.bad_quality_count(), 1);
+        assert_eq!(
+            p.bindings_by_path["vinfast/hp/paint/oven_2/temp_c"].birth_status,
+            "DDEATH"
+        );
+
+        // Fresh good telemetry recovers DBIRTH and clears comm_loss alarm
+        p.record_driver_tag_if_bound("opc-oven-2", "temp_c", 180_000, true);
+        p.record_driver_tag_if_bound("opc-oven-2", "temp_c", 185_000, true);
+        assert_eq!(p.bad_quality_count(), 0);
+        assert_eq!(
+            p.bindings_by_path["vinfast/hp/paint/oven_2/temp_c"].birth_status,
+            "DBIRTH"
+        );
+        let comm_id = comm_loss_alarm_id("vinfast/hp/paint/oven_2/temp_c");
+        assert_eq!(p.alarms[&comm_id].state, AlarmState::ClearedUnacked);
+
+        let spc_vals = p
+            .historian_samples_for_spc("vinfast/hp/paint/oven_2/temp_c", 10, "unit")
+            .unwrap();
+        assert_eq!(spc_vals, vec![180, 185]);
+        let spc_milli = p
+            .historian_samples_for_spc("vinfast/hp/paint/oven_2/temp_c", 10, "milli")
+            .unwrap();
+        assert_eq!(spc_milli, vec![180_000, 185_000]);
     }
 }

@@ -352,6 +352,14 @@ fn process_stream(reader: &mut impl BufRead, writer: &mut impl Write, state: &Da
                     auth_header = Some(h_val.to_string());
                 }
                 "host" => {
+                    if host_seen {
+                        let err_body = json!({
+                            "error": "invalid_message: Duplicate Host header"
+                        })
+                        .to_string();
+                        write_json_response(writer, 400, "Bad Request", &err_body, false);
+                        return;
+                    }
                     host_seen = true;
                     host_valid = valid_loopback_host(h_val);
                 }

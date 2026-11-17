@@ -1479,3 +1479,122 @@ test('OPC UA, ISA-95 UNS with RBE deadband Historian, SnF outbox, ISA-18.2 alarm
   assert.equal(ackReplay2.statusCode, 200);
   assert.equal(ackReplay2.json().idempotency.replayed, true);
 });
+
+test('ISA-88 recipes, lot genealogy, watchdog DDEATH sweep, Historian-coupled SPC, and MTBF/MTTR reliability HTTP APIs', async (t) => {
+  const storeId = '55555555-5555-4555-8555-555555555555';
+  const app = Fastify({ logger: false });
+  t.after(() => app.close());
+
+  registerAoLinksRoutes(app, {
+    pool: {},
+    env: {},
+    authenticateSession: async () => ({ userId }),
+    verifyCsrf: () => {},
+    runWithStore: async (_pool, _actorId, _storeId, operation) => (
+      operation({ query: async () => ({ rows: [] }) }, { role: 'owner' })
+    ),
+    recordRunLog: async () => {},
+  });
+  app.setErrorHandler((error, _request, reply) => {
+    reply.code(error.statusCode || 500).send({
+      error: { code: error.code || 'internal_error', message: error.message },
+    });
+  });
+
+  // 1. Connect simulator and bind UNS tag with watchdogTimeoutMs
+  const connRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/devices/connection`,
+    payload: { driverId: 'sim-warehouse-01', action: 'connect' },
+  });
+  assert.equal(connRes.statusCode, 200, connRes.body);
+
+  const bindRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/uns/bind`,
+    payload: {
+      unsPath: 'slink/hcm/roastery/line_1/speed_rpm',
+      driverId: 'sim-warehouse-01',
+      tag: 'conveyor.speed_rpm',
+      deadbandMilli: 0,
+      watchdogTimeoutMs: 5000,
+    },
+  });
+  assert.equal(bindRes.statusCode, 201, bindRes.body);
+
+  // 2. Upsert recipe with Idempotency-Key -> execute 5 lots -> Historian auto-fed
+  const upsertRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/recipes`,
+    headers: { 'idempotency-key': 'idem-rcp-1' },
+    payload: {
+      id: 'espresso-roast-01',
+      name: 'Rang Espresso Chuẩn',
+      productCode: 'CF-ESP-01',
+      setpoints: [
+        { driverId: 'sim-warehouse-01', tag: 'conveyor.speed_rpm', targetValue: 205, minValue: 195, maxValue: 215, unit: 'RPM' },
+      ],
+    },
+  });
+  assert.equal(upsertRes.statusCode, 201, upsertRes.body);
+  assert.equal(upsertRes.json().recipe.version, 1);
+
+  for (let i = 1; i <= 5; i += 1) {
+    const exRes = await app.inject({
+      method: 'POST',
+      url: `/api/stores/${storeId}/aolinks/recipes/espresso-roast-01/execute`,
+      headers: { 'idempotency-key': `idem-lot-${i}` },
+      payload: { lotId: `LOT-20261117-${i}` },
+    });
+    assert.equal(exRes.statusCode, 200, exRes.body);
+    assert.equal(exRes.json().lot.status, 'executed');
+  }
+
+  const lotsRes = await app.inject({
+    method: 'GET',
+    url: `/api/stores/${storeId}/aolinks/lots?limit=10`,
+  });
+  assert.equal(lotsRes.statusCode, 200);
+  assert.equal(lotsRes.json().count, 5);
+
+  // 3. Historian-coupled SPC without passing explicit samples array
+  const spcFromUns = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/analytics/spc`,
+    payload: {
+      unsPath: 'slink/hcm/roastery/line_1/speed_rpm',
+      lsl: 195,
+      targetValue: 205,
+      usl: 215,
+      sampleUnit: 'unit',
+    },
+  });
+  assert.equal(spcFromUns.statusCode, 200, spcFromUns.body);
+  assert.equal(spcFromUns.json().sampleCount, 5);
+  assert.equal(spcFromUns.json().capabilityGrade, 'six_sigma_zero_drift');
+
+  // 4. Watchdog sweep in the future trips DDEATH & raises High alarm -> reflected in Reliability & Overview
+  const wdRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/uns/watchdogs/check`,
+    payload: { referenceNowMs: Date.now() + 60_000 },
+  });
+  assert.equal(wdRes.statusCode, 200, wdRes.body);
+  assert.equal(wdRes.json().trippedCount, 1);
+
+  const relRes = await app.inject({
+    method: 'GET',
+    url: `/api/stores/${storeId}/aolinks/analytics/reliability?windowMs=3600000&downtimeCostVndPerMinute=25000`,
+  });
+  assert.equal(relRes.statusCode, 200, relRes.body);
+  assert.equal(relRes.json().failureEvents, 1);
+  assert.equal(relRes.json().healthGrade, 'attention_required');
+
+  const ovRes = await app.inject({
+    method: 'GET',
+    url: `/api/stores/${storeId}/aolinks/overview`,
+  });
+  assert.equal(ovRes.statusCode, 200, ovRes.body);
+  assert.equal(ovRes.json().recipeCount, 1);
+  assert.equal(ovRes.json().badQualityTagCount, 1);
+});
