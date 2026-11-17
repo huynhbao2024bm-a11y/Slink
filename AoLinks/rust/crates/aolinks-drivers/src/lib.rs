@@ -1346,7 +1346,7 @@ mod tests {
             assert_eq!(rel_res["payload"]["healthGrade"], "nominal");
         }
 
-        // Verify recipes survive WAL restart cleanly!
+        // Verify overview exposes slim recipes & recentLots, then test recipe.delete + safety.estop_all WAL recovery
         let mut recovered = TenantDriverRegistry::new();
         recovered.enable_wal(wal_path.clone()).unwrap();
         let ov_q = json!({
@@ -1357,6 +1357,122 @@ mod tests {
         let ov: serde_json::Value =
             serde_json::from_str(&dispatch_registry_envelope(&recovered, &ov_q).unwrap()).unwrap();
         assert_eq!(ov["payload"]["recipeCount"], 2);
+        assert_eq!(ov["payload"]["recipes"].as_array().unwrap().len(), 2);
+        assert!(ov["payload"]["latestEventSeq"].is_u64());
+
+        // Delete 1 recipe -> persists across WAL reload
+        let del_rcp = json!({
+            "version": 1, "id": "del-rcp", "storeId": "factory-vn",
+            "kind": "command", "name": "recipe.delete", "payload": { "id": "partial-fail" }
+        })
+        .to_string();
+        let del_res: serde_json::Value =
+            serde_json::from_str(&dispatch_registry_envelope(&recovered, &del_rcp).unwrap())
+                .unwrap();
+        assert_eq!(del_res["payload"]["deleted"], true);
+
+        // Register a 2nd driver and test atomic store-wide E-Stop trip & door-interlock reset block
+        let reg2 = json!({
+            "version": 1, "id": "reg-2", "storeId": "factory-vn",
+            "kind": "command", "name": "driver.register_profile",
+            "payload": { "id": "sim-line-02", "type": "simulator" }
+        })
+        .to_string();
+        dispatch_registry_envelope(&recovered, &reg2).unwrap();
+
+        let trip_all = json!({
+            "version": 1, "id": "estop-trip-1", "storeId": "factory-vn",
+            "kind": "command", "name": "safety.estop_all", "payload": { "action": "trip", "reason": "Test line trip" }
+        })
+        .to_string();
+        let trip_res: serde_json::Value =
+            serde_json::from_str(&dispatch_registry_envelope(&recovered, &trip_all).unwrap())
+                .unwrap();
+        assert_eq!(trip_res["payload"]["safetyInterlockActive"], true);
+        assert_eq!(
+            trip_res["payload"]["affectedDrivers"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+
+        // Open door on line-02 -> store-wide reset must fail atomically BEFORE clearing sim-warehouse-01
+        let open_door = json!({
+            "version": 1, "id": "door-2", "storeId": "factory-vn",
+            "kind": "command", "name": "device.command",
+            "payload": { "driverId": "sim-line-02", "command": "open_safety_door", "params": {} }
+        })
+        .to_string();
+        dispatch_registry_envelope(&recovered, &open_door).unwrap();
+
+        let reset_blocked = json!({
+            "version": 1, "id": "estop-reset-bad", "storeId": "factory-vn",
+            "kind": "command", "name": "safety.estop_all", "payload": { "action": "reset" }
+        })
+        .to_string();
+        let reset_err = dispatch_registry_envelope(&recovered, &reset_blocked).unwrap_err();
+        assert!(
+            reset_err.starts_with("interlock_open:"),
+            "expected interlock_open, got {reset_err}"
+        );
+
+        // Close door -> wildcard reset succeeds
+        let close_door = json!({
+            "version": 1, "id": "door-2-cls", "storeId": "factory-vn",
+            "kind": "command", "name": "device.command",
+            "payload": { "driverId": "sim-line-02", "command": "close_safety_door", "params": {} }
+        })
+        .to_string();
+        dispatch_registry_envelope(&recovered, &close_door).unwrap();
+
+        let reset_all = json!({
+            "version": 1, "id": "estop-reset-ok", "storeId": "factory-vn",
+            "kind": "command", "name": "device.command",
+            "payload": { "driverId": "*", "command": "reset_estop", "params": {} }
+        })
+        .to_string();
+        let reset_res: serde_json::Value =
+            serde_json::from_str(&dispatch_registry_envelope(&recovered, &reset_all).unwrap())
+                .unwrap();
+        assert_eq!(reset_res["payload"]["safetyInterlockActive"], false);
+
+        // Mixed simulator + physical driver: reset_all must fail BEFORE clearing simulator E-Stop!
+        let reg_modbus = json!({
+            "version": 1, "id": "reg-mb", "storeId": "factory-vn",
+            "kind": "command", "name": "driver.register_profile",
+            "payload": { "id": "z-modbus-01", "type": "modbus_tcp", "host": "10.0.0.5", "autoConnect": false }
+        })
+        .to_string();
+        dispatch_registry_envelope(&recovered, &reg_modbus).unwrap();
+        dispatch_registry_envelope(&recovered, &trip_all).unwrap();
+        let mixed_reset_err = dispatch_registry_envelope(
+            &recovered,
+            &json!({
+                "version": 1, "id": "mixed-reset", "storeId": "factory-vn",
+                "kind": "command", "name": "safety.estop_all", "payload": { "action": "reset" }
+            })
+            .to_string(),
+        )
+        .unwrap_err();
+        assert!(mixed_reset_err.starts_with("interlock_open:"));
+        let ov_mixed: serde_json::Value =
+            serde_json::from_str(&dispatch_registry_envelope(&recovered, &ov_q).unwrap()).unwrap();
+        let sim_dev = ov_mixed["payload"]["devices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["id"] == "sim-warehouse-01")
+            .unwrap();
+        assert_eq!(sim_dev["safetyEstop"], true);
+
+        drop(recovered);
+        let mut recovered2 = TenantDriverRegistry::new();
+        recovered2.enable_wal(wal_path.clone()).unwrap();
+        let ov2: serde_json::Value =
+            serde_json::from_str(&dispatch_registry_envelope(&recovered2, &ov_q).unwrap()).unwrap();
+        assert_eq!(ov2["payload"]["recipeCount"], 1);
+        assert_eq!(ov2["payload"]["engine"]["safetyInterlockActive"], true);
 
         let _ = std::fs::remove_file(&wal_path);
         let _ = std::fs::remove_dir(&wal_dir);

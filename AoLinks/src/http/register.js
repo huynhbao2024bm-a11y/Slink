@@ -299,6 +299,78 @@ function registerAoLinksRoutes(app, {
     });
   });
 
+  // 3b. Atomic Store-Wide E-Stop Trip / Reset Endpoint
+  app.post('/api/stores/:storeId/aolinks/safety/estop-all', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    verifyCsrf(request, env);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+
+    const body = request.body === undefined || request.body === null ? {} : request.body;
+    if (typeof body !== 'object' || Array.isArray(body)) {
+      throw new HostApiError(400, 'validation_error', 'Dữ liệu lệnh an toàn phải là đối tượng JSON.');
+    }
+    if (body.action !== undefined && body.action !== null && typeof body.action !== 'string') {
+      throw new HostApiError(400, 'validation_error', 'Hành động an toàn phải là chuỗi "trip" hoặc "reset".');
+    }
+    const action = body.action === undefined || body.action === null ? 'trip' : body.action.trim();
+    if (!['trip', 'trip_estop', 'reset', 'reset_estop'].includes(action)) {
+      throw new HostApiError(400, 'validation_error', 'Hành động an toàn chỉ hỗ trợ "trip" hoặc "reset".');
+    }
+    if (body.reason !== undefined && body.reason !== null && typeof body.reason !== 'string') {
+      throw new HostApiError(400, 'validation_error', 'Lý do an toàn phải là chuỗi văn bản.');
+    }
+
+    const idempotencyKey = extractIdempotencyKey(request);
+    const reqId = randomUUID();
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được thao tác E-Stop toàn xưởng.',
+    );
+
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: reqId,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+      kind: 'command',
+      name: 'safety.estop_all',
+      payload: {
+        action,
+        ...(typeof body.reason === 'string' && body.reason.trim() ? { reason: body.reason.trim() } : {}),
+      },
+    });
+
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'safety.estop_all.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid safety.estop_all response.');
+    }
+
+    const replayed = Boolean(response.idempotency?.replayed);
+    const effectiveCommandId = replayed && response.id ? response.id : reqId;
+    await recordRunLog({
+      runId: effectiveCommandId,
+      workflowId: 'safety.estop_all',
+      status: replayed ? 'replayed' : String(response.payload.action || action),
+      mode: 'safety_estop_all',
+      storeId,
+      actorUserId: auth.userId,
+      occurredAt: new Date().toISOString(),
+    });
+
+    return reply.code(200).send({
+      commandId: effectiveCommandId,
+      ...response.payload,
+      events: response.events || [],
+      ...(response.idempotency ? { idempotency: response.idempotency } : {}),
+    });
+  });
+
   // 4. Automotive DAG Blueprint Endpoint
   app.get('/api/stores/:storeId/aolinks/orchestrator/blueprint', async (request, reply) => {
     const auth = await authenticateSession(pool, request);
@@ -781,6 +853,7 @@ function registerAoLinksRoutes(app, {
     if (!ruleId) {
       throw new HostApiError(400, 'validation_error', 'Mã quy tắc không hợp lệ.');
     }
+    const idempotencyKey = extractIdempotencyKey(request);
     const reqId = randomUUID();
 
     await authorizeStoreRole(
@@ -794,6 +867,7 @@ function registerAoLinksRoutes(app, {
     const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
       version: 1,
       id: reqId,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
       kind: 'command',
       name: 'rule.delete',
       payload: { id: ruleId },
@@ -804,16 +878,21 @@ function registerAoLinksRoutes(app, {
       || !response?.payload) {
       throw new Error('AoLinks engine returned an invalid rule.delete response.');
     }
+    const replayed = Boolean(response.idempotency?.replayed);
+    const effectiveId = replayed && response.id ? response.id : reqId;
     await recordRunLog({
-      runId: reqId,
+      runId: effectiveId,
       workflowId: `rule:${ruleId}`,
-      status: response.payload.deleted ? 'deleted' : 'not_found',
+      status: replayed ? 'replayed' : (response.payload.deleted ? 'deleted' : 'not_found'),
       mode: 'rule_config',
       storeId,
       actorUserId: auth.userId,
       occurredAt: new Date().toISOString(),
     });
-    return reply.code(200).send(response.payload);
+    return reply.code(200).send({
+      ...response.payload,
+      ...(response.idempotency ? { idempotency: response.idempotency } : {}),
+    });
   });
 
   app.post('/api/stores/:storeId/aolinks/rules/evaluate-event', async (request, reply) => {
@@ -933,7 +1012,7 @@ function registerAoLinksRoutes(app, {
         const events = pollRes?.payload?.events || [];
         const latestSeq = Number(pollRes?.payload?.latestSeq || cursorSeq);
         if (pollCount === 1) {
-          raw.write(`event: snapshot\nid: ${cursorSeq}\ndata: ${JSON.stringify({ sinceSeq: cursorSeq, latestSeq, count: events.length })}\n\n`);
+          raw.write(`retry: 2000\nevent: snapshot\nid: ${cursorSeq}\ndata: ${JSON.stringify({ sinceSeq: cursorSeq, latestSeq, count: events.length })}\n\n`);
         }
         for (const item of events) {
           if (closed || raw.writableEnded || raw.destroyed) return;
@@ -1507,6 +1586,57 @@ function registerAoLinksRoutes(app, {
     });
   });
 
+  app.delete('/api/stores/:storeId/aolinks/recipes/:recipeId', async (request, reply) => {
+    const auth = await authenticateSession(pool, request);
+    verifyCsrf(request, env);
+    const storeId = request.params.storeId;
+    assertValidStoreId(storeId);
+    const recipeId = String(request.params.recipeId || '').trim();
+    if (!recipeId) {
+      throw new HostApiError(400, 'validation_error', 'Mã công thức không hợp lệ.');
+    }
+    const idempotencyKey = extractIdempotencyKey(request);
+    const reqId = randomUUID();
+
+    await authorizeStoreRole(
+      pool,
+      runWithStore,
+      auth.userId,
+      storeId,
+      'Chỉ chủ cửa hàng hoặc quản lý được xóa công thức sản xuất.',
+    );
+
+    const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
+      version: 1,
+      id: reqId,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+      kind: 'command',
+      name: 'recipe.delete',
+      payload: { id: recipeId },
+    });
+    if (response?.version !== 1
+      || response?.kind !== 'result'
+      || response?.name !== 'recipe.delete.result'
+      || !response?.payload) {
+      throw new Error('AoLinks engine returned an invalid recipe.delete response.');
+    }
+    const replayed = Boolean(response.idempotency?.replayed);
+    const effectiveId = replayed && response.id ? response.id : reqId;
+    await recordRunLog({
+      runId: effectiveId,
+      workflowId: `recipe:${recipeId}`,
+      status: replayed ? 'replayed' : (response.payload.deleted ? 'deleted' : 'not_found'),
+      mode: 'recipe_governance',
+      storeId,
+      actorUserId: auth.userId,
+      occurredAt: new Date().toISOString(),
+    });
+    return reply.code(200).send({
+      ...response.payload,
+      ...(response.idempotency ? { idempotency: response.idempotency } : {}),
+    });
+  });
+
   // 20. Recipe Execution & Lot Genealogy Traceability
   app.post('/api/stores/:storeId/aolinks/recipes/:recipeId/execute', async (request, reply) => {
     const auth = await authenticateSession(pool, request);
@@ -1654,13 +1784,18 @@ function registerAoLinksRoutes(app, {
     verifyCsrf(request, env);
     const storeId = request.params.storeId;
     assertValidStoreId(storeId);
-    const referenceNowMs = request.body?.referenceNowMs !== undefined
-      ? parseNonNegativeSafeInt(request.body.referenceNowMs, 0, {
+    const body = request.body === undefined || request.body === null ? {} : request.body;
+    if (typeof body !== 'object' || Array.isArray(body)) {
+      throw new HostApiError(400, 'validation_error', 'Dữ liệu kiểm tra watchdog phải là đối tượng JSON.');
+    }
+    const referenceNowMs = body.referenceNowMs !== undefined && body.referenceNowMs !== null
+      ? parseNonNegativeSafeInt(body.referenceNowMs, 0, {
         min: 0,
         max: Number.MAX_SAFE_INTEGER,
         label: 'referenceNowMs',
       })
       : undefined;
+    const idempotencyKey = extractIdempotencyKey(request);
 
     await authorizeStoreRole(
       pool,
@@ -1673,6 +1808,7 @@ function registerAoLinksRoutes(app, {
     const response = await dispatchStoreEnvelope(dispatchMessage, env, storeId, {
       version: 1,
       id: randomUUID(),
+      ...(idempotencyKey ? { idempotencyKey } : {}),
       kind: 'command',
       name: 'uns.check_watchdogs',
       payload: referenceNowMs !== undefined ? { referenceNowMs } : {},
@@ -1683,7 +1819,10 @@ function registerAoLinksRoutes(app, {
       || !response?.payload) {
       throw new Error('AoLinks engine returned an invalid uns.check_watchdogs response.');
     }
-    return reply.code(200).send(response.payload);
+    return reply.code(200).send({
+      ...response.payload,
+      ...(response.idempotency ? { idempotency: response.idempotency } : {}),
+    });
   });
 }
 

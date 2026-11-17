@@ -159,7 +159,9 @@ fn is_store_local_route(kind: &str, name: &str) -> bool {
                 | "alarm.clear"
                 | "snf.ack"
                 | "recipe.upsert"
+                | "recipe.delete"
                 | "recipe.execute"
+                | "safety.estop_all"
                 | "analytics.evaluate_spc"
                 | "analytics.reliability"
         )
@@ -419,6 +421,8 @@ fn dispatch_on_store_manager(
                 driver_manager.telemetry().alarm_summary_and_active();
             let snf_buffered_count = driver_manager.telemetry().snf_buffered_count();
             let safety_interlock = driver_manager.safety_interlock_error();
+            let slim_recipes = driver_manager.recipes().list_recipe_summaries(20);
+            let recent_lots = driver_manager.recipes().list_lots(5);
             Ok((
                 json!({
                     "version": 1,
@@ -433,6 +437,7 @@ fn dispatch_on_store_manager(
                             "safetyInterlockActive": safety_interlock.is_some(),
                             "safetyInterlockCode": safety_interlock.as_ref().map(|e| e.code.as_str()),
                         },
+                        "latestEventSeq": driver_manager.latest_event_seq(),
                         "deviceCount": devices.len(),
                         "connectedCount": connected_count,
                         "devices": devices,
@@ -440,6 +445,8 @@ fn dispatch_on_store_manager(
                         "activeAlarms": active_alarms,
                         "ruleCount": driver_manager.list_rules().len(),
                         "recipeCount": driver_manager.recipes().len(),
+                        "recipes": slim_recipes,
+                        "recentLots": recent_lots,
                         "unsBindingCount": driver_manager.telemetry().list_uns_bindings().len(),
                         "badQualityTagCount": driver_manager.telemetry().bad_quality_count(),
                         "snfBufferedCount": snf_buffered_count,
@@ -874,6 +881,29 @@ fn dispatch_on_store_manager(
                 true,
             ))
         }
+        ("command", "recipe.delete") => {
+            let recipe_id = payload
+                .get("id")
+                .or_else(|| payload.get("recipeId"))
+                .and_then(Value::as_str)
+                .ok_or_else(|| "invalid_message: Missing recipe id".to_string())?;
+            let deleted = driver_manager
+                .recipes_mut()
+                .delete_recipe(recipe_id)
+                .map_err(|e| format!("{}: {}", e.code, e.message))?;
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "recipe.delete.result",
+                    "payload": { "id": recipe_id.trim(), "deleted": deleted },
+                    "events": []
+                })
+                .to_string(),
+                true,
+            ))
+        }
         ("command", "recipe.execute") => {
             let recipe_id = payload
                 .get("recipeId")
@@ -1163,7 +1193,11 @@ fn dispatch_on_store_manager(
             let res = driver_manager
                 .execute_command(driver_id, cmd, &params)
                 .map_err(|e| format!("{}: {}", e.code, e.message))?;
-            let events = driver_manager.poll_driver_events(driver_id, record_history);
+            let events = if driver_id == "*" {
+                driver_manager.poll_all_events_internal(record_history)
+            } else {
+                driver_manager.poll_driver_events(driver_id, record_history)
+            };
 
             Ok((
                 json!({
@@ -1171,6 +1205,42 @@ fn dispatch_on_store_manager(
                     "id": id,
                     "kind": "result",
                     "name": "device.command.result",
+                    "payload": res,
+                    "events": events
+                })
+                .to_string(),
+                true,
+            ))
+        }
+        ("command", "safety.estop_all") => {
+            let action = match payload.get("action") {
+                None | Some(Value::Null) => "trip",
+                Some(Value::String(s)) => s.as_str(),
+                Some(_) => {
+                    return Err(
+                        "invalid_parameter: Safety 'action' must be a string ('trip' or 'reset')"
+                            .to_string(),
+                    );
+                }
+            };
+            let reason = match payload.get("reason") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(s)) => Some(s.as_str()),
+                Some(_) => {
+                    return Err("invalid_parameter: Safety 'reason' must be a string".to_string());
+                }
+            };
+            let res = driver_manager
+                .execute_safety_all(action, reason)
+                .map_err(|e| format!("{}: {}", e.code, e.message))?;
+            let events = driver_manager.poll_all_events_internal(record_history);
+
+            Ok((
+                json!({
+                    "version": 1,
+                    "id": id,
+                    "kind": "result",
+                    "name": "safety.estop_all.result",
                     "payload": res,
                     "events": events
                 })

@@ -119,6 +119,24 @@ impl RecipeRegistry {
         self.recipes.values().cloned().collect()
     }
 
+    pub fn list_recipe_summaries(&self, limit: usize) -> Vec<Value> {
+        let capped = limit.clamp(1, MAX_RECIPES_PER_STORE);
+        self.recipes
+            .values()
+            .take(capped)
+            .map(|r| {
+                json!({
+                    "id": r.id,
+                    "name": r.name,
+                    "productCode": r.product_code,
+                    "version": r.version,
+                    "setpointCount": r.setpoints.len(),
+                    "updatedAtMs": r.updated_at_ms,
+                })
+            })
+            .collect()
+    }
+
     pub fn get_recipe(&self, recipe_id: &str) -> Option<&ProductionRecipe> {
         self.recipes.get(recipe_id.trim())
     }
@@ -329,6 +347,14 @@ impl RecipeRegistry {
     pub fn list_lots(&self, limit: usize) -> Vec<LotGenealogyRecord> {
         let capped = limit.clamp(1, 200);
         self.lots.iter().rev().take(capped).cloned().collect()
+    }
+
+    pub fn delete_recipe(&mut self, recipe_id: &str) -> Result<bool, DriverError> {
+        let clean = recipe_id.trim();
+        if !valid_id(clean, 80) {
+            return Err(DriverError::invalid_parameter("Invalid recipe 'id'"));
+        }
+        Ok(self.recipes.remove(clean).is_some())
     }
 }
 

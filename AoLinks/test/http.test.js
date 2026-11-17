@@ -12,6 +12,55 @@ const { dispatch } = require('../src/core/engine');
 const storeId = 'c65c2ea6-81db-4c65-9ab3-53f774bf6b31';
 const userId = '8be51a88-4726-462c-a7bb-1f40e0f6a812';
 
+let cachedLoopbackRoundtrip = null;
+
+async function canUseLoopbackRoundtrip() {
+  if (cachedLoopbackRoundtrip !== null) return cachedLoopbackRoundtrip;
+  const http = require('node:http');
+  const probeServer = http.createServer((_req, res) => {
+    res.writeHead(200);
+    res.end('ok');
+  });
+  const listened = await new Promise((resolve, reject) => {
+    probeServer.once('error', (err) => {
+      if (err?.code === 'EPERM' || err?.code === 'EACCES') {
+        resolve(false);
+        return;
+      }
+      reject(err);
+    });
+    probeServer.listen(0, '127.0.0.1', () => resolve(true));
+  });
+  if (!listened) {
+    cachedLoopbackRoundtrip = false;
+    return false;
+  }
+
+  const port = probeServer.address()?.port;
+  const probed = await new Promise((resolve, reject) => {
+    const req = http.get({ host: '127.0.0.1', port, path: '/', timeout: 300 }, (res) => {
+      res.resume();
+      resolve(true);
+    });
+    req.once('error', (err) => {
+      if (err?.code === 'EPERM' || err?.code === 'EACCES') {
+        resolve(false);
+        return;
+      }
+      reject(err);
+    });
+    req.once('timeout', () => {
+      req.destroy();
+      resolve(false);
+    });
+  });
+
+  probeServer.closeAllConnections?.();
+  await new Promise((resolve) => probeServer.close(() => resolve()));
+  cachedLoopbackRoundtrip = Boolean(probed);
+  return cachedLoopbackRoundtrip;
+}
+
 function setup({ role = 'owner', authenticated = true, csrfValid = true, failRunLog = false, env = {} } = {}) {
   const app = Fastify({ logger: false });
   const inserted = [];
@@ -875,17 +924,9 @@ test('Multi-tenant isolation across stores and dispatchDaemon timeout/auth/error
       res.end(JSON.stringify({ version: 1, id: 'x', kind: 'result', name: 'engine.health.result', payload: {}, events: [] }));
     }, 300);
   });
-  const canBindLoopback = await new Promise((resolve, reject) => {
-    slowServer.once('error', (err) => {
-      if (err?.code === 'EPERM' || err?.code === 'EACCES') {
-        resolve(false);
-        return;
-      }
-      reject(err);
-    });
-    slowServer.listen(0, '127.0.0.1', () => resolve(true));
-  });
+  const canBindLoopback = await canUseLoopbackRoundtrip();
   if (canBindLoopback) {
+    await new Promise((resolve) => slowServer.listen(0, '127.0.0.1', resolve));
     t.after(() => slowServer.close());
     const port = slowServer.address().port;
 
@@ -1066,18 +1107,10 @@ test('dispatchDaemon enforces streaming response limit, Keep-Alive socket reuse,
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(`{"pad":"${hugePayload}"}`);
   });
-  const canBindLoopback = await new Promise((resolve, reject) => {
-    oversizedServer.once('error', (err) => {
-      if (err?.code === 'EPERM' || err?.code === 'EACCES') {
-        resolve(false);
-        return;
-      }
-      reject(err);
-    });
-    oversizedServer.listen(0, '127.0.0.1', () => resolve(true));
-  });
+  const canBindLoopback = await canUseLoopbackRoundtrip();
 
   if (canBindLoopback) {
+    await new Promise((resolve) => oversizedServer.listen(0, '127.0.0.1', resolve));
     t.after(() => {
       oversizedServer.closeAllConnections?.();
       oversizedServer.close();
@@ -1597,4 +1630,191 @@ test('ISA-88 recipes, lot genealogy, watchdog DDEATH sweep, Historian-coupled SP
   assert.equal(ovRes.statusCode, 200, ovRes.body);
   assert.equal(ovRes.json().recipeCount, 1);
   assert.equal(ovRes.json().badQualityTagCount, 1);
+  assert.equal(ovRes.json().recipes.length, 1);
+  assert.equal(ovRes.json().recipes[0].setpointCount, 1);
+  assert.equal(ovRes.json().recentLots.length, 5);
+  assert.ok(Number.isInteger(ovRes.json().latestEventSeq));
+});
+
+test('P0-A endpoints: atomic estop-all, recipe delete, overview enrichment, rule/watchdog idempotency, and SSE retry directive', async (t) => {
+  const storeId = '66666666-6666-4666-8666-666666666666';
+  const app = Fastify({ logger: false });
+  t.after(() => app.close());
+
+  registerAoLinksRoutes(app, {
+    pool: {},
+    env: {},
+    authenticateSession: async () => ({ userId }),
+    verifyCsrf: () => {},
+    runWithStore: async (_pool, _actorId, _storeId, operation) => (
+      operation({ query: async () => ({ rows: [] }) }, { role: 'owner' })
+    ),
+    recordRunLog: async () => {},
+  });
+  app.setErrorHandler((error, _request, reply) => {
+    reply.code(error.statusCode || 500).send({
+      error: { code: error.code || 'internal_error', message: error.message },
+    });
+  });
+
+  // Register a 2nd simulator so estop-all affects multiple drivers
+  const regRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/devices/register`,
+    payload: { id: 'sim-pack-02', type: 'simulator' },
+  });
+  assert.equal(regRes.statusCode, 201, regRes.body);
+
+  // Atomic estop-all trip + Idempotency-Key replay
+  const trip1 = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/safety/estop-all`,
+    headers: { 'idempotency-key': 'idem-estop-trip-1' },
+    payload: { action: 'trip', reason: 'Kiểm tra dừng khẩn cấp toàn xưởng' },
+  });
+  assert.equal(trip1.statusCode, 200, trip1.body);
+  assert.equal(trip1.json().safetyInterlockActive, true);
+  assert.deepEqual(trip1.json().affectedDrivers, ['sim-pack-02', 'sim-warehouse-01']);
+
+  const tripReplay = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/safety/estop-all`,
+    headers: { 'idempotency-key': 'idem-estop-trip-1' },
+    payload: { action: 'trip', reason: 'Kiểm tra dừng khẩn cấp toàn xưởng' },
+  });
+  assert.equal(tripReplay.statusCode, 200, tripReplay.body);
+  assert.equal(tripReplay.json().idempotency.replayed, true);
+  assert.equal(tripReplay.json().commandId, trip1.json().commandId);
+
+  // Open door on sim-pack-02 -> atomic reset must reject with 409 interlock_open
+  await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/devices/command`,
+    payload: { driverId: 'sim-pack-02', command: 'open_safety_door' },
+  });
+  const resetBlocked = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/safety/estop-all`,
+    payload: { action: 'reset' },
+  });
+  assert.equal(resetBlocked.statusCode, 409, resetBlocked.body);
+  assert.equal(resetBlocked.json().error.code, 'interlock_open');
+
+  // Close door -> wildcard reset via /devices/command works cleanly
+  await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/devices/command`,
+    payload: { driverId: 'sim-pack-02', command: 'close_safety_door' },
+  });
+  const resetWildcard = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/devices/command`,
+    payload: { driverId: '*', command: 'reset_estop' },
+  });
+  assert.equal(resetWildcard.statusCode, 200, resetWildcard.body);
+  assert.equal(resetWildcard.json().result.safetyInterlockActive, false);
+
+  // Recipe upsert + DELETE /recipes/:id with Idempotency-Key replay
+  await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/recipes`,
+    payload: {
+      id: 'rcp-del-test',
+      name: 'Công thức thử xóa',
+      productCode: 'PRD-01',
+      setpoints: [{ driverId: 'sim-warehouse-01', tag: 'conveyor.speed_rpm', targetValue: 100 }],
+    },
+  });
+  const delRcp1 = await app.inject({
+    method: 'DELETE',
+    url: `/api/stores/${storeId}/aolinks/recipes/rcp-del-test`,
+    headers: { 'idempotency-key': 'idem-del-rcp-1' },
+  });
+  assert.equal(delRcp1.statusCode, 200, delRcp1.body);
+  assert.equal(delRcp1.json().deleted, true);
+
+  const delRcp2 = await app.inject({
+    method: 'DELETE',
+    url: `/api/stores/${storeId}/aolinks/recipes/rcp-del-test`,
+    headers: { 'idempotency-key': 'idem-del-rcp-1' },
+  });
+  assert.equal(delRcp2.statusCode, 200, delRcp2.body);
+  assert.equal(delRcp2.json().idempotency.replayed, true);
+  assert.equal(delRcp2.json().deleted, true);
+
+  // Rule upsert + DELETE /rules/:id with Idempotency-Key replay
+  await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/rules`,
+    payload: {
+      id: 'rule-del-test',
+      name: 'Rule thử xóa',
+      eventType: 'device.telemetry',
+      condition: { field: 'value', operator: 'greater_or_equal', value: 1 },
+    },
+  });
+  const delRule1 = await app.inject({
+    method: 'DELETE',
+    url: `/api/stores/${storeId}/aolinks/rules/rule-del-test`,
+    headers: { 'idempotency-key': 'idem-del-rule-1' },
+  });
+  assert.equal(delRule1.statusCode, 200, delRule1.body);
+  assert.equal(delRule1.json().deleted, true);
+
+  const delRule2 = await app.inject({
+    method: 'DELETE',
+    url: `/api/stores/${storeId}/aolinks/rules/rule-del-test`,
+    headers: { 'idempotency-key': 'idem-del-rule-1' },
+  });
+  assert.equal(delRule2.statusCode, 200, delRule2.body);
+  assert.equal(delRule2.json().idempotency.replayed, true);
+
+  // Watchdog sweep Idempotency-Key replay
+  const wd1 = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/uns/watchdogs/check`,
+    headers: { 'idempotency-key': 'idem-wd-1' },
+    payload: {},
+  });
+  assert.equal(wd1.statusCode, 200, wd1.body);
+  const wd2 = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/uns/watchdogs/check`,
+    headers: { 'idempotency-key': 'idem-wd-1' },
+    payload: {},
+  });
+  assert.equal(wd2.statusCode, 200, wd2.body);
+  assert.equal(wd2.json().idempotency.replayed, true);
+
+  // Non-string action must return 400 validation_error
+  const badActionRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/aolinks/safety/estop-all`,
+    payload: { action: ['trip'] },
+  });
+  assert.equal(badActionRes.statusCode, 400);
+
+  // Cashier role denied with 403 on P0-A endpoints
+  const cashierSetup = setup({ role: 'cashier' });
+  t.after(() => cashierSetup.app.close());
+  const cashierStoreId = 'c65c2ea6-81db-4c65-9ab3-53f774bf6b31';
+  const cashierEstop = await cashierSetup.app.inject({
+    method: 'POST',
+    url: `/api/stores/${cashierStoreId}/aolinks/safety/estop-all`,
+    payload: { action: 'trip' },
+  });
+  assert.equal(cashierEstop.statusCode, 403);
+  const cashierDelRcp = await cashierSetup.app.inject({
+    method: 'DELETE',
+    url: `/api/stores/${cashierStoreId}/aolinks/recipes/rcp-del-test`,
+  });
+  assert.equal(cashierDelRcp.statusCode, 403);
+
+  // SSE stream opens with retry: 2000 directive before snapshot event
+  const sseRes = await app.inject({
+    method: 'GET',
+    url: `/api/stores/${storeId}/aolinks/events/stream?maxPolls=1&pollMs=100`,
+  });
+  assert.equal(sseRes.statusCode, 200, sseRes.body);
+  assert.ok(sseRes.body.startsWith('retry: 2000\nevent: snapshot\n'), `unexpected SSE start: ${sseRes.body.slice(0, 80)}`);
 });

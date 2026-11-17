@@ -494,6 +494,21 @@ impl DriverManager {
         command: &str,
         params: &Value,
     ) -> Result<Value, DriverError> {
+        if driver_id == "*" {
+            return match command {
+                "trip_estop" => {
+                    let reason = params.get("reason").and_then(Value::as_str);
+                    self.execute_safety_all("trip", reason)
+                }
+                "reset_estop" => {
+                    let reason = params.get("reason").and_then(Value::as_str);
+                    self.execute_safety_all("reset", reason)
+                }
+                _ => Err(DriverError::invalid_parameter(
+                    "Wildcard driverId '*' is only supported for 'trip_estop' and 'reset_estop'",
+                )),
+            };
+        }
         let driver = self.drivers.get_mut(driver_id).ok_or_else(|| {
             DriverError::new(
                 "driver_not_found",
@@ -544,6 +559,77 @@ impl DriverManager {
                 .clear_alarm(&format!("safety:{driver_id}:open_safety_door"));
         }
         Ok(res)
+    }
+
+    /// Atomically trips or resets E-Stop across every registered driver in the store.
+    pub fn execute_safety_all(
+        &mut self,
+        action: &str,
+        reason: Option<&str>,
+    ) -> Result<Value, DriverError> {
+        let clean_action = action.trim();
+        let (normalized_action, command) = match clean_action {
+            "trip" | "trip_estop" => ("trip", "trip_estop"),
+            "reset" | "reset_estop" => ("reset", "reset_estop"),
+            _ => {
+                return Err(DriverError::invalid_parameter(
+                    "Invalid safety action; expected 'trip' or 'reset'",
+                ));
+            }
+        };
+        let clean_reason = match reason {
+            Some(r) => {
+                let t = r.trim();
+                if t.len() > 240 {
+                    return Err(DriverError::invalid_parameter(
+                        "Safety reason exceeds 240 characters",
+                    ));
+                }
+                if t.is_empty() { None } else { Some(t) }
+            }
+            None => None,
+        };
+
+        let driver_ids: Vec<String> = self.drivers.keys().cloned().collect();
+        if command == "reset_estop" {
+            for id in &driver_ids {
+                if let Some(driver) = self.drivers.get(id) {
+                    if !driver.protocol().starts_with("simulator/") {
+                        return Err(DriverError::interlock_open(format!(
+                            "Cannot software-reset store E-Stop: physical driver '{id}' ({}) requires physical safety relay reset",
+                            driver.protocol()
+                        )));
+                    }
+                    if matches!(
+                        driver.read_tag("safety.door_open"),
+                        Ok(TagValue::Bool(true))
+                    ) {
+                        return Err(DriverError::interlock_open(format!(
+                            "Cannot reset store E-Stop while safety door on '{id}' is open"
+                        )));
+                    }
+                }
+            }
+        }
+
+        let params = clean_reason.map_or_else(|| json!({}), |r| json!({ "reason": r }));
+        let mut results = Vec::with_capacity(driver_ids.len());
+        for id in &driver_ids {
+            let outcome = self.execute_command(id, command, &params)?;
+            results.push(json!({
+                "driverId": id,
+                "result": outcome,
+            }));
+        }
+
+        Ok(json!({
+            "action": normalized_action,
+            "command": command,
+            "affectedDrivers": driver_ids,
+            "results": results,
+            "safetyInterlockActive": self.safety_interlock_error().is_some(),
+            "reason": clean_reason,
+        }))
     }
 
     fn record_events_into_history(&mut self, events: &[DeviceEvent], record_history: bool) {
@@ -988,6 +1074,8 @@ fn should_replay_wal_record(name: &str, payload: &Value) -> bool {
         | "rule.upsert"
         | "rule.delete"
         | "recipe.upsert"
+        | "recipe.delete"
+        | "safety.estop_all"
         | "uns.bind_tag"
         | "alarm.raise"
         | "alarm.acknowledge"
@@ -1013,6 +1101,52 @@ struct AlarmWalTracker {
 
 type SafetyCycleMap<'a> = BTreeMap<(String, String, &'a str), (Option<u64>, Option<u64>)>;
 
+fn record_safety_wal_transition<'a>(
+    latest_safety: &mut SafetyCycleMap<'a>,
+    latest_alarms: &mut BTreeMap<(String, String), AlarmWalTracker>,
+    store_id: &str,
+    driver_id: &str,
+    kind: &'a str,
+    is_trip: bool,
+    seq: u64,
+) {
+    let alarm_cmd = if kind == "estop" {
+        "trip_estop"
+    } else {
+        "open_safety_door"
+    };
+    let alarm_id = format!("safety:{driver_id}:{alarm_cmd}");
+    if is_trip {
+        latest_safety.insert(
+            (store_id.to_string(), driver_id.to_string(), kind),
+            (Some(seq), None),
+        );
+        let entry = latest_alarms
+            .entry((store_id.to_string(), alarm_id))
+            .or_default();
+        if entry.clear_seq.is_some() {
+            entry.shelve_seq = None;
+        }
+        entry.ack_seq = None;
+        entry.clear_seq = None;
+        entry.cleared_acked = false;
+        entry.last_seq = seq;
+    } else {
+        let s_entry = latest_safety
+            .entry((store_id.to_string(), driver_id.to_string(), kind))
+            .or_default();
+        s_entry.1 = Some(seq);
+        let entry = latest_alarms
+            .entry((store_id.to_string(), alarm_id))
+            .or_default();
+        entry.clear_seq = Some(seq);
+        if entry.ack_seq.is_some() || entry.shelve_seq.is_some() {
+            entry.cleared_acked = true;
+        }
+        entry.last_seq = seq;
+    }
+}
+
 fn compact_wal_records(records: Vec<WalRecord>) -> Vec<WalRecord> {
     let mut keep_seqs: BTreeSet<u64> = BTreeSet::new();
     let mut latest_conn: BTreeMap<(String, String), u64> = BTreeMap::new();
@@ -1022,12 +1156,17 @@ fn compact_wal_records(records: Vec<WalRecord>) -> Vec<WalRecord> {
     let mut uns_by_path: BTreeMap<(String, String), (String, String, u64)> = BTreeMap::new();
     let mut uns_by_driver_tag: BTreeMap<(String, String, String), String> = BTreeMap::new();
     let mut latest_safety: SafetyCycleMap<'_> = BTreeMap::new();
+    let mut known_drivers: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut latest_rule: BTreeMap<(String, String), Option<u64>> = BTreeMap::new();
-    let mut latest_recipe: BTreeMap<(String, String), u64> = BTreeMap::new();
+    let mut latest_recipe: BTreeMap<(String, String), Option<u64>> = BTreeMap::new();
     let mut latest_alarms: BTreeMap<(String, String), AlarmWalTracker> = BTreeMap::new();
     let mut idem_seqs: VecDeque<u64> = VecDeque::new();
 
     for rec in &records {
+        known_drivers
+            .entry(rec.store_id.clone())
+            .or_default()
+            .insert("sim-warehouse-01".to_string());
         if rec.idempotency_key.is_some() {
             if idem_seqs.len() >= 4_096 {
                 idem_seqs.pop_front();
@@ -1036,6 +1175,19 @@ fn compact_wal_records(records: Vec<WalRecord>) -> Vec<WalRecord> {
         }
         match rec.name.as_str() {
             "driver.register_profile" => {
+                if let Some(driver_id) = rec
+                    .payload
+                    .get("id")
+                    .or_else(|| rec.payload.get("driverId"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    known_drivers
+                        .entry(rec.store_id.clone())
+                        .or_default()
+                        .insert(driver_id.to_string());
+                }
                 keep_seqs.insert(rec.seq);
             }
             "recipe.upsert" => {
@@ -1043,7 +1195,45 @@ fn compact_wal_records(records: Vec<WalRecord>) -> Vec<WalRecord> {
                     rec.payload.get("id").and_then(Value::as_str).map(str::trim)
                     && !recipe_id.is_empty()
                 {
-                    latest_recipe.insert((rec.store_id.clone(), recipe_id.to_string()), rec.seq);
+                    latest_recipe
+                        .insert((rec.store_id.clone(), recipe_id.to_string()), Some(rec.seq));
+                }
+            }
+            "recipe.delete" => {
+                if let Some(recipe_id) = rec
+                    .payload
+                    .get("id")
+                    .or_else(|| rec.payload.get("recipeId"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    && !recipe_id.is_empty()
+                {
+                    latest_recipe.insert((rec.store_id.clone(), recipe_id.to_string()), None);
+                }
+            }
+            "safety.estop_all" => {
+                let action = rec
+                    .payload
+                    .get("action")
+                    .and_then(Value::as_str)
+                    .unwrap_or("trip")
+                    .trim();
+                let is_trip = matches!(action, "trip" | "trip_estop");
+                let is_reset = matches!(action, "reset" | "reset_estop");
+                if (is_trip || is_reset)
+                    && let Some(drivers) = known_drivers.get(&rec.store_id)
+                {
+                    for driver_id in drivers {
+                        record_safety_wal_transition(
+                            &mut latest_safety,
+                            &mut latest_alarms,
+                            &rec.store_id,
+                            driver_id,
+                            "estop",
+                            is_trip,
+                            rec.seq,
+                        );
+                    }
                 }
             }
             "alarm.raise" => {
@@ -1190,80 +1380,66 @@ fn compact_wal_records(records: Vec<WalRecord>) -> Vec<WalRecord> {
                     rec.payload.get("driverId").and_then(Value::as_str),
                     rec.payload.get("command").and_then(Value::as_str),
                 ) {
-                    match cmd {
-                        "trip_estop" => {
-                            latest_safety.insert(
-                                (rec.store_id.clone(), driver_id.to_string(), "estop"),
-                                (Some(rec.seq), None),
-                            );
-                            let entry = latest_alarms
-                                .entry((
-                                    rec.store_id.clone(),
-                                    format!("safety:{driver_id}:trip_estop"),
-                                ))
-                                .or_default();
-                            if entry.clear_seq.is_some() {
-                                entry.shelve_seq = None;
+                    if driver_id == "*" {
+                        if matches!(cmd, "trip_estop" | "reset_estop")
+                            && let Some(drivers) = known_drivers.get(&rec.store_id)
+                        {
+                            for id in drivers {
+                                record_safety_wal_transition(
+                                    &mut latest_safety,
+                                    &mut latest_alarms,
+                                    &rec.store_id,
+                                    id,
+                                    "estop",
+                                    cmd == "trip_estop",
+                                    rec.seq,
+                                );
                             }
-                            entry.ack_seq = None;
-                            entry.clear_seq = None;
-                            entry.cleared_acked = false;
-                            entry.last_seq = rec.seq;
                         }
-                        "reset_estop" => {
-                            let s_entry = latest_safety
-                                .entry((rec.store_id.clone(), driver_id.to_string(), "estop"))
-                                .or_default();
-                            s_entry.1 = Some(rec.seq);
-                            let entry = latest_alarms
-                                .entry((
-                                    rec.store_id.clone(),
-                                    format!("safety:{driver_id}:trip_estop"),
-                                ))
-                                .or_default();
-                            entry.clear_seq = Some(rec.seq);
-                            if entry.ack_seq.is_some() || entry.shelve_seq.is_some() {
-                                entry.cleared_acked = true;
-                            }
-                            entry.last_seq = rec.seq;
+                    } else {
+                        known_drivers
+                            .entry(rec.store_id.clone())
+                            .or_default()
+                            .insert(driver_id.to_string());
+                        match cmd {
+                            "trip_estop" => record_safety_wal_transition(
+                                &mut latest_safety,
+                                &mut latest_alarms,
+                                &rec.store_id,
+                                driver_id,
+                                "estop",
+                                true,
+                                rec.seq,
+                            ),
+                            "reset_estop" => record_safety_wal_transition(
+                                &mut latest_safety,
+                                &mut latest_alarms,
+                                &rec.store_id,
+                                driver_id,
+                                "estop",
+                                false,
+                                rec.seq,
+                            ),
+                            "open_safety_door" => record_safety_wal_transition(
+                                &mut latest_safety,
+                                &mut latest_alarms,
+                                &rec.store_id,
+                                driver_id,
+                                "door",
+                                true,
+                                rec.seq,
+                            ),
+                            "close_safety_door" => record_safety_wal_transition(
+                                &mut latest_safety,
+                                &mut latest_alarms,
+                                &rec.store_id,
+                                driver_id,
+                                "door",
+                                false,
+                                rec.seq,
+                            ),
+                            _ => {}
                         }
-                        "open_safety_door" => {
-                            latest_safety.insert(
-                                (rec.store_id.clone(), driver_id.to_string(), "door"),
-                                (Some(rec.seq), None),
-                            );
-                            let entry = latest_alarms
-                                .entry((
-                                    rec.store_id.clone(),
-                                    format!("safety:{driver_id}:open_safety_door"),
-                                ))
-                                .or_default();
-                            if entry.clear_seq.is_some() {
-                                entry.shelve_seq = None;
-                            }
-                            entry.ack_seq = None;
-                            entry.clear_seq = None;
-                            entry.cleared_acked = false;
-                            entry.last_seq = rec.seq;
-                        }
-                        "close_safety_door" => {
-                            let s_entry = latest_safety
-                                .entry((rec.store_id.clone(), driver_id.to_string(), "door"))
-                                .or_default();
-                            s_entry.1 = Some(rec.seq);
-                            let entry = latest_alarms
-                                .entry((
-                                    rec.store_id.clone(),
-                                    format!("safety:{driver_id}:open_safety_door"),
-                                ))
-                                .or_default();
-                            entry.clear_seq = Some(rec.seq);
-                            if entry.ack_seq.is_some() || entry.shelve_seq.is_some() {
-                                entry.cleared_acked = true;
-                            }
-                            entry.last_seq = rec.seq;
-                        }
-                        _ => {}
                     }
                 }
             }
@@ -1280,7 +1456,7 @@ fn compact_wal_records(records: Vec<WalRecord>) -> Vec<WalRecord> {
     keep_seqs.extend(latest_tag.into_values());
     keep_seqs.extend(uns_by_path.into_values().map(|(_, _, seq)| seq));
     keep_seqs.extend(latest_rule.into_values().flatten());
-    keep_seqs.extend(latest_recipe.into_values());
+    keep_seqs.extend(latest_recipe.into_values().flatten());
     let mut cleared_alarms: Vec<((String, String), AlarmWalTracker)> = Vec::new();
     for (key, tracker) in latest_alarms {
         if tracker.cleared_acked {
@@ -1737,5 +1913,32 @@ mod wal_compaction_tests {
             .map(|r| r.seq)
             .collect();
         assert!(safety_seqs.is_empty());
+    }
+
+    #[test]
+    fn compaction_tracks_recipe_deletes_and_safety_estop_all_cycles() {
+        let records = vec![
+            wal_rec(
+                1,
+                "recipe.upsert",
+                json!({ "id": "rcp-keep", "name": "Keep", "productCode": "P1", "setpoints": [] }),
+            ),
+            wal_rec(
+                2,
+                "recipe.upsert",
+                json!({ "id": "rcp-drop", "name": "Drop", "productCode": "P2", "setpoints": [] }),
+            ),
+            wal_rec(3, "recipe.delete", json!({ "id": "rcp-drop" })),
+            wal_rec(
+                4,
+                "driver.register_profile",
+                json!({ "id": "plc-2", "protocol": "modbus_tcp" }),
+            ),
+            wal_rec(5, "safety.estop_all", json!({ "action": "trip" })),
+        ];
+        let compacted = compact_wal_records(records);
+        assert!(compacted.iter().any(|r| r.seq == 1));
+        assert!(!compacted.iter().any(|r| r.seq == 2));
+        assert!(compacted.iter().any(|r| r.seq == 5));
     }
 }
