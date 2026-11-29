@@ -1,5 +1,15 @@
 # Chuẩn bị hosting Slink trên Render
 
+## Quy trình phát hành hiện hành (29/11/2026)
+
+Render `Slink` đã được kiểm tra và chỉnh trực tiếp: Auto-Deploy **Off**, Health Check Path `/api/ready`. Cấu hình thật trên Render có thể khác `render.yaml`; kiểm tra lại ở **Slink → Settings** trước mỗi đợt phát hành. Dịch vụ được gọi mỗi 5 phút theo thông tin chủ dự án, nhưng đó không phải kiểm tra nghiệp vụ hoặc chứng cứ khôi phục.
+
+Sau khi workflow `.github/workflows/production-release.yml` được đưa lên `main`, chỉ phát hành từ **GitHub → Actions → Release Slink after backup and migration → Run workflow**, chọn `main` và nhập lý do. Workflow tự chạy đúng thứ tự: kiểm thử → sao lưu mã hóa và tải artifact → migration → kiểm tra quyền → triển khai **đúng commit** → chờ Render live và `/api/ready`. Cần có `RENDER_API_KEY`, `MIGRATION_DATABASE_URL`, `SLINK_BACKUP_ENCRYPTION_KEY` trong GitHub Environment `production`; `SLINK_BACKUP_KEY_ID` là biến tùy chọn. Khóa Render chỉ cấp phạm vi cần thiết cho dịch vụ Slink và nhập trực tiếp trong GitHub Secrets, không gửi qua chat hoặc commit. Khi thiếu khóa hoặc Render bật lại Auto-Deploy, workflow dừng trước khi thay đổi cơ sở dữ liệu.
+
+Workflow `Prepare production database` vẫn dành cho migration riêng. Ô backup giờ chỉ nhận **run ID** của workflow `Production encrypted backup` đã thành công trong 24 giờ gần nhất và còn artifact mã hóa; không nhận tên tệp hoặc chuỗi tùy ý. Sau migration riêng, mã chưa tự lên Render; cần phát hành bằng quy trình được kiểm soát. Nếu có migration mới, ưu tiên workflow phát hành thống nhất ở trên.
+
+Một workflow xanh và `/api/ready` chưa đủ để nhận khách thật. Diễn tập restore phải dùng database tách biệt; các luồng bán–kho–tiền, Android/iOS thật và bảo mật vẫn theo cổng ở `docs/DELIVERY_ROADMAP.md`.
+
 ## Trạng thái
 
 Ngày 04/11/2026, bản đang chạy trên Render là `99d6573` (PR #37), với schema production tới `0026`. Bản ngoại tuyến cần chạy migration `0027` trước khi đưa runtime mới vào main để Render triển khai. Kiểm tra mục phát hành bên dưới; trạng thái triển khai phải được xác nhận lại trên Render.
