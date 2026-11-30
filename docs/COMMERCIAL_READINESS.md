@@ -1,6 +1,8 @@
 # Slink — chuẩn bị tích hợp thương mại
 
-## Trạng thái đã kiểm tra
+Hiện trạng ngày 30/11/2026 và điều kiện giao dịch đầu tiên nằm ở [đánh giá production](PRODUCTION_ASSESSMENT_20261130.md). Hiện có adapter cho nhiều nhà cung cấp, tiền gói thủ công trên nhánh local, Render/Supabase đang phục vụ và backup tự động. Trạng thái tích hợp được xác nhận ở từng môi trường và từng nhà cung cấp.
+
+## Trạng thái tại mốc lập ma trận ban đầu
 
 | Khả năng | Hiện trạng | Điều kiện trước khi gọi là tích hợp thật |
 | --- | --- | --- |

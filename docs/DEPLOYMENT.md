@@ -1,5 +1,7 @@
 # Slink — triển khai ứng dụng
 
+> Xem [đánh giá production ngày 30/11/2026](PRODUCTION_ASSESSMENT_20261130.md) để biết cấu hình Render/Supabase, CI, backup và các cổng còn mở. Các đoạn mô tả môi trường chưa được cấp trong tài liệu này phản ánh mốc chuẩn bị ban đầu.
+
 Tài liệu này đóng gói đường chạy của ứng dụng thành container có thể đưa lên máy chủ Node tương thích Docker. Container không tạo database, không chạy migration khi khởi động và không bao gồm dữ liệu cửa hàng. Đây là nền triển khai lặp lại được; nó chưa phải một lần phát hành production đã nghiệm thu.
 
 ## Phiên bản và đầu ra

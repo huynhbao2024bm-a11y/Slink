@@ -1,5 +1,12 @@
 # Slink — Delivery roadmap and evidence ledger
 
+## 2026-11-30 · Quyết định và thứ tự chuẩn bị production
+
+- Kết luận hiện tại: demo có kiểm soát, chưa mở bán công khai. Kế hoạch từ chốt môi trường thử đến pilot và mở bán, cùng bảng nghiệp vụ và các cổng còn thiếu, nằm trong [Đánh giá production ngày 30/11](PRODUCTION_ASSESSMENT_20261130.md). Các mục lịch sử bên dưới giữ mốc kiểm tra theo ngày.
+- GitHub main và Render đang ở `64fc74b`. Render Auto-Deploy tắt và `/api/ready` trả 200. GitHub main có hai kiểm tra bắt buộc. Backup [46332815156](https://github.com/huynhbao2024bm-a11y/Slink/actions/runs/46332815156) thành công, chưa diễn tập khôi phục chính archive production này.
+- Commit quản trị cục bộ `25708d7` đạt 134/134 kiểm thử máy chủ và E2E theo phạm vi đã ghi. PostgreSQL 18 thử khôi phục 69 bảng. Mục đích kế tiếp là có staging tương đương production, khôi phục backup thật trong vùng cô lập và khóa trình tự phát hành. Sau đó nghiệm thu kho, thu chi và đồng bộ hai máy trước khi pilot.
+- Giữ tài khoản Super Admin đã chốt trong cấu hình triển khai, không đưa email hoặc khóa bí mật vào hồ sơ công khai. Nhánh pháp lý local `ca35c7d` là bản dự thảo, chờ hoàn thiện chủ thể, dữ liệu và quy trình xử lý.
+
 ## 2026-11-30 · Quản trị theo đặc tả hai cấp
 
 - Máy chủ có Super Admin và Ops, email Super Admin phải có trong danh sách triển khai. OTP chỉ cấp cho phiên đang đăng nhập. Thao tác nhạy cảm nhập mã xác nhận. Phân quyền, chống gửi trùng và nhật ký trước/sau được kiểm tra tại máy chủ và PostgreSQL.
@@ -399,7 +406,7 @@ This is the work order for continuing Slink. At each step, finish the work possi
 
 **Required cadence:** inspect current runtime and records before business-data work; choose the highest-priority open item; preserve user-approved design; implement server-side validation and transactional writes for business changes; use existing project policy for checks; update roadmap status and evidence immediately; carry exact external dependencies forward. If only static checks were possible, label them static and leave the relevant gate open.
 
-## Current next action
+## Historical next actions — snapshot 2026-10-15
 
 **Item 1 remains in progress.** The server supports product CSV import and customer/supplier opening balances; disposable PGlite acceptance covered VND/inventory precision, idempotency, validation, rollback, permission checks and ledger writes. Static review found and closed gaps around required sale price, conflict diagnostics, full-batch preview, stale file reads, and accurate physical CSV source lines (including blank lines and quoted multiline fields). A concurrent unique conflict is now re-read within the authenticated store scope so the operator receives the conflicting row when available. These latest changes have not been runtime-verified. The transfer of 25 tables and 146 rows from a copied PGlite snapshot into native PostgreSQL is a local store-migration result, not acceptance of the CSV onboarding screen. Browser file selection, preview-to-submit behavior, native CSV import, and a representative store setup remain open.
 

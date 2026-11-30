@@ -6,7 +6,7 @@ Mục đích của thư mục này là giữ hướng sản phẩm, quyết đ�
 
 1. [`PROJECT_MANDATE.md`](PROJECT_MANDATE.md) — mục tiêu không được thu nhỏ, cách chọn việc, quy tắc làm và tiêu chuẩn bằng chứng.
 2. [`BUILD_CHARTER.md`](BUILD_CHARTER.md) — định nghĩa sản phẩm hoàn chỉnh và các cổng bắt buộc trước khi giao khách.
-3. [`DELIVERY_ROADMAP.md`](DELIVERY_ROADMAP.md) — hiện trạng đã kiểm chứng, thiếu sót, ưu tiên kế tiếp và phụ thuộc bên ngoài.
+3. [`DELIVERY_ROADMAP.md`](DELIVERY_ROADMAP.md) — nhật ký bằng chứng và mốc hiện tại. Xem [đánh giá và kế hoạch production](PRODUCTION_ASSESSMENT_20261130.md) để biết thứ tự thực hiện, tiêu chí đạt và cổng đang chặn mở bán.
 4. [`PRODUCT.md`](PRODUCT.md) — luồng nghiệp vụ, hành vi giao diện và nghiên cứu sản phẩm; bắt buộc trước khi đổi nghiệp vụ.
 5. [`BACKEND_SETUP.md`](BACKEND_SETUP.md) — cách chạy API, cơ sở dữ liệu và giới hạn triển khai.
 6. [`DEPLOYMENT.md`](DEPLOYMENT.md) — đóng gói container, chạy migration và các cổng vận hành production.
