@@ -1,5 +1,13 @@
 # Slink — Delivery roadmap and evidence ledger
 
+## 2026-11-30 · Hoàn tiền, yêu cầu dữ liệu và trình soạn chính sách
+
+- Đã thêm sổ ghi khoản hoàn có đối chiếu, luồng trả khoản thừa/thiếu payOS và báo cáo tiền gói sau hoàn. Kiểm thử cục bộ xác nhận số tiền không vượt hạn mức, cùng mã không ghi lặp và chỉ đảo hạn gói trong trường hợp hoàn đủ có cùng mốc hạn. Báo cáo CSV giữ dòng tiền hoàn và loại giao dịch.
+- Có yêu cầu dữ liệu theo tài khoản và cửa hàng, chặn truy cập chéo và Ops, kiểm tra quyền khi duyệt, lưu nhật ký và mã hồ sơ. Hồ sơ tài khoản tải riêng theo yêu cầu truy cập đã duyệt. Việc thực hiện xóa dữ liệu cần luồng xử lý theo phạm vi lưu giữ và nhà cung cấp, không tự xóa chỉ vì duyệt hồ sơ.
+- Chính sách nhận Markdown giới hạn, không cho HTML thô hoặc ảnh qua Markdown. Hộp thoại ứng dụng đọc bản công bố qua cùng đường dẫn máy chủ khi có mạng. Kiểm thử cục bộ xác nhận định dạng và bộ lọc liên kết.
+- Bộ kiểm thử máy chủ 138/138 đạt trong đợt. Bài tích hợp và trình duyệt thử lại thành công sau khi bổ sung tải hồ sơ tài khoản. PostgreSQL 18 local diễn tập và đối chiếu 73 bảng dữ liệu thử.
+- Các mục kế tiếp vẫn là reset demo cô lập, hạ cấp ngoài AI, ghi nguồn giới thiệu lúc đăng ký và kho mẫu huấn luyện có đồng ý từ cửa hàng. Chưa gửi lên GitHub hoặc kích hoạt trên Render.
+
 ## 2026-11-30 · Hoàn thiện quản trị và thu tiền gói
 
 - Nối quyền cấp/đổi/thu hồi Super Admin từ danh sách email được phê duyệt. Tài khoản nhận quyền phải hoạt động và xác minh email. Thao tác vô hiệu OTP quản trị cũ, ghi lý do và trạng thái trước/sau.

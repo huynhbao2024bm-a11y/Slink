@@ -109,7 +109,7 @@
     description,
     url: canonicalUrl,
     inLanguage: 'vi',
-    dateModified: LAST_UPDATED_ISO,
+    dateModified: options?.published?.updatedAt || LAST_UPDATED_ISO,
     isPartOf: { '@type': 'WebSite', name: 'Slink', url: `${rawOrigin}/` },
   }).replace(/</g, '\\u003c')}</script>` : ''}
   <style>
@@ -127,7 +127,7 @@
 <body>
   <main>
     <h1>${esc(heading)}</h1>
-    ${options?.published ? `<div class="legal-doc"><p>Phiên bản ${esc(options.published.revision)} · ${esc(options.published.updatedAt?.slice(0,10))}</p><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(options.published.value.body)}</div></div>` : renderLegalSectionsHtml(kind)}
+    ${options?.published ? `<div class="legal-doc"><p>Phiên bản ${esc(options.published.revision)} · ${esc(options.published.updatedAt?.slice(0,10))}</p>${typeof options.publishedMarkup === 'string' ? `<div style="overflow-wrap:anywhere">${options.publishedMarkup}</div>` : `<div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(options.published.value.body)}</div>`}</div>` : renderLegalSectionsHtml(kind)}
     <nav class="nav">
       <a href="/">← Quay lại Slink</a>
       <a href="${otherHref}">${esc(otherLabel)}</a>

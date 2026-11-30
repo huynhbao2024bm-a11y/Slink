@@ -46,9 +46,10 @@ const { registerIntegrationRoutes } = require('./integrations');
 const { registerHrCrmRoutes } = require('./hr-crm');
 const { registerBatchRoutes } = require('./batches');
 const { registerShiftRoutes } = require('./shifts');
+const { registerPrivacyRoutes } = require('./platform-privacy');
 const { registerSubscriptionRoutes } = require('./platform-subscriptions');
 const { registerPlatformAdminRoutes } = require('./platform-admin');
-const { DOCUMENTS, readPublicConfig, publicBanner } = require('./platform-config');
+const { DOCUMENTS, readPublicConfig, publicBanner, renderPublishedPolicy } = require('./platform-config');
 const legalContent = require('../legal-content');
 
 const APP_ROOT = path.resolve(__dirname, '..');
@@ -483,7 +484,7 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
       const published = config[key];
       if (!published && !['terms','privacy'].includes(key)) return reply.callNotFound();
       return reply.header('cache-control', 'no-cache').type('text/html; charset=utf-8').send(legalContent.renderStandaloneLegalPage(key, {
-        origin: resolvePublicOrigin(request, env), title, published,
+        origin: resolvePublicOrigin(request, env), title, published, publishedMarkup: renderPublishedPolicy(published),
       }));
     });
   }
@@ -519,6 +520,7 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
   if (pool) {
     registerAuthRoutes(app, { pool, env, firebaseVerifier });
     registerPlatformAdminRoutes(app, { pool, env, sendOtp: sendAdminOtp });
+    registerPrivacyRoutes(app,{pool,env});
     registerSubscriptionRoutes(app, { pool, env, payos:subscriptionPayos });
     registerProductRoutes(app, { pool, env });
     registerProductImageRoutes(app, { pool, env });

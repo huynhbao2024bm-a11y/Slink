@@ -194,9 +194,18 @@
     const title = k === 'privacy' ? 'Chính sách bảo mật' : 'Điều khoản sử dụng';
     const legal = window.SlinkLegalContent;
     const html = legal
-      ? `<div class='legal-modal-body' style='max-height:60vh;overflow:auto;padding-right:4px'>${legal.renderLegalSectionsHtml(k)}<p class='muted' style='margin-top:14px;font-size:12px'>Cập nhật: ${S.fn.esc(legal.LAST_UPDATED || '')} · <a href='/legal/${k}' target='_blank' rel='noopener'>Mở trang độc lập</a></p></div>`
+      ? `<div class='legal-modal-body' style='max-height:60vh;overflow:auto;padding-right:4px'>${legal.renderLegalSectionsHtml(k)}<p class='muted' style='margin-top:14px;font-size:12px'><a href='/legal/${k}' target='_blank' rel='noopener'>Mở trang độc lập</a></p></div>`
       : `<div class='empty-state'><a href='/legal/${k}' target='_blank' rel='noopener'>Xem ${S.fn.esc(title)}</a></div>`;
     S.fn.showModal(title, '', html, `<button class='btn btn-primary' type='button' data-action='close-modal'>Đóng</button>`, true);
+    const target = document.querySelector('.legal-modal-body');
+    if (!target) return;
+    fetch('/legal/' + k, { cache:'no-store',credentials:'same-origin' })
+      .then(response => response.ok ? response.text() : '')
+      .then(source => {
+        if (!source || !target.isConnected) return;
+        const policy = new DOMParser().parseFromString(source,'text/html').querySelector('.legal-doc');
+        if (policy) target.querySelector('.legal-doc')?.replaceWith(document.importNode(policy,true));
+      }).catch(() => { /* Keep the built-in policy available offline. */ });
   }
 
 

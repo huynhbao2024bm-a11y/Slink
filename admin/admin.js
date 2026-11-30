@@ -73,18 +73,46 @@ async function load() {
           }
         }
         row.append(identity,actions); list.append(row); continue;
+      } else if (tab === 'privacy-requests') {
+        const kinds = {access:'Nhận dữ liệu cá nhân','erase-account':'Xóa tài khoản','erase-store':'Xóa dữ liệu cửa hàng'};
+        const states = {received:'Đã nhận',reviewing:'Đang xem xét','awaiting-user':'Cần bổ sung',approved:'Đã duyệt',fulfilled:'Đã xử lý',declined:'Từ chối',cancelled:'Đã rút'};
+        identity.append(node('strong',kinds[item.kind]), node('p',item.email + (item.store_name ? ' · ' + item.store_name : ''),'muted'),
+          node('span',states[item.state],'badge'),node('p','Mã: ' + item.id,'muted'));
+        if (item.subject_note) identity.append(node('p',item.subject_note));
+        if (item.public_reply) identity.append(node('p','Phản hồi: ' + item.public_reply,'muted'));
+        if (item.evidence_ref) identity.append(node('p','Hồ sơ: ' + item.evidence_ref,'muted'));
+        const actions = node('div',null,'actions');
+        if (item.state==='received') actions.append(privacyAction(item,'Bắt đầu xem xét','reviewing'));
+        if (item.state==='reviewing') {
+          actions.append(privacyAction(item,'Yêu cầu bổ sung','awaiting-user'),privacyAction(item,'Duyệt xử lý','approved'),privacyAction(item,'Từ chối','declined'));
+        }
+        if (item.state==='approved') actions.append(privacyAction(item,'Ghi nhận đã xử lý','fulfilled'),privacyAction(item,'Xem xét lại','reviewing'));
+        row.append(identity,actions); list.append(row); continue;
       } else if (tab === 'subscription-checkouts') {
-        const status = {pending:'Đang chờ',partial:'Nhận một phần',paid:'Đã xác nhận',expired:'Hết hạn',review:'Cần đối soát'};
+        const status = {pending:'Đang chờ',partial:'Nhận một phần',paid:'Đã xác nhận',expired:'Hết hạn',review:'Cần đối soát',refunded:'Đã trả lại tiền'};
         identity.append(node('strong',item.store_name + ' · Mã ' + item.order_code),
           node('p','Đã nhận ' + money(item.received) + ' / ' + money(item.amount_vnd) + ' · ' + item.months + ' tháng'),
           node('span',status[item.status],'badge'));
+        if (item.refunded) identity.append(node('p','Đã trả lại ' + money(item.refunded),'muted'));
+        if (isSuper && BigInt(item.refundable_vnd || 0)>0n) {
+          const actions = node('div',null,'actions');
+          actions.append(refundAction(item,true));
+          row.append(identity,actions); list.append(row); continue;
+        }
       } else if (tab === 'payments') {
-        identity.append(node('strong', item.store_name), node('p', item.reference + ' · ' + money(item.amount_vnd) + ' · ' + item.months + ' tháng'), node('p', new Date(item.paid_at).toLocaleString('vi-VN'), 'muted'));
+        identity.append(node('strong',item.store_name),node('p',item.reference + ' · ' + money(item.amount_vnd) + ' · ' + item.months + ' tháng'),
+          node('p',new Date(item.paid_at).toLocaleString('vi-VN'),'muted'));
+        if (BigInt(item.refunded_vnd || 0)>0n) identity.append(node('p','Đã hoàn ' + money(item.refunded_vnd),'muted'));
+        if (isSuper && BigInt(item.refundable_vnd || 0)>0n) {
+          const actions = node('div',null,'actions');
+          actions.append(refundAction(item,false));
+          row.append(identity,actions); list.append(row); continue;
+        }
       } else if (tab === 'ai-usage') {
         identity.append(node('strong', item.store_name), node('p', item.day + ' · ' + (configLabels[item.task] || item.task)), node('p', item.calls + ' lượt · ' + item.input_tokens + ' token vào · ' + item.output_tokens + ' token ra', 'muted'));
         if (item.estimated_cost_vnd != null) identity.append(node('p','Ước tính theo đơn giá hiện tại: ' + money(item.estimated_cost_vnd),'muted'));
       } else if (tab === 'events') {
-        const names = { 'user-status': 'Đổi trạng thái tài khoản', 'store-status': 'Đổi trạng thái cửa hàng', 'revoke-sessions': 'Thu hồi phiên đăng nhập', bootstrap: 'Khởi tạo quản trị' };
+        const names = { 'user-status': 'Đổi trạng thái tài khoản', 'store-status': 'Đổi trạng thái cửa hàng', 'revoke-sessions': 'Thu hồi phiên đăng nhập', bootstrap: 'Khởi tạo quản trị', 'subscription-refund': 'Ghi hoàn tiền gói', 'checkout-refund': 'Ghi trả khoản chưa tính doanh thu' };
         identity.append(node('strong', names[item.action] || item.action), node('p', `${item.actor_email} · ${new Date(item.created_at).toLocaleString('vi-VN')}`, 'muted'), node('p', item.reason), ...(item.target_id ? [node('p','Mã: ' + item.target_id,'muted')] : []));
         if (item.before_value || item.after_value) {
           const detail = node('details'); detail.append(node('summary','Xem thay đổi'));
@@ -145,6 +173,7 @@ async function start() {
     isSuper = session.role === 'super';
     storageKey = 'slink-platform-pending:' + session.userId;
     document.querySelector('[data-tab="users"]').hidden = !isSuper;
+    document.querySelector('[data-tab="privacy-requests"]').hidden = !isSuper;
     $('otp').hidden = session.verified;
     if (!session.verified) {
       $('summary').replaceChildren(); $('workspace').hidden = true; $('message').textContent = ''; return;
@@ -171,7 +200,7 @@ async function start() {
     }
   } catch (error) { $('workspace').hidden = true; $('summary').replaceChildren(); $('message').replaceChildren(node('span', error.message + ' ')); const link = node('a', 'Mở Slink'); link.href = '/'; $('message').append(link); }
 }
-document.querySelectorAll('[data-tab]').forEach(button => button.onclick = () => { tab = button.dataset.tab; offset = 0; document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-pressed', String(b === button))); $('search-form').hidden = !['stores','users','events','referrals','subscription-checkouts'].includes(tab); $('event-date').hidden = tab !== 'events'; $('store-filter-label').hidden = tab !== 'stores'; load(); });
+document.querySelectorAll('[data-tab]').forEach(button => button.onclick = () => { tab = button.dataset.tab; offset = 0; document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-pressed', String(b === button))); $('search-form').hidden = !['stores','users','events','referrals','subscription-checkouts','privacy-requests'].includes(tab); $('event-date').hidden = tab !== 'events'; $('store-filter-label').hidden = tab !== 'stores'; load(); });
 $('store-filter').onchange = () => { offset = 0; load(); };
 $('search-form').onsubmit = e => { e.preventDefault(); search = $('search').value.trim(); offset = 0; load(); };
 $('prev').onclick = () => { offset = Math.max(0, offset - 50); load(); }; $('next').onclick = () => { offset += 50; load(); };
@@ -265,6 +294,27 @@ function paymentAction(item) {
     return () => ({ reference: reference(), amountVnd: String(amount()), duration: Number(select.value) });
   });
 }
+function privacyAction(item,label,status) {
+  return actionButton(label,item,'privacy-requests/' + item.id + '/review',status,parent => {
+    const reply = field(parent,'Phản hồi cho người gửi','', 'textarea',['awaiting-user','declined','fulfilled'].includes(status));
+    if (status==='fulfilled') parent.append(node('p','Chỉ đánh dấu sau khi công việc đã thực hiện và có hồ sơ đối chiếu.'));
+    const proof = status==='fulfilled' ? field(parent,'Mã hồ sơ đối chiếu','', 'text',true) : () => undefined;
+    return () => ({ revision:item.revision,reply:reply(),evidenceRef:proof() });
+  });
+}
+function refundAction(item, checkout) {
+  const route = checkout ? 'subscription-checkouts/refund' : 'payments/' + item.id + '/refund';
+  return actionButton('Ghi khoản đã hoàn', { ...item, name:item.store_name }, route, null, parent => {
+    parent.append(node('p','Chỉ ghi sau khi đã chuyển trả tiền và kiểm tra sao kê. Slink không thực hiện chuyển tiền.'));
+    const reference = field(parent,'Mã giao dịch hoàn ngân hàng','', 'text',true);
+    const amount = field(parent,'Số tiền đã hoàn (đ)',item.refundable_vnd,'number',true,Number(item.refundable_vnd));
+    const revoke = item.may_revoke && !checkout
+      ? field(parent,'Khôi phục hạn gói trước lần thu này khi hoàn đủ',false,'checkbox')
+      : () => false;
+    return () => ({ reference:reference(),amountVnd:String(amount()),revokeEntitlement:revoke(),
+      ...(checkout ? {orderCode:item.order_code} : {}) });
+  });
+}
 const configLabels = {
   identity:'Thông tin pháp lý và liên hệ',terms:'Điều khoản sử dụng',privacy:'Bảo vệ thông tin cá nhân',
   'payment-policy':'Thanh toán, gia hạn và hoàn tiền','service-policy':'Cung cấp dịch vụ',
@@ -286,6 +336,11 @@ const aiFields = [['enabled','Đang bật','checkbox',true],['prompt','Hướng 
 function configFields(parent, key, existing) {
   const schema = schemas[key] || (key.startsWith('ai-') ? aiFields : [['body','Nội dung công bố','textarea']]);
   const readers = schema.map(([name,label,type,fallback]) => [name,field(parent,label,existing[name] ?? fallback,type)]);
+  if (['terms','privacy','payment-policy','service-policy'].includes(key)) {
+    const useMarkdown = field(parent,'Định dạng Markdown',existing.format==='markdown','checkbox');
+    readers.push(['format',() => useMarkdown() ? 'markdown' : 'text']);
+    parent.append(node('p','Dùng # cho tiêu đề, - cho danh sách và **chữ** để in đậm. Liên kết dùng HTTPS.','muted'));
+  }
   if (key === 'identity' && isSuper) {
     let logo = existing.ministryImage || '';
     const label = node('label','Biểu trưng Bộ Công Thương (PNG, tối đa 64 KB)');
@@ -343,7 +398,7 @@ function renderTraction(data) {
     ['Cửa hàng có đơn trong 24 giờ / 7 ngày',data.dau + ' / ' + data.wau],
     ['Có đơn vào ngày thứ 7',ratio(data.retention7)],['Có đơn vào ngày thứ 30',ratio(data.retention30)],
     ['Tỷ lệ chuyển từ thử sang trả phí',(() => { const c = data.trialConversion; return c?.eligible ? ratio({eligible:c.eligible,returned:c.converted}) : 'Chưa đủ dữ liệu'; })()],
-    ['Cửa hàng đã trả tiền gói',data.payingStores],['Tiền gói thu lũy kế',money(data.revenueVnd)],
+    ['Cửa hàng đã trả tiền gói',data.payingStores],['Tiền gói sau hoàn',money(data.revenueVnd)],
     ['Tiền gói quy đổi tháng đang hiệu lực',money(data.monthlyEquivalentVnd)],['Đơn hàng đã ghi',data.orders],
   ];
   for (const [label,value] of metrics) { const row = node('article',null,'row'); row.append(node('span',label,'identity'),node('strong',value)); $('list').append(row); }

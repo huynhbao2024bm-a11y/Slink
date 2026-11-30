@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Yêu cầu dữ liệu · Slink</title>
+  <link rel="stylesheet" href="/yeu-cau-du-lieu/page.css">
+  <script defer src="/yeu-cau-du-lieu/page.js"></script>
+</head>
+<body>
+  <header><a href="/">Về Slink</a></header>
+  <main>
+    <h1>Yêu cầu dữ liệu</h1>
+    <p id="privacy-message" role="status" aria-live="polite"></p>
+    <form id="privacy-form" hidden>
+      <label for="privacy-kind">Bạn muốn làm gì?</label>
+      <select id="privacy-kind">
+        <option value="access">Xem hoặc nhận dữ liệu cá nhân</option>
+        <option value="erase-account">Yêu cầu xóa dữ liệu tài khoản</option>
+        <option value="erase-store" hidden>Xóa dữ liệu cửa hàng</option>
+      </select>
+      <label for="privacy-note">Ghi chú (nếu có)</label>
+      <textarea id="privacy-note" maxlength="500" rows="3"></textarea>
+      <p class="muted">Không gửi mật khẩu, mã OTP hoặc giấy tờ cá nhân qua ghi chú.</p>
+      <button type="submit">Gửi yêu cầu</button>
+    </form>
+    <section aria-label="Yêu cầu đã gửi" id="privacy-list"></section>
+  </main>
+</body>
+</html>

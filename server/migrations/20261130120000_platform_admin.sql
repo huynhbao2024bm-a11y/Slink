@@ -204,11 +204,13 @@ DECLARE
   before_data jsonb;
   after_data jsonb;
   next_expiry timestamptz;
+  prior_expiry timestamptz;
   base_trial timestamptz;
   amount bigint;
   duration integer;
   reference_code text;
   prior public.platform_admin_events%ROWTYPE;
+  audit_payload jsonb;
   reward public.platform_referral_rewards%ROWTYPE;
   referrer uuid;
   referral_rules jsonb;
@@ -264,30 +266,59 @@ BEGIN
     RETURN result;
   ELSIF op = 'payment-export' THEN
     SELECT COALESCE(jsonb_agg(to_jsonb(r)), '[]'::jsonb) INTO result FROM (
-      SELECT p.reference,p.amount_vnd::text,p.months,p.paid_at,s.name AS store_name
-      FROM public.platform_subscription_payments p JOIN public.stores s ON s.id=p.store_id
-      WHERE p.paid_at >= (payload->>'from')::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh'
-         AND p.paid_at < ((payload->>'to')::date+1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh'
-      ORDER BY p.paid_at,p.id LIMIT 50001
+      SELECT movements.reference,movements.amount_vnd::text,movements.months,movements.paid_at,movements.kind,s.name AS store_name
+      FROM (
+        SELECT id,store_id,reference,amount_vnd,months,paid_at,'receipt'::text AS kind FROM public.platform_subscription_payments
+        UNION ALL
+        SELECT id,store_id,reference,-amount_vnd,NULL,recorded_at,CASE WHEN payment_id IS NULL THEN 'checkout-refund' ELSE 'refund' END
+          FROM public.platform_subscription_refunds
+      ) movements JOIN public.stores s ON s.id=movements.store_id
+      WHERE movements.paid_at >= (payload->>'from')::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh'
+         AND movements.paid_at < ((payload->>'to')::date+1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh'
+      ORDER BY movements.paid_at,movements.id LIMIT 50001
+    ) r;
+    RETURN result;
+  ELSIF op = 'privacy-requests' THEN
+    SELECT COALESCE(jsonb_agg(to_jsonb(r)), '[]'::jsonb) INTO result FROM (
+      SELECT c.id,c.kind,c.state,c.subject_note,c.public_reply,c.evidence_ref,c.revision,c.created_at,c.updated_at,
+        u.email,s.name AS store_name
+      FROM public.platform_privacy_requests c JOIN public.users u ON u.id=c.user_id
+      LEFT JOIN public.stores s ON s.id=c.store_id
+      WHERE term='' OR u.email ILIKE '%'||term||'%' OR c.id::text=term OR s.name ILIKE '%'||term||'%'
+      ORDER BY CASE WHEN c.state IN ('received','reviewing','awaiting-user','approved') THEN 0 ELSE 1 END,c.created_at DESC,c.id
+      LIMIT 51 OFFSET page_offset
     ) r;
     RETURN result;
   ELSIF op = 'subscription-checkouts' THEN
     SELECT COALESCE(jsonb_agg(to_jsonb(r)), '[]'::jsonb) INTO result FROM (
       SELECT c.order_code, s.name AS store_name, c.amount_vnd, c.months, c.created_at, c.expires_at,
-        COALESCE(receipts.received,0) AS received,
-        CASE WHEN receipts.received>c.amount_vnd THEN 'review'
-          WHEN c.payment_id IS NOT NULL THEN 'paid' WHEN receipts.received>0 THEN 'partial'
+        totals.received, totals.refunded,
+        greatest(0,totals.received-totals.refunded-CASE WHEN c.payment_id IS NOT NULL THEN c.amount_vnd ELSE 0 END) AS refundable_vnd,
+        CASE WHEN totals.received-totals.refunded>c.amount_vnd THEN 'review'
+          WHEN c.payment_id IS NOT NULL THEN 'paid'
+          WHEN totals.refunded>0 THEN CASE WHEN totals.received=totals.refunded THEN 'refunded' ELSE 'review' END
+          WHEN totals.received>0 THEN 'partial'
           WHEN c.expires_at<=now() THEN 'expired' ELSE 'pending' END AS status
       FROM public.platform_subscription_checkouts c JOIN public.stores s ON s.id=c.store_id
-      LEFT JOIN LATERAL (SELECT sum(amount_vnd) AS received FROM public.platform_subscription_transfers WHERE order_code=c.order_code) receipts ON true
+      CROSS JOIN LATERAL (
+        SELECT COALESCE((SELECT sum(amount_vnd) FROM public.platform_subscription_transfers WHERE order_code=c.order_code),0) AS received,
+          COALESCE((SELECT sum(amount_vnd) FROM public.platform_subscription_refunds WHERE order_code=c.order_code),0) AS refunded
+      ) totals
       WHERE term='' OR s.name ILIKE '%'||term||'%' OR c.order_code::text=term
       ORDER BY c.created_at DESC,c.order_code DESC LIMIT 51 OFFSET page_offset
     ) r;
     RETURN result;
   ELSIF op = 'payments' THEN
     SELECT COALESCE(jsonb_agg(to_jsonb(r)), '[]'::jsonb) INTO result FROM (
-      SELECT p.id, p.reference, p.amount_vnd::text, p.months, p.paid_at, s.name AS store_name
-      FROM public.platform_subscription_payments p JOIN public.stores s ON s.id = p.store_id
+      SELECT p.id,p.reference,p.amount_vnd::text,p.months,p.paid_at,s.name AS store_name,
+        COALESCE(r.total,0)::text AS refunded_vnd, (p.amount_vnd-COALESCE(r.total,0))::text AS refundable_vnd,
+        (p.entitlement_baseline_known AND a.pro_until=p.resulting_pro_until AND NOT EXISTS(
+          SELECT 1 FROM public.platform_subscription_payments newer
+            WHERE newer.store_id=p.store_id AND (newer.paid_at,newer.id)>(p.paid_at,p.id)
+        )) AS may_revoke
+      FROM public.platform_subscription_payments p JOIN public.stores s ON s.id=p.store_id
+      LEFT JOIN public.platform_store_access a ON a.store_id=p.store_id
+      LEFT JOIN LATERAL (SELECT sum(amount_vnd) AS total FROM public.platform_subscription_refunds WHERE payment_id=p.id) r ON true
       ORDER BY p.paid_at DESC, p.id LIMIT 51 OFFSET page_offset
     ) r;
     RETURN result;
@@ -308,9 +339,11 @@ BEGIN
           o.created_at>=s.created_at+interval '30 days' AND o.created_at<s.created_at+interval '31 days') AS returned
         FROM public.stores s WHERE s.created_at<=now()-interval '31 days') cohort),
       'monthlyEquivalentVnd', (SELECT COALESCE(sum(round(p.amount_vnd::numeric/p.months)),0)::text FROM (
-        SELECT DISTINCT ON(store_id) store_id,amount_vnd,months,resulting_pro_until
-        FROM public.platform_subscription_payments ORDER BY store_id,paid_at DESC,id
-      ) p WHERE p.resulting_pro_until>now()),
+        SELECT DISTINCT ON(p.store_id) p.store_id,p.amount_vnd-COALESCE(r.total,0) AS amount_vnd,p.months,p.resulting_pro_until
+        FROM public.platform_subscription_payments p
+        LEFT JOIN LATERAL (SELECT sum(amount_vnd) AS total FROM public.platform_subscription_refunds WHERE payment_id=p.id) r ON true
+        ORDER BY p.store_id,p.paid_at DESC,p.id DESC
+      ) p JOIN public.platform_store_access a ON a.store_id=p.store_id WHERE p.resulting_pro_until>now() AND a.pro_until>now()),
       'payingStores', (SELECT count(DISTINCT store_id) FROM public.platform_subscription_payments),
       'trialConversion', (SELECT jsonb_build_object('eligible',count(*),'converted',count(*) FILTER (WHERE converted)) FROM (
         SELECT EXISTS(SELECT 1 FROM public.platform_subscription_payments p WHERE p.store_id=s.id AND
@@ -318,7 +351,8 @@ BEGIN
         FROM public.stores s JOIN public.platform_config c ON c.key='pricing'
         WHERE (c.value->>'trialDays')::integer>0 AND s.created_at<=now()-make_interval(days=>(c.value->>'trialDays')::integer)-interval '1 day'
       ) finalized),
-      'revenueVnd', (SELECT COALESCE(sum(amount_vnd),0)::text FROM public.platform_subscription_payments));
+      'revenueVnd', ((SELECT COALESCE(sum(amount_vnd),0) FROM public.platform_subscription_payments)
+        -(SELECT COALESCE(sum(amount_vnd),0) FROM public.platform_subscription_refunds WHERE payment_id IS NOT NULL))::text);
   ELSIF op = 'users' THEN
     SELECT COALESCE(jsonb_agg(to_jsonb(r)), '[]'::jsonb) INTO result FROM (
       SELECT u.id, u.email, u.display_name, u.status, u.created_at,
@@ -364,16 +398,20 @@ BEGIN
       WHERE (term = '' OR u.email ILIKE '%' || term || '%' OR e.action ILIKE '%' || term || '%')
         AND (payload->>'from' IS NULL OR e.created_at >= (payload->>'from')::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
         AND (payload->>'to' IS NULL OR e.created_at < ((payload->>'to')::date+1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
+        AND (admin_role='super' OR e.action <> 'privacy-review')
       ORDER BY e.created_at DESC, e.id LIMIT 51 OFFSET page_offset
     ) r;
     RETURN result;
   END IF;
+  audit_payload := CASE WHEN op='privacy-review' AND payload ? 'reply' THEN
+    (payload-'reply') || jsonb_build_object('replyDigest',encode(sha256(convert_to(payload->>'reply','UTF8')),'hex'))
+    ELSE payload END;
   request_key := (payload->>'requestId')::uuid;
   IF request_key IS NULL THEN RAISE EXCEPTION 'request_id_required' USING ERRCODE = '22023'; END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended(actor::text || request_key::text, 0));
   SELECT * INTO prior FROM public.platform_admin_events WHERE actor_id = actor AND request_id = request_key;
   IF FOUND THEN
-    IF prior.action <> op OR prior.target_id IS DISTINCT FROM target OR prior.request_payload IS DISTINCT FROM payload THEN
+    IF prior.action <> op OR prior.target_id IS DISTINCT FROM target OR prior.request_payload IS DISTINCT FROM audit_payload THEN
       RAISE EXCEPTION 'request_content_changed' USING ERRCODE = '40001';
     END IF;
     RETURN prior.after_value;
@@ -431,6 +469,13 @@ BEGIN
         after_data := jsonb_build_object('status','approved','referrerId',referrer,'approvedShops',eligible_count,'requiredShops',required_count);
       END IF;
     END IF;
+  ELSIF op = 'privacy-review' THEN
+    after_data := public.platform_privacy_review(target,payload);
+    before_data := jsonb_build_object('state',after_data->'from');
+  ELSIF op IN ('subscription-refund','checkout-refund') THEN
+    after_data := public.platform_record_subscription_refund(actor,target,(payload->>'orderCode')::bigint,
+      upper(trim(payload->>'reference')),(payload->>'amountVnd')::bigint,COALESCE((payload->>'revokeEntitlement')::boolean,false));
+    before_data := jsonb_build_object('refundedVnd',after_data->'previousRefundedVnd');
   ELSIF op = 'admin-role' THEN
     IF target = actor THEN
       RAISE EXCEPTION 'admin_account_protected' USING ERRCODE = '22023';
@@ -490,14 +535,15 @@ BEGIN
         RAISE EXCEPTION 'invalid_payment' USING ERRCODE = '22023';
       END IF;
       PERFORM pg_advisory_xact_lock(hashtextextended('platform-bank-reference:'||upper(reference_code),0));
-      IF EXISTS (SELECT 1 FROM public.platform_subscription_transfers WHERE reference=upper(reference_code)) THEN
+      IF EXISTS (SELECT 1 FROM public.platform_subscription_transfers WHERE reference=upper(reference_code))
+        OR EXISTS (SELECT 1 FROM public.platform_subscription_refunds WHERE reference=upper(reference_code)) THEN
         RAISE EXCEPTION 'subscription_reference_already_received' USING ERRCODE='23505';
       END IF;
       IF EXISTS (
         SELECT 1 FROM public.platform_subscription_checkouts c WHERE c.store_id=target AND c.payment_id IS NULL
-          AND (c.expires_at>now() OR EXISTS (
-            SELECT 1 FROM public.platform_subscription_transfers t WHERE t.order_code=c.order_code
-          ))
+          AND ((c.expires_at>now() AND NOT EXISTS (SELECT 1 FROM public.platform_subscription_refunds r WHERE r.order_code=c.order_code))
+            OR COALESCE((SELECT sum(t.amount_vnd) FROM public.platform_subscription_transfers t WHERE t.order_code=c.order_code),0)
+              > COALESCE((SELECT sum(r.amount_vnd) FROM public.platform_subscription_refunds r WHERE r.order_code=c.order_code),0))
       ) THEN RAISE EXCEPTION 'subscription_checkout_requires_review' USING ERRCODE='40001'; END IF;
       SELECT * INTO reward FROM public.platform_referral_rewards WHERE store_id=target AND months_left>0 FOR UPDATE;
       IF FOUND THEN
@@ -509,10 +555,11 @@ BEGIN
         IF amount <> price THEN RAISE EXCEPTION 'reward_price_mismatch' USING ERRCODE='22023'; END IF;
         UPDATE public.platform_referral_rewards SET months_left=greatest(0,months_left-duration) WHERE store_id=target;
       END IF;
+      SELECT pro_until INTO prior_expiry FROM public.platform_store_access WHERE store_id=target;
       UPDATE public.platform_store_access SET pro_until=greatest(now(),pro_until)+make_interval(months=>duration)
         WHERE store_id=target RETURNING pro_until INTO next_expiry;
-      INSERT INTO public.platform_subscription_payments(store_id,reference,amount_vnd,months,resulting_pro_until)
-        VALUES(target,upper(reference_code),amount,duration,next_expiry);
+      INSERT INTO public.platform_subscription_payments(store_id,reference,amount_vnd,months,resulting_pro_until,prior_pro_until,entitlement_baseline_known)
+        VALUES(target,upper(reference_code),amount,duration,next_expiry,prior_expiry,true);
     END IF;
     SELECT to_jsonb(a) INTO after_data FROM public.platform_store_access a WHERE store_id=target;
     IF op='payment' THEN
@@ -551,7 +598,7 @@ BEGIN
   before_data := COALESCE(before_data,jsonb_build_object('status',old_status));
   after_data := COALESCE(after_data,jsonb_build_object('status',COALESCE(new_status,old_status)));
   INSERT INTO public.platform_admin_events(actor_id, action, target_id, reason, before_value, after_value, request_id, request_payload)
-    VALUES(actor, op, target, why, before_data, after_data, request_key, payload);
+    VALUES(actor, op, target, why, before_data, after_data, request_key, audit_payload);
   RETURN after_data;
 END $$;
 REVOKE ALL ON FUNCTION platform_admin_execute(text, uuid, jsonb) FROM PUBLIC;

@@ -77,6 +77,14 @@ test('platform admin: authorization, store isolation, locks, session revocation 
   assert.equal(policyPage.statusCode,200);
   assert.match(policyPage.body,/&lt;script&gt;alert/);
   assert.doesNotMatch(policyPage.body,/<script>alert/);
+  const markdownPolicy = {...legal,revision:1,value:{format:'markdown',
+    body:'# Điều khoản\n\n- **Điều 1**\n- [Văn bản](https://slink.invalid/policy)\n\n[Không an toàn](http://slink.invalid/)\n\n<img src="https://slink.invalid/p.png">'}};
+  assert.equal((await post('/api/platform/settings',markdownPolicy)).statusCode,200);
+  const published = (await get('/legal/service-policy',{})).body;
+  assert.match(published, /<strong>Điều 1<\/strong>/);
+  assert.match(published, /href="https:\/\/slink.invalid\/policy"/);
+  assert.doesNotMatch(published, /href="http:\/\/slink.invalid|<img src=/);
+
   const maintenance = {key:'maintenance',revision:0,value:{enabled:true,message:'Đang nâng cấp'},reason:'Chạy nghiệm thu'};
   assert.equal((await post('/api/platform/settings',maintenance)).statusCode,200);
   assert.equal((await post('/api/stores/' + identity + '/products',{})).statusCode,503);

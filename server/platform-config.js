@@ -1,4 +1,5 @@
 'use strict';
+const MarkdownIt = require('markdown-it');
 const { ApiError } = require('./auth');
 
 const DOCUMENTS = new Map([
@@ -6,6 +7,20 @@ const DOCUMENTS = new Map([
   ['payment-policy','Thanh toán, gia hạn và hoàn tiền'], ['service-policy','Chính sách cung cấp dịch vụ'],
 ]);
 const FEATURES = ['orderAi', 'purchaseAi', 'channelAi'];
+const markdown = new MarkdownIt({ html:false,linkify:false,typographer:false,maxNesting:12 });
+markdown.disable(['image']);
+markdown.validateLink = value => {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password;
+  } catch { return false; }
+};
+
+function renderPublishedPolicy(published) {
+  if (published?.value?.format !== 'markdown') return undefined;
+  return markdown.render(published.value.body);
+}
+
 const IDENTITY = ['legalName','registrationNumber','issuedOn','issuedBy','address','phone','email','fanpage','zalo','ministryUrl','ministryImage'];
 
 function validateConfig(key, revision, input) {
@@ -32,8 +47,8 @@ function validateConfig(key, revision, input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return invalid();
   if (DOCUMENTS.has(key)) {
     const body = string(input.body, 30000);
-    if (!body) return invalid();
-    return { body };
+    if (!body || (input.format !== undefined && !['text','markdown'].includes(input.format))) return invalid();
+    return input.format === 'markdown' ? { body,format:'markdown' } : { body };
   }
   if (key === 'identity') {
     const ministryImage = string(input.ministryImage || '', 90000);
@@ -88,4 +103,4 @@ function publicBanner(config, now = new Date().toISOString()) {
   return banner?.enabled && (!banner.startsAt || banner.startsAt <= now) && (!banner.endsAt || now < banner.endsAt) ? banner.message : '';
 }
 
-module.exports = { DOCUMENTS, validateConfig, readPublicConfig, publicBanner };
+module.exports = { DOCUMENTS, validateConfig, readPublicConfig, publicBanner, renderPublishedPolicy };

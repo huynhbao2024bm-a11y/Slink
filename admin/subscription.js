@@ -33,9 +33,12 @@ function showOrder(order) {
   if (!order) return;
   const status = {
     pending:'Đang chờ thanh toán', partial:'Đã nhận một phần', paid:'Đã xác nhận thanh toán',
-    expired:'Liên kết đã hết hạn', review:'Đã nhận thừa. Liên hệ hỗ trợ để đối soát',
+    expired:'Liên kết đã hết hạn', review:'Cần đối soát. Liên hệ hỗ trợ', refunded:'Đã trả lại tiền',
   };
   $('billing-state').textContent = status[order.status] + ' · ' + money(order.amount) + ' · Mã ' + order.orderCode;
+  if (order.refunded || order.paymentRefunded) {
+    $('billing-state').textContent += ' · Đã hoàn ' + money((order.refunded || 0) + (order.paymentRefunded || 0));
+  }
   const resume = $('billing-resume');
   resume.hidden = Boolean(order.checkoutUrl) || order.status !== 'pending';
   resume.onclick = () => create({ months:order.months, priceVnd:order.amount }, order.requestId);
@@ -47,7 +50,7 @@ function showOrder(order) {
     if (!link.hidden) link.href = url.href;
   }
   if (link.hidden) link.removeAttribute('href');
-  if (['paid','expired','review'].includes(order.status)) sessionStorage.removeItem(pendingKey);
+  if (['paid','expired','review','refunded'].includes(order.status)) sessionStorage.removeItem(pendingKey);
 }
 
 async function create(plan, existingRequestId = null) {

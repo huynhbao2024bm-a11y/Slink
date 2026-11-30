@@ -36,6 +36,8 @@ DECLARE
   cycle integer;
   plan_price bigint;
   received bigint;
+  refunded bigint;
+  payment_refunded bigint;
 BEGIN
   IF operation IN ('reserve','attach') THEN
     -- Same order as store-wide billing writes, before locking a checkout.
@@ -54,9 +56,12 @@ BEGIN
       IF checkout.months<>cycle THEN RAISE EXCEPTION 'subscription_request_changed' USING ERRCODE='40001'; END IF;
     ELSE
       SELECT * INTO checkout FROM public.platform_subscription_checkouts
-      WHERE store_id=shop AND payment_id IS NULL AND (expires_at>now() OR EXISTS (
-        SELECT 1 FROM public.platform_subscription_transfers t WHERE t.order_code=platform_subscription_checkouts.order_code
-      )) ORDER BY created_at DESC LIMIT 1;
+      WHERE store_id=shop AND payment_id IS NULL AND (
+        (expires_at>now() AND NOT EXISTS (
+          SELECT 1 FROM public.platform_subscription_refunds r WHERE r.order_code=platform_subscription_checkouts.order_code
+        )) OR COALESCE((SELECT sum(t.amount_vnd) FROM public.platform_subscription_transfers t WHERE t.order_code=platform_subscription_checkouts.order_code),0)
+          > COALESCE((SELECT sum(r.amount_vnd) FROM public.platform_subscription_refunds r WHERE r.order_code=platform_subscription_checkouts.order_code),0)
+      ) ORDER BY created_at DESC LIMIT 1;
       IF FOUND THEN RAISE EXCEPTION 'subscription_checkout_open' USING ERRCODE='40001'; END IF;
       IF NOT FOUND THEN
         IF EXISTS (SELECT 1 FROM public.platform_referral_rewards WHERE store_id=shop AND months_left>0) THEN
@@ -95,10 +100,14 @@ BEGIN
   END IF;
   SELECT COALESCE(sum(amount_vnd),0) INTO received FROM public.platform_subscription_transfers
     WHERE order_code=checkout.order_code;
+  SELECT COALESCE(sum(amount_vnd),0) INTO refunded FROM public.platform_subscription_refunds WHERE order_code=checkout.order_code;
+  SELECT COALESCE(sum(amount_vnd),0) INTO payment_refunded FROM public.platform_subscription_refunds WHERE payment_id=checkout.payment_id;
   RETURN jsonb_build_object('orderCode',checkout.order_code,'requestId',checkout.request_id,'amount',checkout.amount_vnd,'months',checkout.months,
-    'expiresAt',checkout.expires_at,'received',received,'checkoutUrl',checkout.checkout_url,
-    'status',CASE WHEN received>checkout.amount_vnd THEN 'review'
-      WHEN checkout.payment_id IS NOT NULL THEN 'paid' WHEN received>0 THEN 'partial'
+    'expiresAt',checkout.expires_at,'received',received,'refunded',refunded,'paymentRefunded',payment_refunded,'checkoutUrl',checkout.checkout_url,
+    'status',CASE WHEN received-refunded>checkout.amount_vnd THEN 'review'
+      WHEN checkout.payment_id IS NOT NULL THEN CASE WHEN payment_refunded=checkout.amount_vnd THEN 'refunded' ELSE 'paid' END
+      WHEN refunded>0 THEN CASE WHEN received=refunded THEN 'refunded' ELSE 'review' END
+      WHEN received>0 THEN 'partial'
       WHEN checkout.expires_at<=now() THEN 'expired' ELSE 'pending' END);
 END $$;
 REVOKE ALL ON FUNCTION public.platform_subscription_owner(uuid,text,jsonb) FROM PUBLIC;
@@ -111,6 +120,7 @@ DECLARE
   previous public.platform_subscription_transfers%ROWTYPE;
   total bigint;
   next_expiry timestamptz;
+  prior_expiry timestamptz;
   paid_id uuid;
 BEGIN
   IF code IS NULL OR link IS NULL OR link !~ '^[0-9a-fA-F]{32}$'
@@ -124,6 +134,7 @@ BEGIN
   IF checkout.link_id IS NULL THEN RETURN 'awaiting_link'; END IF;
   IF checkout.link_id <> link THEN RETURN 'mismatch'; END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('platform-bank-reference:'||bank_ref,0));
+  IF EXISTS (SELECT 1 FROM public.platform_subscription_refunds WHERE reference=bank_ref) THEN RETURN 'mismatch'; END IF;
   IF EXISTS (SELECT 1 FROM public.platform_subscription_payments WHERE reference=bank_ref)
     AND NOT EXISTS (SELECT 1 FROM public.platform_subscription_transfers WHERE reference=bank_ref) THEN
     RETURN 'mismatch';
@@ -136,13 +147,15 @@ BEGIN
     RETURN 'duplicate';
   END IF;
   SELECT COALESCE(sum(amount_vnd),0) INTO total FROM public.platform_subscription_transfers WHERE order_code=code;
+  IF EXISTS (SELECT 1 FROM public.platform_subscription_refunds WHERE order_code=code) THEN RETURN 'review'; END IF;
   IF total<checkout.amount_vnd THEN RETURN 'partial'; END IF;
   IF total>checkout.amount_vnd OR checkout.payment_id IS NOT NULL THEN RETURN 'review'; END IF;
+  SELECT pro_until INTO prior_expiry FROM public.platform_store_access WHERE store_id=shop;
   INSERT INTO public.platform_store_access(store_id,pro_until) VALUES(shop,now()+make_interval(months=>checkout.months))
   ON CONFLICT (store_id) DO UPDATE SET pro_until=greatest(now(),platform_store_access.pro_until)+make_interval(months=>checkout.months)
   RETURNING pro_until INTO next_expiry;
-  INSERT INTO public.platform_subscription_payments(store_id,reference,amount_vnd,months,resulting_pro_until)
-    VALUES(shop,bank_ref,checkout.amount_vnd,checkout.months,next_expiry) RETURNING id INTO paid_id;
+  INSERT INTO public.platform_subscription_payments(store_id,reference,amount_vnd,months,resulting_pro_until,prior_pro_until,entitlement_baseline_known)
+    VALUES(shop,bank_ref,checkout.amount_vnd,checkout.months,next_expiry,prior_expiry,true) RETURNING id INTO paid_id;
   UPDATE public.platform_subscription_checkouts SET payment_id=paid_id WHERE order_code=code;
   RETURN 'paid';
 END $$;

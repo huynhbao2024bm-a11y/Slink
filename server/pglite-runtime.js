@@ -199,7 +199,8 @@ async function applyMigrations(db, migrationsDirectory) {
     REVOKE UPDATE, DELETE ON public.user_security_events FROM slink_app;
     REVOKE ALL ON public.schema_migrations FROM slink_app;
       REVOKE ALL ON public.platform_admins, public.platform_admin_events, public.platform_config, public.platform_store_access, public.platform_subscription_payments, public.platform_ai_usage,public.platform_referrals,public.platform_referral_rewards FROM slink_app;
-      REVOKE ALL ON public.platform_subscription_checkouts, public.platform_subscription_transfers FROM slink_app;
+      REVOKE ALL ON public.platform_subscription_checkouts, public.platform_subscription_transfers, public.platform_subscription_refunds, public.platform_privacy_requests FROM slink_app;
+      GRANT EXECUTE ON FUNCTION public.platform_privacy_subject(text,jsonb) TO slink_app;
       REVOKE ALL ON SEQUENCE public.platform_subscription_checkouts_order_code_seq FROM slink_app;
       GRANT EXECUTE ON FUNCTION public.platform_subscription_owner(uuid,text,jsonb),
         public.platform_subscription_receive(bigint,text,text,bigint) TO slink_app;
