@@ -1,5 +1,12 @@
 # Slink — Delivery roadmap and evidence ledger
 
+## 2026-11-30 · Hoàn thiện quản trị và thu tiền gói
+
+- Nối quyền cấp/đổi/thu hồi Super Admin từ danh sách email được phê duyệt. Tài khoản nhận quyền phải hoạt động và xác minh email. Thao tác vô hiệu OTP quản trị cũ, ghi lý do và trạng thái trước/sau.
+- Tách kênh payOS cho phí sử dụng Slink. Có lưu yêu cầu trước khi tạo liên kết, phục hồi theo mã khi rớt phản hồi, xác thực webhook, đối soát đủ/thiếu/thừa và chống ghi nhận lặp. Có mục Đối soát payOS trong quản trị. Tạo liên kết mặc định tắt. Chưa sử dụng credential hay giao dịch thật.
+- Kiểm thử API và trình duyệt cục bộ đã chạy, gồm mã OTP, nâng vai trò, quyền chéo cửa hàng, mất phản hồi, nhận từng phần và nhận thừa. Diễn tập PostgreSQL 18 khôi phục 71 bảng dữ liệu thử, gồm schema thanh toán mới. Bộ máy chủ trong đợt đạt 137/137; các sửa cuối của luồng yêu cầu thanh toán được xác minh lại bằng bài tích hợp riêng. Toàn bộ thay đổi vẫn ở máy.
+- Còn phải tiếp tục hoàn thiện xử lý hoàn/gia hạn, hạ cấp ngoài AI, demo có reset, xử lý quyền dữ liệu, nguồn giới thiệu ban đầu, trình soạn chính sách và quản lý mẫu AI có đồng ý. Báo cáo duyệt trước khi push chỉ lập khi nghiệm thu hết phần được yêu cầu; không coi mốc này là hoàn thành toàn bộ.
+
 ## 2026-11-30 · Quyết định và thứ tự chuẩn bị production
 
 - Kết luận hiện tại: demo có kiểm soát, chưa mở bán công khai. Kế hoạch từ chốt môi trường thử đến pilot và mở bán, cùng bảng nghiệp vụ và các cổng còn thiếu, nằm trong [Đánh giá production ngày 30/11](PRODUCTION_ASSESSMENT_20261130.md). Các mục lịch sử bên dưới giữ mốc kiểm tra theo ngày.

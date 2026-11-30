@@ -38,11 +38,17 @@ function registerPlatformAdminRoutes(app, { pool, env, sendOtp = deliverEmail })
     try {
       return await withUser(pool, auth.userId, async client => {
         await client.query("SELECT set_config('app.platform_session',$1,true)", [auth.tokenDigest.toString('hex')]);
+        if (action === 'admin-role') {
+          await client.query("SELECT set_config('app.platform_super_emails',$1,true)", [JSON.stringify([...superEmails])]);
+        }
         const result = await client.query('SELECT public.platform_admin_execute($1, $2, $3::jsonb) AS value', [action, target, JSON.stringify(payload)]);
         return result.rows[0].value;
       });
     } catch (error) {
+      if (error.message === 'super_email_not_allowed') throw new ApiError(403, 'super_email_not_allowed', 'Email chưa có trong danh sách được phép làm Super Admin.');
+      if (error.message === 'admin_account_protected') throw new ApiError(400, 'admin_account_protected', 'Bạn không thể tự đổi quyền quản trị của mình.');
       if (error.code === '42501') throw new ApiError(403, 'admin_required', 'Bạn không có quyền thực hiện thao tác này.');
+      if (error.message === 'subscription_checkout_requires_review') throw new ApiError(409,'subscription_checkout_requires_review','Cửa hàng còn giao dịch payOS cần đối soát. Kiểm tra mục Đối soát payOS trước khi ghi tiền thủ công.');
       if (error.code === '40001') throw new ApiError(409, 'stale_status', 'Dữ liệu đã thay đổi. Hãy tải lại trước khi thực hiện.');
       if (error.code === '23505') throw new ApiError(409, 'duplicate_reference', 'Mã giao dịch đã được ghi nhận.');
       if (error.code === 'P0002') throw new ApiError(404, 'not_found', 'Không tìm thấy dữ liệu.');
@@ -126,12 +132,19 @@ function registerPlatformAdminRoutes(app, { pool, env, sendOtp = deliverEmail })
       .type('text/csv; charset=utf-8').send('\uFEFFMã giao dịch,Cửa hàng,Số tiền VND,Số tháng,Ngày thu\r\n' + lines.join('\r\n'));
   });
   for (const view of ['overview','traction','settings']) app.get('/api/platform/' + view, request => execute(request, view));
-  for (const resource of ['users', 'stores', 'events', 'payments', 'ai-usage', 'referrals']) {
+  for (const resource of ['users', 'stores', 'events', 'payments', 'ai-usage', 'referrals', 'subscription-checkouts']) {
     app.get('/api/platform/' + resource, async request => {
       const offset = Number(request.query.offset || 0);
       if (!isInteger(offset, 0, 100000)) throw new ApiError(400, 'invalid_page', 'Trang không hợp lệ.');
       const rows = await execute(request, resource, null, { offset, search: String(request.query.search || '').slice(0, 120), from: dateValue(request.query.from), to: dateValue(request.query.to), filter: ['trial','pro','expiring','free','locked'].includes(request.query.filter) ? request.query.filter : null });
-      return { items: rows.slice(0, 50), hasMore: rows.length > 50 };
+      const items = rows.slice(0, 50);
+      if (resource === 'users') {
+        for (const item of items) {
+          item.can_be_super = item.verified && item.status === 'active' && superEmails.has(item.email.toLowerCase());
+          item.is_current_admin = item.id === request.auth.userId;
+        }
+      }
+      return { items, hasMore: rows.length > 50 };
     });
   }
   const writes = [
@@ -157,6 +170,9 @@ function registerPlatformAdminRoutes(app, { pool, env, sendOtp = deliverEmail })
       }
       if (action === 'referral-link' && (typeof referrerId !== 'string' || !UUID.test(referrerId))) throw new ApiError(400,'invalid_referrer','Mã cửa hàng giới thiệu không hợp lệ.');
       if (action === 'referral-review' && !['approved','rejected'].includes(status)) throw new ApiError(400,'invalid_status','Chọn duyệt hoặc từ chối.');
+      if (action === 'admin-role' && !['ops','super','revoked'].includes(role)) {
+        throw new ApiError(400, 'invalid_admin_role', 'Chọn đúng vai trò quản trị.');
+      }
       const payload = { referrerId, requestId, reason, expectedStatus, status, duration, reference, amountVnd, role };
       if (action === 'config') Object.assign(payload, { key, revision, value: validateConfig(key, revision, value) });
       return execute(request, action, target, payload);

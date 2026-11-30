@@ -11,7 +11,7 @@ test('platform admin: authorization, store isolation, locks, session revocation 
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'slink-admin-'));
   const runtime = await openPGliteRuntime({ dataDirectory: dir, migrationsDirectory: path.join(__dirname, '..', 'migrations') });
   let sentCode;
-  const app = await buildServer({ pool: runtime.pool, logger: false, sendAdminOtp: async (_env,_email,_subject,body) => { sentCode = body.match(/\b\d{6}\b/)[0]; return { delivered: true }; }, env: { SLINK_SUPER_ADMIN_EMAILS: 'admin@slink.invalid', SLINK_ADMIN_OTP_SECRET: 'test-only-otp-secret-not-for-production', NODE_ENV: 'test', DEMO_DISABLE_EMAIL_VERIFICATION: 'true' } });
+  const app = await buildServer({ pool: runtime.pool, logger: false, sendAdminOtp: async (_env,_email,_subject,body) => { sentCode = body.match(/\b\d{6}\b/)[0]; return { delivered: true }; }, env: { SLINK_SUPER_ADMIN_EMAILS: 'admin@slink.invalid,secondary@slink.invalid', SLINK_ADMIN_OTP_SECRET: 'test-only-otp-secret-not-for-production', NODE_ENV: 'test', DEMO_DISABLE_EMAIL_VERIFICATION: 'true' } });
   t.after(async () => { await app.close(); await runtime.pool.end(); await fs.rm(dir, { recursive: true, force: true }); });
   async function register(email) {
     const res = await app.inject({ method: 'POST', url: '/api/auth/register', payload: { email, password: 'Test-password-123!', displayName: 'Test User', storeName: 'Test Store' } });
@@ -106,6 +106,33 @@ test('platform admin: authorization, store isolation, locks, session revocation 
   assert.equal((await post('/api/platform/stores/' + storeId + '/trial',{duration:8,reason:'Kiểm tra giới hạn'},ops.headers)).statusCode,400);
   assert.equal((await post('/api/platform/stores/' + storeId + '/trial',{duration:7,reason:'Hỗ trợ dùng thử'},ops.headers)).statusCode,200);
   assert.equal((await post('/api/platform/stores/' + storeId + '/trial',{duration:1,reason:'Thử quá giới hạn'},ops.headers)).statusCode,400);
+  const secondary = await register('secondary@slink.invalid');
+  const rolePath = user => '/api/platform/users/' + user + '/admin-role';
+  const secondaryPath = rolePath(secondary.body.user.id);
+  const promote = { role:'super', reason:'Bổ sung người quản trị dự phòng' };
+  assert.equal((await post(secondaryPath, promote)).statusCode, 404, 'unverified target cannot be promoted');
+  await runtime.pool.query('RESET ROLE');
+  await runtime.pool.query('UPDATE users SET email_verified_at=now() WHERE id=$1',[secondary.body.user.id]);
+  assert.equal((await post(rolePath(ops.body.user.id), promote)).json().error.code, 'super_email_not_allowed');
+  assert.equal((await post(secondaryPath, promote, ops.headers)).statusCode, 403);
+  assert.equal((await post(rolePath(id), { role:'revoked', reason:'Thử tự thu hồi' })).json().error.code,'admin_account_protected');
+  assert.equal((await post(secondaryPath, { role:'ops', reason:'Cấp quyền hỗ trợ trước' })).statusCode,200);
+  assert.equal((await post('/api/platform/session/request',{},secondary.headers)).statusCode,200);
+  assert.equal((await post('/api/platform/session/verify',{code:sentCode},secondary.headers)).statusCode,200);
+  assert.equal((await get('/api/platform/stores',secondary.headers)).statusCode,200);
+  const promoteOnce = { ...promote, requestId: randomUUID() };
+  assert.equal((await post(secondaryPath, promoteOnce)).statusCode,200);
+  assert.equal((await post(secondaryPath, promoteOnce)).statusCode,200,'grant retries are idempotent');
+  assert.equal((await get('/api/platform/session',secondary.headers)).json().role,'super');
+  assert.equal((await get('/api/platform/users',secondary.headers)).json().error.code,'otp_required');
+  const directory = (await get('/api/platform/users')).json().items;
+  assert.equal(directory.find(user => user.id === id).is_current_admin,true);
+  assert.equal(directory.find(user => user.id === secondary.body.user.id).can_be_super,true);
+  assert.equal((await post(secondaryPath, {role:'revoked',reason:'Kết thúc phiên vận hành'})).statusCode,200);
+  assert.equal((await get('/api/platform/session',secondary.headers)).statusCode,403);
+  const roleEvents = (await get('/api/platform/events?search=admin-role')).json().items.filter(event => event.target_id === secondary.body.user.id);
+  assert.equal(roleEvents.length,3);
+  assert.deepEqual(roleEvents.find(event => event.after_value.role === 'super' && event.after_value.enabled).before_value,{role:'ops',enabled:true});
   if (process.env.SLINK_ADMIN_BROWSER_TEST === 'true') {
     const { loadPlaywright, launchBrowser } = require('../../e2e/commercial-responsive');
     const { chromium } = loadPlaywright();

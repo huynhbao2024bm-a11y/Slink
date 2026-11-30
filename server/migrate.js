@@ -122,6 +122,10 @@ async function main() {
       $$;
       REVOKE ALL ON public.schema_migrations FROM slink_app;
       REVOKE ALL ON public.platform_admins, public.platform_admin_events, public.platform_config, public.platform_store_access, public.platform_subscription_payments, public.platform_ai_usage,public.platform_referrals,public.platform_referral_rewards FROM slink_app;
+      REVOKE ALL ON public.platform_subscription_checkouts, public.platform_subscription_transfers FROM slink_app;
+      REVOKE ALL ON SEQUENCE public.platform_subscription_checkouts_order_code_seq FROM slink_app;
+      GRANT EXECUTE ON FUNCTION public.platform_subscription_owner(uuid,text,jsonb),
+        public.platform_subscription_receive(bigint,text,text,bigint) TO slink_app;
       GRANT EXECUTE ON FUNCTION public.platform_is_admin(), public.platform_admin_role(), public.platform_public_config(text), public.platform_ai_access(uuid,text,boolean), public.platform_ai_record_tokens(uuid,text,integer,integer), public.platform_admin_execute(text, uuid, jsonb) TO slink_app;
       REVOKE UPDATE, DELETE, TRUNCATE ON public.offline_operation_receipts FROM slink_app;
       GRANT SELECT, INSERT ON public.offline_operation_receipts TO slink_app;

@@ -73,6 +73,11 @@ async function load() {
           }
         }
         row.append(identity,actions); list.append(row); continue;
+      } else if (tab === 'subscription-checkouts') {
+        const status = {pending:'Đang chờ',partial:'Nhận một phần',paid:'Đã xác nhận',expired:'Hết hạn',review:'Cần đối soát'};
+        identity.append(node('strong',item.store_name + ' · Mã ' + item.order_code),
+          node('p','Đã nhận ' + money(item.received) + ' / ' + money(item.amount_vnd) + ' · ' + item.months + ' tháng'),
+          node('span',status[item.status],'badge'));
       } else if (tab === 'payments') {
         identity.append(node('strong', item.store_name), node('p', item.reference + ' · ' + money(item.amount_vnd) + ' · ' + item.months + ' tháng'), node('p', new Date(item.paid_at).toLocaleString('vi-VN'), 'muted'));
       } else if (tab === 'ai-usage') {
@@ -110,9 +115,15 @@ async function load() {
             if (isSuper) actions.append(durationAction('Gia hạn Pro',item,'pro','Số ngày',730),durationAction('Tặng lượt AI',item,'ai-bonus','Số lượt',10000),paymentAction(item));
           }
         }
-        if (tab === 'users' && item.verified && item.status === 'active' && item.admin_role !== 'super') {
-          const role = item.is_admin ? 'revoked' : 'ops';
-          actions.append(actionButton(role === 'ops' ? 'Cấp quyền hỗ trợ' : 'Thu hồi quyền hỗ trợ', item, 'users/' + item.id + '/admin-role', null, () => () => ({ role })));
+        if (tab === 'users' && isSuper && !item.is_current_admin) {
+          const changeRole = (label, role) => actionButton(label, item, 'users/' + item.id + '/admin-role', null, () => () => ({ role }));
+          if (item.verified && item.status === 'active') {
+            if (!item.is_admin || item.admin_role !== 'ops') actions.append(changeRole('Cấp quyền hỗ trợ', 'ops'));
+            if (item.can_be_super && (!item.is_admin || item.admin_role !== 'super')) {
+              actions.append(changeRole('Cấp quyền Super Admin', 'super'));
+            }
+          }
+          if (item.is_admin) actions.append(changeRole('Thu hồi quyền quản trị', 'revoked'));
         }
         if (isSuper && !item.is_admin && ['active', 'disabled', 'suspended'].includes(item.status)) {
           const nextStatus = item.status === 'active' ? (tab === 'users' ? 'disabled' : 'suspended') : 'active';
@@ -160,7 +171,7 @@ async function start() {
     }
   } catch (error) { $('workspace').hidden = true; $('summary').replaceChildren(); $('message').replaceChildren(node('span', error.message + ' ')); const link = node('a', 'Mở Slink'); link.href = '/'; $('message').append(link); }
 }
-document.querySelectorAll('[data-tab]').forEach(button => button.onclick = () => { tab = button.dataset.tab; offset = 0; document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-pressed', String(b === button))); $('search-form').hidden = !['stores','users','events','referrals'].includes(tab); $('event-date').hidden = tab !== 'events'; $('store-filter-label').hidden = tab !== 'stores'; load(); });
+document.querySelectorAll('[data-tab]').forEach(button => button.onclick = () => { tab = button.dataset.tab; offset = 0; document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-pressed', String(b === button))); $('search-form').hidden = !['stores','users','events','referrals','subscription-checkouts'].includes(tab); $('event-date').hidden = tab !== 'events'; $('store-filter-label').hidden = tab !== 'stores'; load(); });
 $('store-filter').onchange = () => { offset = 0; load(); };
 $('search-form').onsubmit = e => { e.preventDefault(); search = $('search').value.trim(); offset = 0; load(); };
 $('prev').onclick = () => { offset = Math.max(0, offset - 50); load(); }; $('next').onclick = () => { offset += 50; load(); };

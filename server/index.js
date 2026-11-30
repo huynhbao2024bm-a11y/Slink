@@ -46,6 +46,7 @@ const { registerIntegrationRoutes } = require('./integrations');
 const { registerHrCrmRoutes } = require('./hr-crm');
 const { registerBatchRoutes } = require('./batches');
 const { registerShiftRoutes } = require('./shifts');
+const { registerSubscriptionRoutes } = require('./platform-subscriptions');
 const { registerPlatformAdminRoutes } = require('./platform-admin');
 const { DOCUMENTS, readPublicConfig, publicBanner } = require('./platform-config');
 const legalContent = require('../legal-content');
@@ -332,7 +333,7 @@ function validateProductionConfig(env) {
   }
 }
 
-async function buildServer({ pool = null, env = process.env, logger = true, firebaseVerifier = null, aiClient = null, sendAdminOtp } = {}) {
+async function buildServer({ pool = null, env = process.env, logger = true, firebaseVerifier = null, aiClient = null, sendAdminOtp, subscriptionPayos } = {}) {
   const app = Fastify({
     logController: new LogController({
       disableRequestLogging: (request) => request.url.startsWith('/api/') || request.url.includes('?'),
@@ -518,6 +519,7 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
   if (pool) {
     registerAuthRoutes(app, { pool, env, firebaseVerifier });
     registerPlatformAdminRoutes(app, { pool, env, sendOtp: sendAdminOtp });
+    registerSubscriptionRoutes(app, { pool, env, payos:subscriptionPayos });
     registerProductRoutes(app, { pool, env });
     registerProductImageRoutes(app, { pool, env });
     registerSerialRoutes(app, { pool, env });

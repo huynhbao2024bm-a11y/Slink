@@ -216,9 +216,13 @@ DECLARE
   required_count integer;
   price bigint;
 BEGIN
+  IF op = 'admin-role' THEN
+    -- Serialize reciprocal role changes before checking the acting administrator.
+    PERFORM pg_advisory_xact_lock(hashtextextended('platform-admin-roster', 0));
+  END IF;
   admin_role := public.platform_admin_role();
   IF admin_role IS NULL OR (admin_role = 'ops' AND op NOT IN
-    ('overview','stores','events','settings','payments','traction','trial-extension','ai-usage','referrals','referral-proposal')) THEN
+    ('overview','stores','events','settings','payments','traction','trial-extension','ai-usage','referrals','referral-proposal','subscription-checkouts')) THEN
     RAISE EXCEPTION 'platform_admin_required' USING ERRCODE = '42501';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM public.sessions
@@ -265,6 +269,19 @@ BEGIN
       WHERE p.paid_at >= (payload->>'from')::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh'
          AND p.paid_at < ((payload->>'to')::date+1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh'
       ORDER BY p.paid_at,p.id LIMIT 50001
+    ) r;
+    RETURN result;
+  ELSIF op = 'subscription-checkouts' THEN
+    SELECT COALESCE(jsonb_agg(to_jsonb(r)), '[]'::jsonb) INTO result FROM (
+      SELECT c.order_code, s.name AS store_name, c.amount_vnd, c.months, c.created_at, c.expires_at,
+        COALESCE(receipts.received,0) AS received,
+        CASE WHEN receipts.received>c.amount_vnd THEN 'review'
+          WHEN c.payment_id IS NOT NULL THEN 'paid' WHEN receipts.received>0 THEN 'partial'
+          WHEN c.expires_at<=now() THEN 'expired' ELSE 'pending' END AS status
+      FROM public.platform_subscription_checkouts c JOIN public.stores s ON s.id=c.store_id
+      LEFT JOIN LATERAL (SELECT sum(amount_vnd) AS received FROM public.platform_subscription_transfers WHERE order_code=c.order_code) receipts ON true
+      WHERE term='' OR s.name ILIKE '%'||term||'%' OR c.order_code::text=term
+      ORDER BY c.created_at DESC,c.order_code DESC LIMIT 51 OFFSET page_offset
     ) r;
     RETURN result;
   ELSIF op = 'payments' THEN
@@ -415,23 +432,31 @@ BEGIN
       END IF;
     END IF;
   ELSIF op = 'admin-role' THEN
-    IF target = actor OR EXISTS (SELECT 1 FROM public.platform_admins WHERE user_id=target AND role='super') THEN
+    IF target = actor THEN
       RAISE EXCEPTION 'admin_account_protected' USING ERRCODE = '22023';
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM public.users WHERE id=target AND status='active' AND email_verified_at IS NOT NULL) THEN
-      RAISE EXCEPTION 'not_found' USING ERRCODE = 'P0002';
-    END IF;
-    PERFORM pg_advisory_xact_lock(hashtextextended('platform-admin:' || target::text, 0));
-    SELECT jsonb_build_object('role',role,'enabled',enabled) INTO before_data FROM public.platform_admins WHERE user_id=target;
-    IF payload->>'role' = 'ops' THEN
-      INSERT INTO public.platform_admins (user_id,role) VALUES(target,'ops')
-      ON CONFLICT (user_id) DO UPDATE SET enabled=true;
-      after_data := jsonb_build_object('role','ops','enabled',true);
-    ELSIF payload->>'role' = 'revoked' AND before_data IS NOT NULL THEN
+    SELECT jsonb_build_object('role',role,'enabled',enabled)
+    INTO before_data FROM public.platform_admins WHERE user_id=target FOR UPDATE;
+    IF payload->>'role' IN ('ops','super') THEN
+      SELECT lower(email) INTO reference_code FROM public.users
+      WHERE id=target AND status='active' AND email_verified_at IS NOT NULL FOR UPDATE;
+      IF NOT FOUND THEN RAISE EXCEPTION 'not_found' USING ERRCODE = 'P0002'; END IF;
+      IF payload->>'role' = 'super' AND NOT (
+        COALESCE(NULLIF(current_setting('app.platform_super_emails',true), '')::jsonb, '[]'::jsonb) ? reference_code
+      ) THEN
+        RAISE EXCEPTION 'super_email_not_allowed' USING ERRCODE = '42501';
+      END IF;
+      INSERT INTO public.platform_admins (user_id,role) VALUES(target,payload->>'role')
+      ON CONFLICT (user_id) DO UPDATE SET role=EXCLUDED.role, enabled=true;
+      after_data := jsonb_build_object('role',payload->>'role','enabled',true);
+    ELSIF payload->>'role' = 'revoked' AND before_data->>'enabled' = 'true' THEN
       UPDATE public.platform_admins SET enabled=false WHERE user_id=target;
-      UPDATE public.sessions SET platform_verified_until=NULL,platform_otp_digest=NULL WHERE user_id=target;
-      after_data := jsonb_build_object('role','ops','enabled',false);
+      after_data := jsonb_build_object('role',before_data->>'role','enabled',false);
     ELSE RAISE EXCEPTION 'invalid_role' USING ERRCODE = '22023';
+    END IF;
+    IF before_data IS DISTINCT FROM after_data THEN
+      UPDATE public.sessions SET platform_verified_until=NULL, platform_otp_digest=NULL,
+        platform_otp_expires_at=NULL, platform_otp_attempts=0 WHERE user_id=target;
     END IF;
   ELSIF op IN ('trial-extension','ai-bonus','pro-extension','payment') THEN
     PERFORM 1 FROM public.stores WHERE id=target AND status <> 'closed' FOR UPDATE;
@@ -464,6 +489,16 @@ BEGIN
          OR reference_code IS NULL OR length(reference_code) NOT BETWEEN 3 AND 120 THEN
         RAISE EXCEPTION 'invalid_payment' USING ERRCODE = '22023';
       END IF;
+      PERFORM pg_advisory_xact_lock(hashtextextended('platform-bank-reference:'||upper(reference_code),0));
+      IF EXISTS (SELECT 1 FROM public.platform_subscription_transfers WHERE reference=upper(reference_code)) THEN
+        RAISE EXCEPTION 'subscription_reference_already_received' USING ERRCODE='23505';
+      END IF;
+      IF EXISTS (
+        SELECT 1 FROM public.platform_subscription_checkouts c WHERE c.store_id=target AND c.payment_id IS NULL
+          AND (c.expires_at>now() OR EXISTS (
+            SELECT 1 FROM public.platform_subscription_transfers t WHERE t.order_code=c.order_code
+          ))
+      ) THEN RAISE EXCEPTION 'subscription_checkout_requires_review' USING ERRCODE='40001'; END IF;
       SELECT * INTO reward FROM public.platform_referral_rewards WHERE store_id=target AND months_left>0 FOR UPDATE;
       IF FOUND THEN
         SELECT COALESCE((plan->>'promoVnd')::bigint,(plan->>'priceVnd')::bigint) INTO price
