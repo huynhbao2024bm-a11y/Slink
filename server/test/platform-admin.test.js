@@ -1,0 +1,137 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { test } = require('node:test');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { buildServer } = require('../index');
+const { openPGliteRuntime } = require('../pglite-runtime');
+test('platform admin: authorization, store isolation, locks, session revocation and audit', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'slink-admin-'));
+  const runtime = await openPGliteRuntime({ dataDirectory: dir, migrationsDirectory: path.join(__dirname, '..', 'migrations') });
+  let sentCode;
+  const app = await buildServer({ pool: runtime.pool, logger: false, sendAdminOtp: async (_env,_email,_subject,body) => { sentCode = body.match(/\b\d{6}\b/)[0]; return { delivered: true }; }, env: { SLINK_SUPER_ADMIN_EMAILS: 'admin@slink.invalid', SLINK_ADMIN_OTP_SECRET: 'test-only-otp-secret-not-for-production', NODE_ENV: 'test', DEMO_DISABLE_EMAIL_VERIFICATION: 'true' } });
+  t.after(async () => { await app.close(); await runtime.pool.end(); await fs.rm(dir, { recursive: true, force: true }); });
+  async function register(email) {
+    const res = await app.inject({ method: 'POST', url: '/api/auth/register', payload: { email, password: 'Test-password-123!', displayName: 'Test User', storeName: 'Test Store' } });
+    assert.equal(res.statusCode, 201, res.body);
+    const cookies = res.headers['set-cookie'].map(c => c.split(';')[0]);
+    return { body: res.json(), headers: { cookie: cookies.join('; '), 'x-csrf-token': cookies.find(c => c.startsWith('slink_csrf=')).split('=')[1] } };
+  }
+  const admin = await register('admin@slink.invalid'), owner = await register('owner@slink.invalid');
+  const id = admin.body.user.id, userId = owner.body.user.id, storeId = owner.body.stores[0].id;
+  await runtime.pool.query('RESET ROLE');
+  await runtime.pool.query('INSERT INTO platform_admins(user_id) VALUES($1)', [id]);
+  assert.equal((await app.inject({ url: '/api/platform/overview', headers: admin.headers })).statusCode, 403, 'unverified admin must be denied');
+  await runtime.pool.query('RESET ROLE');
+  await runtime.pool.query('UPDATE users SET email_verified_at = now() WHERE id = $1', [id]);
+  const get = (url, headers = admin.headers) => app.inject({ url, headers });
+  const post = (url, payload, headers = admin.headers) => app.inject({ method: 'POST', url, payload: { requestId: randomUUID(), confirmation: 'XAC NHAN', ...payload }, headers });
+  assert.equal((await get('/api/platform/users', owner.headers)).statusCode, 403);
+  assert.equal((await get('/api/platform/users', {})).statusCode, 401);
+  assert.equal((await get('/api/platform/overview')).json().error.code, 'otp_required');
+  assert.equal((await post('/api/platform/session/request', {})).statusCode, 200);
+  const wrongCode = sentCode === '111111' ? '222222' : '111111';
+  assert.equal((await post('/api/platform/session/verify', { code: wrongCode })).statusCode, 400);
+  assert.equal((await post('/api/platform/session/verify', { code: sentCode })).statusCode, 200);
+  assert.equal((await post('/api/platform/session/verify', { code: sentCode })).statusCode, 400);
+  assert.equal((await get('/api/platform/overview')).json().stores, 2);
+  assert.equal((await get('/api/platform/users')).json().items.length, 2);
+  assert.equal((await get(`/api/stores/${storeId}/products`)).statusCode, 403, 'platform admin is not a store member');
+  assert.equal((await post(`/api/platform/stores/${storeId}/status`, { status: 'suspended', expectedStatus: 'active', reason: 'Testing' }, { cookie: admin.headers.cookie })).statusCode, 403);
+  const lock = { requestId: randomUUID(), status: 'suspended', expectedStatus: 'active', reason: 'Yêu cầu kiểm tra' };
+  assert.equal((await post(`/api/platform/stores/${storeId}/status`, lock)).statusCode, 200);
+  assert.equal((await get(`/api/stores/${storeId}/products`, owner.headers)).statusCode, 403);
+  assert.equal((await post(`/api/platform/stores/${storeId}/status`, lock)).statusCode, 200, 'identical retry is replayed');
+  assert.equal((await post(`/api/platform/stores/${storeId}/status`, { ...lock, reason: 'Changed payload' })).statusCode, 409);
+  assert.equal((await post(`/api/platform/stores/${storeId}/status`, { ...lock, requestId: randomUUID() })).statusCode, 409);
+  assert.equal((await post(`/api/platform/stores/${storeId}/status`, { status: 'active', expectedStatus: 'suspended', reason: 'Đã kiểm tra' })).statusCode, 200);
+  assert.equal((await post(`/api/platform/users/${id}/status`, { status: 'disabled', expectedStatus: 'active', reason: 'Test' })).statusCode, 400);
+  assert.equal((await post(`/api/platform/users/${userId}/revoke-sessions`, { reason: 'Mất thiết bị' })).statusCode, 200);
+  assert.equal((await get('/api/auth/me', owner.headers)).statusCode, 401);
+  assert.equal((await get('/api/platform/events')).json().items.length, 3);
+  assert.equal((await get('/api/auth/me')).json().user.platformAdmin, true);
+  assert.equal((await get('/admin')).statusCode, 404);
+  assert.equal((await get('/quan-tri-noi-bo', owner.headers)).statusCode, 302);
+  assert.equal((await get('/quan-tri-noi-bo')).statusCode, 200);
+  const operation = { key:'banner',revision:0,value:{enabled:true,message:'Bảo trì tối nay'},reason:'Thông báo cho cửa hàng' };
+  assert.equal((await post('/api/platform/settings', { ...operation, confirmation: '' })).statusCode, 400);
+  assert.equal((await post('/api/platform/settings', operation)).statusCode, 200);
+  assert.equal((await get('/api/platform-public', {})).json().banner, 'Bảo trì tối nay');
+  assert.equal((await post('/api/platform/settings', operation)).statusCode, 409);
+  const paid = { reference:'BANK-TEST-01', amountVnd:'99000', duration:1, reason:'Khớp sao kê' };
+  const paymentUrl = '/api/platform/stores/' + storeId + '/payment';
+  assert.equal((await post(paymentUrl, paid)).statusCode, 200);
+  assert.equal((await post(paymentUrl, paid)).statusCode, 409);
+  assert.equal((await get('/api/platform/traction')).json().revenueVnd, '99000');
+  const identity = admin.body.stores[0].id;
+  assert.equal((await post('/api/platform/stores/' + storeId + '/referral', { referrerId: identity, reason:'Khách được giới thiệu' })).statusCode, 200);
+  assert.equal((await get('/api/platform/referrals')).json().items[0].invoice_paid, true);
+  assert.equal((await post('/api/platform/referrals/' + storeId + '/review', {status:'approved', reason:'Kiểm tra điều kiện' })).statusCode, 400, 'cannot approve without mature store and actual sale');
+  const date = new Date(Date.now() + 7*3600000).toISOString().slice(0,10);
+  assert.match((await get('/api/platform/payments.csv?from=' + date + '&to=' + date)).body, /BANK-TEST-01/);
+  const legal = {key:'service-policy',revision:0,value:{body:'Điều 1 <script>alert(1)</script>'},reason:'Mô tả dịch vụ'};
+  assert.equal((await post('/api/platform/settings',legal)).statusCode,200);
+  const policyPage = await get('/legal/service-policy',{});
+  assert.equal(policyPage.statusCode,200);
+  assert.match(policyPage.body,/&lt;script&gt;alert/);
+  assert.doesNotMatch(policyPage.body,/<script>alert/);
+  const maintenance = {key:'maintenance',revision:0,value:{enabled:true,message:'Đang nâng cấp'},reason:'Chạy nghiệm thu'};
+  assert.equal((await post('/api/platform/settings',maintenance)).statusCode,200);
+  assert.equal((await post('/api/stores/' + identity + '/products',{})).statusCode,503);
+  assert.equal((await get('/api/stores/' + identity + '/products')).statusCode,200);
+  assert.equal((await post('/api/platform/settings',{ ...maintenance,revision:1,value:{enabled:false,message:''} })).statusCode,200);
+  assert.equal((await post('/api/platform/settings',{key:'flags',revision:0,value:{orderAi:false,purchaseAi:true,channelAi:true},reason:'Tạm ngừng AI'})).statusCode,200);
+  assert.equal((await post('/api/stores/' + identity + '/ai/parse-order',{transcript:'Một cái giấy'})).json().error.code,'ai_disabled');
+
+  const pricing = { key:'pricing',revision:0,reason:'Kiểm tra hạn mức',
+    value:{ plans:[{months:1,priceVnd:99000},{months:6,priceVnd:500000},{months:12,priceVnd:900000}],
+      trialDays:14,enforceAiQuota:true,trialAi:0,proAi:300,freeAi:0 } };
+  assert.equal((await post('/api/platform/settings',pricing)).statusCode,200);
+  const invoiceUrl = '/api/stores/' + identity + '/ai/parse-invoice';
+  const invoiceBody = { mimeType:'image/png',imageBase64:'A'.repeat(120) };
+  assert.equal((await post(invoiceUrl,invoiceBody)).json().error.code,'ai_quota');
+  assert.equal((await post('/api/platform/stores/' + identity + '/ai-bonus',{ duration:1,reason:'Tặng một lượt' })).statusCode,200);
+  assert.equal((await post(invoiceUrl,invoiceBody)).json().error.code,'ai_unavailable','one granted attempt reaches the provider adapter');
+  assert.equal((await post(invoiceUrl,invoiceBody)).json().error.code,'ai_quota','the bonus does not repeat');
+  const ops = await register('ops@slink.invalid');
+  await runtime.pool.query('RESET ROLE');
+  await runtime.pool.query('UPDATE users SET email_verified_at=now() WHERE id=$1',[ops.body.user.id]);
+  assert.equal((await post('/api/platform/users/' + ops.body.user.id + '/admin-role',{ role:'ops',reason:'Nhân viên hỗ trợ' })).statusCode,200);
+  assert.equal((await post('/api/platform/session/request',{},ops.headers)).statusCode,200);
+  assert.equal((await post('/api/platform/session/verify',{code:sentCode},ops.headers)).statusCode,200);
+  assert.equal((await get('/api/platform/stores',ops.headers)).statusCode,200);
+  assert.equal((await post(paymentUrl, { ...paid, reference:'BANK-TEST-02' },ops.headers)).statusCode,403);
+  assert.equal((await post('/api/platform/stores/' + storeId + '/trial',{duration:8,reason:'Kiểm tra giới hạn'},ops.headers)).statusCode,400);
+  assert.equal((await post('/api/platform/stores/' + storeId + '/trial',{duration:7,reason:'Hỗ trợ dùng thử'},ops.headers)).statusCode,200);
+  assert.equal((await post('/api/platform/stores/' + storeId + '/trial',{duration:1,reason:'Thử quá giới hạn'},ops.headers)).statusCode,400);
+  if (process.env.SLINK_ADMIN_BROWSER_TEST === 'true') {
+    const { loadPlaywright, launchBrowser } = require('../../e2e/commercial-responsive');
+    const { chromium } = loadPlaywright();
+    const origin = await app.listen({ host: '127.0.0.1', port: 0 });
+    const browser = await launchBrowser(chromium);
+    try {
+      for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+        const context = await browser.newContext({ viewport });
+        await context.addCookies(admin.headers.cookie.split('; ').map(pair => { const at = pair.indexOf('='); return { name: pair.slice(0, at), value: pair.slice(at + 1), url: origin }; }));
+        const page = await context.newPage(), errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        await page.goto(origin + '/quan-tri-noi-bo');
+        await page.locator('#list .row').first().waitFor();
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+        await page.locator('[data-tab="users"]').click();
+        await page.getByRole('button', { name: 'Đăng xuất các thiết bị' }).first().waitFor();
+        await page.getByRole('button', { name: 'Đăng xuất các thiết bị' }).first().click();
+        await page.locator('#reason').fill('Kiểm thử giao diện quản trị');
+        await page.getByLabel('Gõ XAC NHAN để tiếp tục').fill('XAC NHAN');
+        await page.locator('#submit').click();
+        await page.locator('#confirm').waitFor({ state: 'hidden' });
+        await page.locator('[data-tab="events"]').click();
+        await page.getByText('Kiểm thử giao diện quản trị').first().waitFor();
+        assert.deepEqual(errors, []);
+        await context.close();
+      }
+    } finally { await browser.close(); }
+  }
+});

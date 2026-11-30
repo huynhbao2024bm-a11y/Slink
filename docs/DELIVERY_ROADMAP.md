@@ -1,5 +1,12 @@
 # Slink — Delivery roadmap and evidence ledger
 
+## 2026-11-30 · Quản trị theo đặc tả hai cấp
+
+- Máy chủ có Super Admin và Ops, email Super Admin phải có trong danh sách triển khai. OTP chỉ cấp cho phiên đang đăng nhập. Thao tác nhạy cảm nhập mã xác nhận. Phân quyền, chống gửi trùng và nhật ký trước/sau được kiểm tra tại máy chủ và PostgreSQL.
+- Đã nối cấu hình công khai, dẫn trang chính sách, banner hẹn giờ, bảo trì, AI, giá và hạn mức, quản lý cửa hàng, ghi tiền gói thủ công và giới thiệu có đối soát. Trang số liệu đọc dữ liệu nghiệp vụ thật từ cùng cơ sở dữ liệu. Xem [bảng đối chiếu phạm vi](PLATFORM_ADMIN.md).
+- Đã thử trình duyệt 390×844/1440×900. PostgreSQL 18 local chạy nghiệp vụ với quyền thử, diễn tập sao lưu/khôi phục và đối chiếu 69 bảng từ dữ liệu thử. Không yêu cầu thiết bị vật lý trong đợt này.
+- Chưa phát hành mã, chưa kích hoạt email quản trị trên production và chưa nghiệm thu gửi OTP thật. Việc cần bổ sung gồm webhook payOS dành riêng cho tiền gói, xử lý demo/xóa dữ liệu, thu thập dữ liệu huấn luyện có đồng ý và các giới hạn hạ cấp ngoài AI. Không coi các cổng này đã đạt chỉ vì có phần quản trị.
+
 ## 2026-11-30 · Diễn tập PostgreSQL và khôi phục độc lập
 
 - **Evidence passed, phạm vi dữ liệu thử:** chạy `scripts/postgres-native-acceptance.ps1 -IncludeBackupRestore -LocalStateRoot D:\Slink` bằng mã nhánh phát hành, PostgreSQL 18 tại máy và hai database tạm riêng. Toàn bộ migration và kiểm tra quyền đạt; đăng ký, nhập hàng, bán/hoàn, công nợ khách/nhà cung cấp, chốt ca, kiểm kê, CSV, gửi lại, bán đồng thời và cô lập hai cửa hàng đạt.

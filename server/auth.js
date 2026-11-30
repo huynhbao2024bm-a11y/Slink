@@ -125,7 +125,7 @@ async function authenticate(pool, request) {
   if (!token || token.length > 128) throw new ApiError(401, 'unauthorized', 'Vui lòng đăng nhập để tiếp tục.');
   const tokenDigest = digest(token);
   const result = await pool.query(
-    `SELECT s.user_id, s.csrf_digest, u.email, u.display_name, u.workspace_mode
+    `SELECT s.user_id, s.csrf_digest, COALESCE(s.platform_verified_until > now(), false) AS platform_verified, u.email, u.display_name, u.workspace_mode
      FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_digest = $1 AND s.revoked_at IS NULL AND s.expires_at > now()
        AND u.status = 'active' AND (u.email_verified_at IS NOT NULL OR $2::boolean)`,
@@ -139,6 +139,7 @@ async function authenticate(pool, request) {
     workspaceMode: result.rows[0].workspace_mode,
     tokenDigest,
     csrfDigest: result.rows[0].csrf_digest,
+    platformVerified: result.rows[0].platform_verified,
   };
   return request.auth;
 }
@@ -266,8 +267,9 @@ async function createUserSession(pool, userId, reply, env, { activatePendingOwne
     return found.rows[0];
   });
   const stores = await listStores(pool, userId);
+  const platformAdmin = await withUser(pool, userId, async client => (await client.query('SELECT platform_is_admin() AS allowed')).rows[0].allowed);
   setSessionCookies(reply, env, sessionToken, csrfToken);
-  return { user: { id: user.id, email: user.email, displayName: user.display_name, workspaceMode: user.workspace_mode }, stores };
+  return { user: { id: user.id, email: user.email, displayName: user.display_name, workspaceMode: user.workspace_mode, platformAdmin }, stores };
 }
 
 function registerAuthRoutes(app, { pool, env, firebaseVerifier = null }) {
@@ -1120,7 +1122,8 @@ function registerAuthRoutes(app, { pool, env, firebaseVerifier = null }) {
   app.get('/api/auth/me', async (request) => {
     const auth = await authenticate(pool, request);
     const stores = await listStores(pool, auth.userId);
-    return { user: { id: auth.userId, email: auth.email, displayName: auth.displayName, workspaceMode: auth.workspaceMode }, stores };
+    const platformAdmin = await withUser(pool, auth.userId, async client => (await client.query('SELECT platform_is_admin() AS allowed')).rows[0].allowed);
+    return { user: { id: auth.userId, email: auth.email, displayName: auth.displayName, workspaceMode: auth.workspaceMode, platformAdmin }, stores };
   });
 
   app.post('/api/auth/logout', async (request, reply) => {

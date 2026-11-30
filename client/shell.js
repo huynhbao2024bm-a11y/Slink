@@ -918,6 +918,7 @@
       S.fn.render();
       return;
     }
+    if (session?.user?.platformAdmin && !session.stores?.length) { window.location.assign('/quan-tri-noi-bo'); return; }
     if (!session || !session.stores || !session.stores.length) {
       S.fn.showSignedOut('Tài khoản chưa có cửa hàng đang hoạt động. Hãy tạo tài khoản cửa hàng mới hoặc liên hệ quản lý.', 'error');
       return;

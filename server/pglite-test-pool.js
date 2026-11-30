@@ -1,11 +1,20 @@
 'use strict';
 
 function createPGlitePool(db) {
+  const initialize = db.query("SELECT to_regprocedure('public.platform_public_config(text)') AS platform")
+    .then(result => result.rows[0].platform ? db.exec(`
+      REVOKE ALL ON public.platform_admins,public.platform_admin_events,public.platform_config,public.platform_store_access,
+        public.platform_subscription_payments,public.platform_ai_usage,public.platform_referrals,public.platform_referral_rewards FROM slink_app;
+      GRANT EXECUTE ON FUNCTION public.platform_public_config(text),public.platform_ai_access(uuid,text,boolean),
+        public.platform_ai_record_tokens(uuid,text,integer,integer) TO slink_app
+    `) : undefined);
   return {
     async query(sql, params) {
+      await initialize;
       return db.query(sql, params);
     },
     async connect() {
+      await initialize;
       let activeTransaction = null;
       let transactionPromise = null;
       let finishTransaction = null;

@@ -4,6 +4,8 @@
 
 ## User’s end goal
 
+**Điều chỉnh nghiệm thu 30/11/2026:** người dùng không yêu cầu thử thiết bị vật lý trong đợt này; dùng kiểm thử chức năng, PostgreSQL và trình duyệt ở kích thước di động/máy tính. Không mô tả các kết quả đó là bằng chứng đã dùng điện thoại thật.
+
 Build **Slink**, a sales and store management product that can be delivered to customers and used for real retail business operations. It must work on iOS and Android 10+ and retain the interface and design direction the user has approved.
 
 “Complete” means a customer can onboard a real store, enter or import its catalog, sell and refund goods, track inventory and money accurately, use the product from supported phones, recover data, and get dependable support. A prototype, attractive interface, local demo, or list of planned integrations does not meet this goal.

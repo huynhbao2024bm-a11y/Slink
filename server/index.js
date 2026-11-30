@@ -46,6 +46,8 @@ const { registerIntegrationRoutes } = require('./integrations');
 const { registerHrCrmRoutes } = require('./hr-crm');
 const { registerBatchRoutes } = require('./batches');
 const { registerShiftRoutes } = require('./shifts');
+const { registerPlatformAdminRoutes } = require('./platform-admin');
+const { DOCUMENTS, readPublicConfig, publicBanner } = require('./platform-config');
 const legalContent = require('../legal-content');
 
 const APP_ROOT = path.resolve(__dirname, '..');
@@ -330,7 +332,7 @@ function validateProductionConfig(env) {
   }
 }
 
-async function buildServer({ pool = null, env = process.env, logger = true, firebaseVerifier = null, aiClient = null } = {}) {
+async function buildServer({ pool = null, env = process.env, logger = true, firebaseVerifier = null, aiClient = null, sendAdminOtp } = {}) {
   const app = Fastify({
     logController: new LogController({
       disableRequestLogging: (request) => request.url.startsWith('/api/') || request.url.includes('?'),
@@ -468,8 +470,29 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
       .send(`google-site-verification: ${fileName}\n`));
   }
   app.get('/api/health', async () => ({ status: 'ok' }));
-  app.get('/legal/terms', async (request, reply) => reply.type('text/html; charset=utf-8').send(legalContent.renderStandaloneLegalPage('terms', { origin: resolvePublicOrigin(request, env) })));
-  app.get('/legal/privacy', async (request, reply) => reply.type('text/html; charset=utf-8').send(legalContent.renderStandaloneLegalPage('privacy', { origin: resolvePublicOrigin(request, env) })));
+  app.get('/api/platform-public', async () => {
+    const config = await readPublicConfig(pool);
+    return { identity: config.identity?.value || {}, banner: publicBanner(config),
+      maintenance: config.maintenance?.value || {}, pricing: config.pricing?.value || null,
+      documents: Array.from(DOCUMENTS.keys()).filter(key => config[key]?.value?.body) };
+  });
+  for (const [key, title] of DOCUMENTS) {
+    app.get('/legal/' + key, async (request, reply) => {
+      const config = await readPublicConfig(pool, key);
+      const published = config[key];
+      if (!published && !['terms','privacy'].includes(key)) return reply.callNotFound();
+      return reply.header('cache-control', 'no-cache').type('text/html; charset=utf-8').send(legalContent.renderStandaloneLegalPage(key, {
+        origin: resolvePublicOrigin(request, env), title, published,
+      }));
+    });
+  }
+  app.addHook('preHandler', async (request, reply) => {
+    if (!pool || !/^(POST|PUT|PATCH|DELETE)$/.test(request.method) || !request.url.startsWith('/api/stores/')) return;
+    const config = await readPublicConfig(pool, 'maintenance');
+    if (config.maintenance?.value?.enabled) {
+      return reply.code(503).header('retry-after', '60').send({ error: { code: 'maintenance', message: config.maintenance.value.message || 'Slink đang bảo trì. Hãy thử lại sau.' } });
+    }
+  });
   app.get('/api/ready', async (_request, reply) => {
     if (!pool) return reply.code(503).send({ status: 'unavailable' });
     try {
@@ -480,6 +503,12 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
         LEFT JOIN public.product_batches b ON false
         LEFT JOIN public.staff_shifts s ON false
         WHERE false`);
+      const adminSchema = await pool.query(`SELECT
+        to_regclass('public.platform_admins') IS NOT NULL
+        AND to_regclass('public.platform_admin_events') IS NOT NULL
+        AND has_function_privilege(current_user, 'public.platform_is_admin()', 'EXECUTE')
+        AND has_function_privilege(current_user, 'public.platform_admin_execute(text,uuid,jsonb)', 'EXECUTE') AS ready`);
+      if (!adminSchema.rows[0]?.ready) return reply.code(503).send({ status: 'unavailable' });
       return { status: 'ready' };
     } catch {
       return reply.code(503).send({ status: 'unavailable' });
@@ -488,6 +517,7 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
 
   if (pool) {
     registerAuthRoutes(app, { pool, env, firebaseVerifier });
+    registerPlatformAdminRoutes(app, { pool, env, sendOtp: sendAdminOtp });
     registerProductRoutes(app, { pool, env });
     registerProductImageRoutes(app, { pool, env });
     registerSerialRoutes(app, { pool, env });
