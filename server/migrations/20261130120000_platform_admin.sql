@@ -234,8 +234,9 @@ BEGIN
   END IF;
   IF op = 'referrals' THEN
     SELECT COALESCE(jsonb_agg(to_jsonb(r)), '[]'::jsonb) INTO result FROM (
-      SELECT p.*, invited.name AS name, referrer.name AS referrer_name
+      SELECT p.*, registration.source, invited.name AS name, referrer.name AS referrer_name
       FROM public.platform_referral_progress() p
+      JOIN public.platform_referrals registration ON registration.invitee_id=p.invitee_id
       JOIN public.stores invited ON invited.id=p.invitee_id JOIN public.stores referrer ON referrer.id=p.referrer_id
       WHERE invited.name ILIKE '%'||term||'%' OR referrer.name ILIKE '%'||term||'%'
         OR p.invitee_id::text=term OR p.referrer_id::text=term

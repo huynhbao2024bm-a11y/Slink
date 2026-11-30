@@ -62,6 +62,7 @@ async function load() {
           node('p', (item.invoice_paid ? 'Đã trả gói' : 'Chưa đủ tiền gói') + ' · ' + (item.operating_days ? 'Đủ 7 ngày' : 'Chưa đủ 7 ngày') + ' · ' + (item.has_orders ? 'Có đơn' : 'Chưa có đơn')),
           node('p',item.same_contact || item.same_address ? 'Cảnh báo trùng chủ, số điện thoại hoặc địa chỉ' : 'Chưa phát hiện trùng thông tin liên hệ','muted'),
           node('span',({recorded:'Chờ xem',proposed:'Đã đề xuất',approved:'Đã duyệt',rejected:'Đã từ chối'})[item.status],'badge'));
+        identity.append(node('p',item.source==='signup' ? 'Từ liên kết đăng ký' : 'Gắn bởi quản trị','muted'));
         const actions = node('div',null,'actions');
         const eligible = item.invoice_paid && item.operating_days && item.has_orders && !item.same_contact && !item.same_address;
         if (['recorded','proposed'].includes(item.status)) {
@@ -330,6 +331,7 @@ const schemas = {
   flags: [['orderAi','Lên đơn từ lời nói','checkbox',true],['purchaseAi','Đọc ảnh phiếu nhập','checkbox',true],['channelAi','Đọc đơn online','checkbox',true]],
   referral: [['shops','Số cửa hàng cần giới thiệu','number',5],['percent','Giảm giá (%)','number',40],['months','Số tháng được giảm','number',3]],
   pricing: [['trialDays','Ngày dùng thử','number',14],['enforceAiQuota','Áp dụng hạn mức AI','checkbox',false],
+    ['enforceAccountingExport','Chỉ cho xuất sổ kế toán theo mẫu khi dùng thử hoặc Pro','checkbox',false],
     ['trialAi','Lượt AI dùng thử','number',30],['proAi','Lượt AI Pro mỗi tháng','number',300],['freeAi','Lượt AI miễn phí mỗi tháng','number',0]],
 };
 const aiFields = [['enabled','Đang bật','checkbox',true],['prompt','Hướng dẫn bổ sung','textarea'],['model','Model chính'],['fallback','Model dự phòng'],['maxTokens','Số token đầu ra tối đa','number',2048],['temperature','Temperature','number'],['inputPerMillionVnd','Giá 1 triệu token đầu vào (đ)','number'],['outputPerMillionVnd','Giá 1 triệu token đầu ra (đ)','number']];

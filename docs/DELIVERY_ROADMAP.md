@@ -1,5 +1,11 @@
 # Slink — Delivery roadmap and evidence ledger
 
+## 2026-11-30 · Nguồn giới thiệu và giới hạn xuất sổ kế toán
+
+- Chủ cửa hàng đã xác minh có thể lấy liên kết giới thiệu. Khi người nhận tạo cửa hàng bằng email hoặc Google, nguồn được lưu cùng giao dịch tạo cửa hàng. Mã sai để người dùng sửa hoặc bỏ trống và thử lại. Các lượt ghi tay vẫn có nguồn riêng trong trang quản trị. Kiểm thử API cục bộ kiểm tra mã ổn định, quyền chủ, cách xử lý mã sai và nguồn từ cả hai cách đăng ký.
+- Super Admin có thể giới hạn mẫu sổ kế toán Excel theo thời gian thử hoặc gói Pro. Công tắc mặc định tắt. Kiểm thử xác nhận cửa hàng hết hạn vẫn xuất CSV, cửa hàng đang thử hoặc có Pro tiếp tục tải Excel. Còn thiếu giới hạn đồng bộ theo thiết bị.
+- Bộ máy chủ 139/139 đạt. Trình duyệt 390×844 mở đúng biểu mẫu đăng ký với mã giới thiệu điền sẵn. PostgreSQL 18 cục bộ áp dụng migration và diễn tập khôi phục, đối chiếu từng dòng của 74 bảng trong database thử. Giữ trạng thái chờ duyệt trước khi đẩy lên GitHub. Còn thiếu reset demo, kho mẫu AI có đồng ý, quy trình thực hiện xóa dữ liệu và ưu đãi giới thiệu trên kênh thu tự động.
+
 ## 2026-11-30 · Hoàn tiền, yêu cầu dữ liệu và trình soạn chính sách
 
 - Đã thêm sổ ghi khoản hoàn có đối chiếu, luồng trả khoản thừa/thiếu payOS và báo cáo tiền gói sau hoàn. Kiểm thử cục bộ xác nhận số tiền không vượt hạn mức, cùng mã không ghi lặp và chỉ đảo hạn gói trong trường hợp hoàn đủ có cùng mốc hạn. Báo cáo CSV giữ dòng tiền hoàn và loại giao dịch.

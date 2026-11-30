@@ -288,7 +288,7 @@
         let message = `Mã lỗi ${response.status}`;
         try {
           const errJson = await response.json();
-          if (errJson?.error) message = errJson.error;
+          if (typeof errJson?.error?.message === 'string') message = errJson.error.message;
         } catch (_) { /* ignore non-JSON */ }
         S.fn.toast('Không thể xuất Sổ TT 152/2025', message, 'error');
         return;

@@ -333,6 +333,22 @@
   }
 
 
+  S.fn.showStoreReferralLink = async function showStoreReferralLink(button) {
+    const storeId = S.state.store.id;
+    const actor = S.state.authSession?.user?.id;
+    button.disabled = true;
+    try {
+      const {code} = await S.fn.apiRequest('/api/stores/' + encodeURIComponent(storeId) + '/referral-code', { method:'POST',body:{} });
+      if (S.state.store.id !== storeId || S.state.authSession?.user?.id !== actor) return;
+      const shareUrl = new URL('/',window.location.origin);
+      shareUrl.searchParams.set('ref',code);
+      S.fn.showModal('Giới thiệu Slink','',`<label class='input-label' for='store-referral-share'>Liên kết tạo cửa hàng</label><input class='input' id='store-referral-share' value='${S.fn.esc(shareUrl.href)}' readonly><p class='muted'>Mã được ghi khi người nhận tạo cửa hàng mới. Ưu đãi cần được duyệt theo thể lệ.</p>`,
+        `<button class='btn btn-secondary' data-action='close-modal' type='button'>Đóng</button><button class='btn btn-primary' data-action='copy-store-referral-link' type='button'>Sao chép</button>`, true);
+    } catch (error) {
+      S.fn.toast('Chưa mở được liên kết',error.message,'error');
+    } finally { if (button.isConnected) button.disabled = false; }
+  };
+
   S.fn.renderSettings = function renderSettings() {
     const canEdit = S.fn.hasPerm('manageSettings');
     const disabled = canEdit ? '' : 'disabled';
@@ -347,7 +363,7 @@
       ? window.SlinkIntegrationsUI.renderIntegrationSettingsSection({ data: S.state.integrationState.data, loading: S.state.integrationState.loading, error: S.state.integrationState.error, canEdit })
       : '';
     const subscriptionBlock = S.state.store.role === 'owner' && S.state.store.id
-      ? `<section class='panel settings-panel settings-card'><a class='btn btn-secondary' href='/goi-slink?store=${encodeURIComponent(S.state.store.id)}'>Gói Slink</a></section>` : '';
+      ? `<section class='panel settings-panel settings-card'><a class='btn btn-secondary' href='/goi-slink?store=${encodeURIComponent(S.state.store.id)}'>Gói Slink</a> <button type='button' class='btn btn-secondary' data-action='store-referral-link'>Giới thiệu Slink</button></section>` : '';
     const loyaltyEarn = S.state.store.settings.loyaltyEarnUnitVnd || '100000';
     const loyaltyRedeem = S.state.store.settings.loyaltyRedeemValueVnd || '1000';
     const marginChecked = S.state.store.settings.protectCostMargin !== false ? 'checked' : '';

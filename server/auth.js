@@ -8,7 +8,7 @@ const {
   timingSafeEqual,
 } = require('node:crypto');
 const { promisify } = require('node:util');
-const { listStores, withUser } = require('./db');
+const { listStores, withUser, UUID_PATTERN } = require('./db');
 const { recordSecurityEvent } = require('./security-events');
 const { createFirebaseVerifier, getPublicFirebaseConfig, isFirebaseFullyConfigured } = require('./firebase-auth');
 const {
@@ -272,6 +272,25 @@ async function createUserSession(pool, userId, reply, env, { activatePendingOwne
   return { user: { id: user.id, email: user.email, displayName: user.display_name, workspaceMode: user.workspace_mode, platformAdmin }, stores };
 }
 
+function optionalReferralCode(body, workspaceMode) {
+  if (body.referralCode == null || body.referralCode === '') return null;
+  if (workspaceMode !== 'shop' || typeof body.referralCode !== 'string' || !UUID_PATTERN.test(body.referralCode.trim())) {
+    throw new ApiError(400,'referral_code_invalid','Mã giới thiệu không hợp lệ. Bạn có thể bỏ trống mã để tạo cửa hàng.');
+  }
+  return body.referralCode.trim().toLowerCase();
+}
+
+async function recordSignupReferral(client, storeId, code) {
+  if (!code) return;
+  try { await client.query('SELECT public.platform_referral_signup($1,$2)',[storeId,code]); }
+  catch (error) {
+    if (error.message === 'referral_code_invalid') {
+      throw new ApiError(400,'referral_code_invalid','Mã giới thiệu đã hết hiệu lực. Bạn có thể bỏ trống mã để tạo cửa hàng.');
+    }
+    throw error;
+  }
+}
+
 function registerAuthRoutes(app, { pool, env, firebaseVerifier = null }) {
   const verifier = createFirebaseVerifier(env, firebaseVerifier);
 
@@ -421,6 +440,7 @@ function registerAuthRoutes(app, { pool, env, firebaseVerifier = null }) {
       throw new ApiError(400, 'validation_error', 'Chọn Chủ shop hoặc Affiliate.');
     }
     const storeName = typeof body.storeName === 'string' ? body.storeName.trim() : '';
+    const referralCode = optionalReferralCode(body, workspaceMode);
     if (displayName.length < 2 || displayName.length > 120 || (workspaceMode === 'shop' && (storeName.length < 2 || storeName.length > 160))) {
       throw new ApiError(400, 'validation_error', 'Hãy nhập tên của bạn (tối thiểu 2 ký tự) và tên cửa hàng.');
     }
@@ -449,6 +469,7 @@ function registerAuthRoutes(app, { pool, env, firebaseVerifier = null }) {
             [storeId, userId]
           );
           await client.query('INSERT INTO store_sequences (store_id) VALUES ($1)', [storeId]);
+          await recordSignupReferral(client,storeId,referralCode);
         }
       });
     } catch (error) {
@@ -478,10 +499,14 @@ function registerAuthRoutes(app, { pool, env, firebaseVerifier = null }) {
     const workspaceMode = body.workspaceMode === undefined ? 'shop' : body.workspaceMode;
     if (!['shop', 'affiliate'].includes(workspaceMode)) throw new ApiError(400, 'validation_error', 'Chọn Chủ shop hoặc Affiliate.');
     const storeName = typeof body.storeName === 'string' ? body.storeName.trim() : '';
+    const referralCode = optionalReferralCode(body, workspaceMode);
     if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || displayName.length < 2 || displayName.length > 120 || (workspaceMode === 'shop' && (storeName.length < 2 || storeName.length > 160))) {
       throw new ApiError(400, 'validation_error', 'Hãy kiểm tra email, tên và tên cửa hàng.');
     }
     await requireCaptchaIfEnabled(pool, env, body);
+    if (referralCode && !(await pool.query('SELECT public.platform_referral_code_available($1) AS available',[referralCode])).rows[0].available) {
+      throw new ApiError(400,'referral_code_invalid','Mã giới thiệu đã hết hiệu lực. Bạn có thể bỏ trống mã để tạo cửa hàng.');
+    }
     const exists = await pool.query('SELECT 1 FROM users WHERE email_normalized = $1 LIMIT 1', [emailNormalized]);
     if (exists.rowCount) {
       throw new ApiError(409, 'account_exists', 'Email này đã được sử dụng.');
@@ -503,6 +528,7 @@ function registerAuthRoutes(app, { pool, env, firebaseVerifier = null }) {
     const workspaceMode = body.workspaceMode === undefined ? 'shop' : body.workspaceMode;
     if (!['shop', 'affiliate'].includes(workspaceMode)) throw new ApiError(400, 'validation_error', 'Chọn Chủ shop hoặc Affiliate.');
     const storeName = typeof body.storeName === 'string' ? body.storeName.trim() : '';
+    const referralCode = optionalReferralCode(body, workspaceMode);
     const firebaseIdToken = typeof body.firebaseIdToken === 'string' ? body.firebaseIdToken.trim() : '';
     const password = typeof body.password === 'string' ? body.password : '';
     if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || displayName.length < 2 || displayName.length > 120 || (workspaceMode === 'shop' && (storeName.length < 2 || storeName.length > 160))) {
@@ -567,6 +593,7 @@ function registerAuthRoutes(app, { pool, env, firebaseVerifier = null }) {
               [storeId, userId]
             );
             await client.query('INSERT INTO store_sequences (store_id) VALUES ($1)', [storeId]);
+            await recordSignupReferral(client,storeId,referralCode);
           }
         });
       } catch (error) {
@@ -604,6 +631,7 @@ function registerAuthRoutes(app, { pool, env, firebaseVerifier = null }) {
           [storeId, userId]
         );
         await client.query('INSERT INTO store_sequences (store_id) VALUES ($1)', [storeId]);
+        await recordSignupReferral(client,storeId,referralCode);
         }
         return demoBypass ? null : recordVerificationToken(client, userId);
       });

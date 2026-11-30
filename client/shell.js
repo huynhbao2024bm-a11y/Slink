@@ -682,6 +682,14 @@
     return `<div class='form-field auth-captcha-field' data-captcha-box><label class='input-label' for='auth-captcha'>Mã xác nhận bảo mật (nhập đúng ký tự trong hình)</label><div class='auth-captcha-row'><div class='auth-captcha-img-wrap'>${imgHtml}</div><button class='btn btn-secondary auth-captcha-refresh' type='button' data-action='refresh-captcha' title='Đổi mã khác'>Đổi mã</button></div><input type='hidden' name='captchaToken' value='${S.fn.esc(captcha.token || '')}'/><input class='input' id='auth-captcha' name='captchaAnswer' autocomplete='off' autocapitalize='characters' spellcheck='false' required minlength='6' maxlength='8' placeholder='Nhập 6 ký tự trên hình'/></div>`;
   };
 
+  function initialReferralCode() {
+    const code = new URLSearchParams(window.location.search).get('ref') || '';
+    return /^[0-9a-f-]{36}$/i.test(code) ? code : '';
+  }
+  function referralSignupField() {
+    return `<details ${initialReferralCode() ? 'open' : ''}><summary>Có mã giới thiệu?</summary><div class='form-field'><label class='input-label' for='auth-referral'>Mã giới thiệu (không bắt buộc)</label><input class='input' id='auth-referral' name='referralCode' value='${S.fn.esc(initialReferralCode())}' maxlength='36' autocomplete='off' spellcheck='false'/></div></details>`;
+  }
+
   S.fn.renderAuth = function renderAuth(message, tone, verificationUrl) {
     let title = 'Đăng nhập';
     let subtitle = '';
@@ -704,7 +712,7 @@
         : 'Thiết lập cửa hàng mới trên Slink';
       title = 'Hoàn tất khởi tạo cửa hàng';
       subtitle = identityLabel;
-      body = `<form class='auth-form' data-auth-form='firebase-onboarding'><div class='form-field'><label class='input-label' for='auth-name'>Tên của bạn</label><input class='input' id='auth-name' name='displayName' autocomplete='name' value='${S.fn.esc(profile.displayName || '')}' required minlength='2' maxlength='120'/></div><div class='form-field'><label class='input-label' for='auth-store'>Tên cửa hàng</label><input class='input' id='auth-store' name='storeName' autocomplete='organization' required minlength='2' maxlength='160' placeholder='Ví dụ: Linh Chi Boutique'/></div><input type='hidden' name='workspaceMode' value='shop'/><button class='btn btn-primary auth-submit' type='submit'>Hoàn tất &amp; vào cửa hàng →</button></form><button class='auth-switch' type='button' data-action='firebase-cancel-onboarding'>← Dùng tài khoản khác</button>`;
+      body = `<form class='auth-form' data-auth-form='firebase-onboarding'><div class='form-field'><label class='input-label' for='auth-name'>Tên của bạn</label><input class='input' id='auth-name' name='displayName' autocomplete='name' value='${S.fn.esc(profile.displayName || '')}' required minlength='2' maxlength='120'/></div><div class='form-field'><label class='input-label' for='auth-store'>Tên cửa hàng</label><input class='input' id='auth-store' name='storeName' autocomplete='organization' required minlength='2' maxlength='160' placeholder='Ví dụ: Linh Chi Boutique'/></div><input type='hidden' name='workspaceMode' value='shop'/>${referralSignupField()}<button class='btn btn-primary auth-submit' type='submit'>Hoàn tất &amp; vào cửa hàng →</button></form><button class='auth-switch' type='button' data-action='firebase-cancel-onboarding'>← Dùng tài khoản khác</button>`;
     } else if (S.state.authMode === 'verify-email') {
       const pendingEmail = S.state.pendingVerifyEmail || '';
       title = 'Xác nhận email tài khoản';
@@ -731,7 +739,7 @@
     } else if (S.state.authMode === 'register') {
       title = 'Tạo cửa hàng mới';
       subtitle = 'Không gian riêng theo từng cửa hàng, chuẩn VND.';
-      body = `<form class='auth-form' data-auth-form='register'><input type='hidden' name='workspaceMode' value='shop'/><div class='auth-form-row-2'><div class='form-field'><label class='input-label' for='auth-name'>Tên của bạn</label><input class='input' id='auth-name' name='displayName' autocomplete='name' required minlength='2' maxlength='120'/></div><div class='form-field' data-shop-registration><label class='input-label' for='auth-store'>Tên cửa hàng</label><input class='input' id='auth-store' name='storeName' autocomplete='organization' required minlength='2' maxlength='160'/></div></div><div class='form-field'><label class='input-label' for='auth-email'>Email quản trị</label><input class='input' id='auth-email' name='email' type='email' autocomplete='email' required maxlength='254'/></div><div class='auth-form-row-2'>${S.fn.authPasswordField('auth-password', 'password', 'Mật khẩu (≥ 12 ký tự)', 'new-password')}${S.fn.authPasswordField('auth-password-confirm', 'passwordConfirm', 'Nhập lại mật khẩu', 'new-password', 'auth-password')}</div>${passwordMeterHtml}${captchaHtml}<button class='btn btn-primary auth-submit' type='submit'>Tạo cửa hàng miễn phí →</button></form>${firebaseQuickButtonsHtml}`;
+      body = `<form class='auth-form' data-auth-form='register'><input type='hidden' name='workspaceMode' value='shop'/><div class='auth-form-row-2'><div class='form-field'><label class='input-label' for='auth-name'>Tên của bạn</label><input class='input' id='auth-name' name='displayName' autocomplete='name' required minlength='2' maxlength='120'/></div><div class='form-field' data-shop-registration><label class='input-label' for='auth-store'>Tên cửa hàng</label><input class='input' id='auth-store' name='storeName' autocomplete='organization' required minlength='2' maxlength='160'/></div></div><div class='form-field'><label class='input-label' for='auth-email'>Email quản trị</label><input class='input' id='auth-email' name='email' type='email' autocomplete='email' required maxlength='254'/></div><div class='auth-form-row-2'>${S.fn.authPasswordField('auth-password', 'password', 'Mật khẩu (≥ 12 ký tự)', 'new-password')}${S.fn.authPasswordField('auth-password-confirm', 'passwordConfirm', 'Nhập lại mật khẩu', 'new-password', 'auth-password')}</div> ${passwordMeterHtml}${captchaHtml}${referralSignupField()}<button class='btn btn-primary auth-submit' type='submit'>Tạo cửa hàng miễn phí →</button></form>${firebaseQuickButtonsHtml}`;
     } else if (S.state.authMode === 'resend') {
       title = 'Gửi lại email xác nhận';
       subtitle = S.state.firebaseConfig?.enabled ? 'Nhập email và mật khẩu để Firebase gửi lại liên kết / mã xác nhận.' : '';
@@ -823,7 +831,7 @@
     S.state.posCatalogStale = false;
     if (window.SlinkSyncBus) window.SlinkSyncBus.setContext({ storeId: '', userId: '' });
     S.state.page = 'products';
-    S.state.authMode = S.fn.isAndroidApp() || message ? 'login' : 'landing';
+    S.state.authMode = !message && initialReferralCode() ? 'register' : S.fn.isAndroidApp() || message ? 'login' : 'landing';
     S.state.pendingCompatibilityStoreId = '';
     S.state.pendingCompatibilitySaveBlocked = false;
     if (S.dom.pendingCompatibilityWarning) S.dom.pendingCompatibilityWarning.hidden = true;
@@ -1692,6 +1700,7 @@
           body: {
             idToken: S.state.firebasePendingIdToken,
             completeOnboarding: true,
+            referralCode: String(data.get('referralCode') || '').trim(),
             displayName: String(data.get('displayName') || '').trim(),
             storeName: String(data.get('storeName') || '').trim(),
             workspaceMode: String(data.get('workspaceMode') || 'shop'),
@@ -1747,13 +1756,14 @@
         const displayName = String(data.get('displayName') || '').trim();
         const storeName = String(data.get('storeName') || '').trim();
         const workspaceMode = String(data.get('workspaceMode') || 'shop');
+        const referralCode = String(data.get('referralCode') || '').trim();
         const email = String(data.get('email') || '').trim();
         const password = String(data.get('password') || '');
         const captchaToken = String(data.get('captchaToken') || '');
         const captchaAnswer = String(data.get('captchaAnswer') || '').trim();
         const prep = await S.fn.apiRequest('/api/auth/register/prepare', {
           method: 'POST',
-          body: { displayName, storeName, workspaceMode, email, captchaToken, captchaAnswer },
+          body: { displayName, storeName, workspaceMode, email, referralCode, captchaToken, captchaAnswer },
         });
         let result;
         if (S.state.firebaseConfig?.enabled && window.SlinkFirebaseAuth) {
@@ -1765,6 +1775,7 @@
               displayName,
               storeName,
               workspaceMode,
+              referralCode,
               email,
               firebaseIdToken: fbReg.idToken,
               registrationTicket: prep.registrationTicket,
@@ -1783,6 +1794,7 @@
             displayName,
             storeName,
             workspaceMode,
+            referralCode,
             email,
             password,
             registrationTicket: prep.registrationTicket,

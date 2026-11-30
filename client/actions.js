@@ -973,6 +973,15 @@
     }
     else if (action === 'filter-product-serials') S.fn.openProductSerials(id, button.dataset.status || 'all');
     else if (action === 'open-transfer-serials') S.fn.openTransferSerialsModal(id);
+    else if (action === 'store-referral-link') S.fn.showStoreReferralLink(button);
+    else if (action === 'copy-store-referral-link') {
+      const input = document.getElementById('store-referral-share');
+      if (input) {
+        input.select();
+        if (navigator.clipboard) navigator.clipboard.writeText(input.value)
+          .then(() => S.fn.toast('Đã sao chép liên kết')).catch(() => S.fn.toast('Hãy sao chép liên kết đã chọn.'));
+      }
+    }
     else if (action === 'open-legal') S.fn.openLegalModal(button.dataset.kind || 'terms');
     else if (action === 'select-bt-printer') {
       const addr = button.dataset.address || '';

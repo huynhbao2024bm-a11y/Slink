@@ -73,6 +73,7 @@ function validateConfig(key, revision, input) {
     });
     return { plans, trialDays: integer(input.trialDays, 0, 365),
       enforceAiQuota: boolean(input.enforceAiQuota),
+      enforceAccountingExport: boolean(input.enforceAccountingExport ?? false),
       trialAi: integer(input.trialAi, 0, 10000), proAi: integer(input.proAi, 0, 100000),
       freeAi: integer(input.freeAi, 0, 10000) };
   }
