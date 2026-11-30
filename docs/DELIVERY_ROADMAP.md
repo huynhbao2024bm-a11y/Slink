@@ -1,5 +1,14 @@
 # Slink — Delivery roadmap and evidence ledger
 
+## 2026-11-30 · Diễn tập PostgreSQL và khôi phục độc lập
+
+- **Evidence passed, phạm vi dữ liệu thử:** chạy `scripts/postgres-native-acceptance.ps1 -IncludeBackupRestore -LocalStateRoot D:\Slink` bằng mã nhánh phát hành, PostgreSQL 18 tại máy và hai database tạm riêng. Toàn bộ migration và kiểm tra quyền đạt; đăng ký, nhập hàng, bán/hoàn, công nợ khách/nhà cung cấp, chốt ca, kiểm kê, CSV, gửi lại, bán đồng thời và cô lập hai cửa hàng đạt.
+- Tạo bản sao mã hóa, kiểm tra rồi khôi phục vào database rỗng: đối chiếu **61 bảng public từng dòng**, sequence, sổ nghiệp vụ và nhật ký đạt. Database khôi phục qua readiness, đăng nhập tài khoản thử và đọc danh mục bằng vai trò ứng dụng. Database tạm và archive thử đã được dọn; không ghi vào database cửa hàng thật. Log ở `D:\Slink\.local-data\release-native-restore-20261130.log`.
+- Sửa công cụ nghiệm thu để dùng cấu hình local được bảo vệ từ workspace chính khi chạy mã trong worktree sạch; log PostgreSQL nằm ngoài thư mục dữ liệu; bước so sánh giữ đúng kết nối nguồn thay vì dùng nhầm kết nối đích.
+- **Chưa đóng cổng khôi phục production:** kết quả trên chứng minh cơ chế với chứng từ tổng hợp, chưa chứng minh phục hồi archive Supabase thật. Thiết bị Android/iOS thật, đồng bộ hai thiết bị và thử sự cố ngoài môi trường local vẫn cần bằng chứng riêng.
+- Đọc lại Render ngày 30/11 xác nhận tự triển khai vẫn `off`, health check `/api/ready`. Workflow phát hành chưa được đẩy/chạy; thiếu `RENDER_API_KEY` trong GitHub environment `production` để hoàn thành triển khai tự động đã kiểm soát.
+- **Trình duyệt:** `node e2e/commercial-responsive.js` đạt trên 390×844 và 1440×900, không tràn ngang, không lỗi console/page/HTTP 5xx trong bộ luồng đã chạy. Dữ liệu thử PGlite riêng; không thay thế nghiệm thu điện thoại vật lý. Log `D:\Slink\.local-data\release-ui-20261130.log`.
+
 ## 2026-11-29 · Khóa thứ tự phát hành và các cổng production còn mở
 
 - **Mục đích:** ngăn mã ứng dụng lên Render trước schema như sự cố 28/11. Đã xác minh qua Render connector rằng dịch vụ `Slink` thực tế từng để `autoDeployTrigger: commit` và không có health check, dù `render.yaml` ghi `off` và `/api/ready`. Ngày 29/11 đã chỉnh trực tiếp dịch vụ thành `off` và `/api/ready`; đọc lại connector xác nhận cả hai giá trị. Người dùng cho biết dịch vụ được gọi mỗi 5 phút để luôn thức; cơ chế đó không thay thế health check, quy trình phát hành hay diễn tập khôi phục.
