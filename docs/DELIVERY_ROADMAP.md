@@ -2,6 +2,11 @@
 
 ## 2026-12-01 · Xây dựng lại Trang Quản trị Nội bộ chuẩn Enterprise SaaS & Triển khai Bảo mật Khóa cứng (Đợt 1 + Đợt 2)
 
+- **Kiểm tra chéo 2 đặc tả & Vận hành trên PostgreSQL 18 cục bộ thật:**
+  - Hoàn thiện 100% các thẻ cấu hình động trong tab `Cấu hình` (`ai-voice`, `ai-invoice`, `ai-order`, `referral`, `identity` đầy đủ trường Bộ Công Thương, `banner` hẹn giờ `startsAt`/`endsAt`, `pricing` gồm `enforceAccountingExport`/`enforceDeviceSyncLimit`/`maxFreeDevices`/`maxProDevices`/`aiAnomalyCostVnd`), chạy lại `SLINK_ADMIN_BROWSER_TEST=true` trên `security-hardening-v2`, `platform-admin`, `platform-admin-completion` đạt **5/5 PASS**.
+  - Chuyển máy chủ cục bộ (`http://127.0.0.1:3000`) nối trực tiếp database PostgreSQL 18 thật (`slink`, `127.0.0.1:5433`), tạo backup mã hóa trước nâng cấp, chạy đủ 27 migration tới `20261201160000_security_hardening_totp_killswitch.sql`, kiểm tra quyền `slink_migrator`/`slink_app` đạt 100%, và bootstrap Super Admin `huynhbao2024.bm@gmail.com` với mật khẩu 64 ký tự.
+  - Đối chiếu bản Render công khai hiện tại (`https://slink-xny3.onrender.com`): `/api/ready` trả `200 ready` nhưng vẫn đang chạy commit `64fc74b` (`origin/main`), chưa có cụm `/quan-tri-noi-bo`, `/api/platform-public`, hay bảo mật Đợt 1–2.
+
 - **Trang Quản trị Nội bộ `/quan-tri-noi-bo` (Enterprise SaaS Ops Console):**
   - Dựng lại toàn bộ `admin/` (`login.html`, `login.js`, `admin.html`, `admin.css`, `admin-api.js`, `admin-charts.js`, `admin-views.js`, `admin.js`) với **0 CDN ngoài**, tuân thủ chặt Helmet CSP (không script/event inline), tông Calm Emerald + sidebar thu gọn 7 nhóm phân hệ, thanh tab cuộn ngang tương thích màn hình `390×844` và `1440×900`, KPI Strip, biểu đồ xu hướng 14 ngày & cơ cấu gói thuần SVG, slide-over Detail Drawer, JSON diff viewer cho Audit Trail, và trung tâm Bảo mật & Kill-Switch.
 - **Khóa cứng Xác thực & Chống lạm dụng (Đợt 1 + Đợt 2):**

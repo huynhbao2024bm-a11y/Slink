@@ -581,15 +581,20 @@
             <button type="submit" class="btn btn-primary btn-sm">Lưu hạn mức &amp; giá</button>
           </div>
           <div class="form-grid-3">
-            <label>Số ngày dùng thử <input type="number" name="trialDays" min="0" max="90" value="${escapeHtml(pv.trialDays ?? 14)}"></label>
+            <label>Số ngày dùng thử <input type="number" name="trialDays" min="0" max="365" value="${escapeHtml(pv.trialDays ?? 14)}"></label>
             <label>AI dùng thử <input type="number" name="trialAi" min="0" max="10000" value="${escapeHtml(pv.trialAi ?? 30)}"></label>
-            <label>AI Pro/tháng <input type="number" name="proAi" min="0" max="50000" value="${escapeHtml(pv.proAi ?? 300)}"></label>
-            <label>AI Miễn phí/tháng <input type="number" name="freeAi" min="0" max="1000" value="${escapeHtml(pv.freeAi ?? 5)}"></label>
+            <label>AI Pro/tháng <input type="number" name="proAi" min="0" max="100000" value="${escapeHtml(pv.proAi ?? 300)}"></label>
+            <label>AI Miễn phí/tháng <input type="number" name="freeAi" min="0" max="10000" value="${escapeHtml(pv.freeAi ?? 5)}"></label>
+            <label>Thiết bị tối đa Free <input type="number" name="maxFreeDevices" min="1" max="100" value="${escapeHtml(pv.maxFreeDevices ?? 1)}"></label>
+            <label>Thiết bị tối đa Pro <input type="number" name="maxProDevices" min="1" max="500" value="${escapeHtml(pv.maxProDevices ?? 10)}"></label>
             <label>Ngưỡng cảnh báo lượt/ngày <input type="number" name="aiAnomalyCalls" min="1" max="100000" value="${escapeHtml(pv.aiAnomalyCalls ?? 100)}"></label>
-            <label>Ngưỡng Kill-Switch toàn hệ thống/ngày <input type="number" name="globalAiDailyLimit" min="10" max="500000" value="${escapeHtml(pv.globalAiDailyLimit ?? 1500)}"></label>
+            <label>Ngưỡng cảnh báo chi phí AI (VND) <input type="number" name="aiAnomalyCostVnd" min="1" max="1000000000" value="${escapeHtml(pv.aiAnomalyCostVnd ?? 100000)}"></label>
+            <label>Ngưỡng Kill-Switch toàn hệ thống/ngày <input type="number" name="globalAiDailyLimit" min="1" max="1000000" value="${escapeHtml(pv.globalAiDailyLimit ?? 1500)}"></label>
           </div>
           <div class="check-grid">
             <label><input type="checkbox" name="enforceAiQuota" ${pv.enforceAiQuota !== false ? 'checked' : ''}> Ép buộc giới hạn lượt AI theo gói</label>
+            <label><input type="checkbox" name="enforceAccountingExport" ${pv.enforceAccountingExport ? 'checked' : ''}> Khóa xuất Excel sổ kế toán (chỉ Pro/Trial)</label>
+            <label><input type="checkbox" name="enforceDeviceSyncLimit" ${pv.enforceDeviceSyncLimit ? 'checked' : ''}> Giới hạn số thiết bị đồng bộ theo gói</label>
             <label><input type="checkbox" name="enforceGlobalAiKillSwitch" ${pv.enforceGlobalAiKillSwitch !== false ? 'checked' : ''}> Bật Global AI Kill-Switch tự động</label>
           </div>
           <label class="field">JSON Gói dịch vụ (plans JSON)
@@ -597,6 +602,57 @@
           </label>
         </form>
       `);
+
+      const referralCfg = entry('referral', { shops: 5, percent: 40, months: 3 });
+      cards.push(`
+        <form class="row config-card" data-config-key="referral" data-revision="${escapeHtml(referralCfg.revision)}">
+          <div class="config-head">
+            <div>
+              <strong>Cấu hình Chương trình Giới thiệu (Referral)</strong>
+              <span class="muted-small">rev ${escapeHtml(referralCfg.revision)}</span>
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm">Lưu Referral</button>
+          </div>
+          <div class="form-grid-3">
+            <label>Số shop cần giới thiệu <input type="number" name="shops" min="1" max="100" value="${escapeHtml(referralCfg.value?.shops ?? 5)}"></label>
+            <label>Mức giảm giá (%) <input type="number" name="percent" min="1" max="99" value="${escapeHtml(referralCfg.value?.percent ?? 40)}"></label>
+            <label>Số tháng áp dụng <input type="number" name="months" min="1" max="12" value="${escapeHtml(referralCfg.value?.months ?? 3)}"></label>
+          </div>
+        </form>
+      `);
+
+      const aiTaskTitles = {
+        'ai-voice': 'Cấu hình AI Lên đơn Giọng nói (ai-voice)',
+        'ai-invoice': 'Cấu hình AI Đọc Phiếu nhập (ai-invoice)',
+        'ai-order': 'Cấu hình AI Đơn Kênh bán (ai-order)',
+      };
+      for (const [taskKey, taskLabel] of Object.entries(aiTaskTitles)) {
+        const aiTask = entry(taskKey, { enabled: true, prompt: '', model: '', fallback: '', maxTokens: 2048, temperature: 0.2, inputPerMillionVnd: 10000, outputPerMillionVnd: 30000 });
+        const tv = aiTask.value || {};
+        cards.push(`
+          <form class="row config-card" data-config-key="${escapeHtml(taskKey)}" data-revision="${escapeHtml(aiTask.revision)}">
+            <div class="config-head">
+              <div>
+                <strong>${escapeHtml(taskLabel)}</strong>
+                <span class="muted-small">rev ${escapeHtml(aiTask.revision)}</span>
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm">Lưu ${escapeHtml(taskKey)}</button>
+            </div>
+            <label class="check-inline"><input type="checkbox" name="enabled" ${tv.enabled !== false ? 'checked' : ''}> Bật tác vụ ${escapeHtml(taskKey)}</label>
+            <div class="form-grid-3">
+              <label>Model chính <input type="text" name="model" value="${escapeHtml(tv.model || '')}" placeholder="gemini-2.5-flash-lite"></label>
+              <label>Model dự phòng (Fallback) <input type="text" name="fallback" value="${escapeHtml(tv.fallback || '')}" placeholder="gemini-2.5-flash"></label>
+              <label>Max Tokens <input type="number" name="maxTokens" min="256" max="16384" value="${escapeHtml(tv.maxTokens ?? 2048)}"></label>
+              <label>Temperature (0–2) <input type="text" name="temperature" value="${escapeHtml(tv.temperature ?? '')}" placeholder="0.2"></label>
+              <label>Giá Input / 1M token (VND) <input type="number" name="inputPerMillionVnd" min="0" max="1000000000" value="${escapeHtml(tv.inputPerMillionVnd ?? '')}"></label>
+              <label>Giá Output / 1M token (VND) <input type="number" name="outputPerMillionVnd" min="0" max="1000000000" value="${escapeHtml(tv.outputPerMillionVnd ?? '')}"></label>
+            </div>
+            <label class="field">System Prompt bổ sung
+              <textarea name="prompt" rows="2" placeholder="Hướng dẫn hệ thống bổ sung...">${escapeHtml(tv.prompt || '')}</textarea>
+            </label>
+          </form>
+        `);
+      }
 
       cards.push(`
         <form class="row config-card" data-config-key="maintenance" data-revision="${escapeHtml(maintenance.revision)}">
@@ -628,6 +684,10 @@
         <label class="field">Nội dung thông báo
           <input type="text" name="message" value="${escapeHtml(banner.value?.message || '')}" placeholder="Thông báo cập nhật mới...">
         </label>
+        <div class="form-grid-3">
+          <label>Hẹn giờ bắt đầu (ISO/UTC) <input type="text" name="startsAt" value="${escapeHtml(banner.value?.startsAt || '')}" placeholder="2026-12-01T00:00:00Z"></label>
+          <label>Hẹn giờ kết thúc (ISO/UTC) <input type="text" name="endsAt" value="${escapeHtml(banner.value?.endsAt || '')}" placeholder="2026-12-31T23:59:59Z"></label>
+        </div>
       </form>
     `);
 
@@ -642,10 +702,16 @@
         </div>
         <div class="form-grid-3">
           <label>Tên pháp nhân <input type="text" name="legalName" value="${escapeHtml(identity.value?.legalName || '')}"></label>
-          <label>Mã số DN <input type="text" name="registrationNumber" value="${escapeHtml(identity.value?.registrationNumber || '')}"></label>
+          <label>Mã số ĐKHKD / MST <input type="text" name="registrationNumber" value="${escapeHtml(identity.value?.registrationNumber || '')}"></label>
+          <label>Ngày cấp <input type="text" name="issuedOn" value="${escapeHtml(identity.value?.issuedOn || '')}"></label>
+          <label>Nơi cấp <input type="text" name="issuedBy" value="${escapeHtml(identity.value?.issuedBy || '')}"></label>
           <label>Email hỗ trợ <input type="text" name="email" value="${escapeHtml(identity.value?.email || '')}"></label>
           <label>Hotline <input type="text" name="phone" value="${escapeHtml(identity.value?.phone || '')}"></label>
           <label>Địa chỉ <input type="text" name="address" value="${escapeHtml(identity.value?.address || '')}"></label>
+          <label>Fanpage (HTTPS) <input type="text" name="fanpage" value="${escapeHtml(identity.value?.fanpage || '')}"></label>
+          <label>Zalo OA (HTTPS) <input type="text" name="zalo" value="${escapeHtml(identity.value?.zalo || '')}"></label>
+          <label>Link xác thực Bộ Công Thương (online.gov.vn) <input type="text" name="ministryUrl" value="${escapeHtml(identity.value?.ministryUrl || '')}"></label>
+          <label>Ảnh Logo BCT (data:image/png;base64,...) <input type="text" name="ministryImage" value="${escapeHtml(identity.value?.ministryImage || '')}"></label>
         </div>
       </form>
     `);

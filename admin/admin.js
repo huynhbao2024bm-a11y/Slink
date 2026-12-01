@@ -664,25 +664,63 @@
           plans,
           trialDays: Number(fd.get('trialDays')),
           enforceAiQuota: Boolean(form.querySelector('[name="enforceAiQuota"]')?.checked),
+          enforceAccountingExport: Boolean(form.querySelector('[name="enforceAccountingExport"]')?.checked),
+          enforceDeviceSyncLimit: Boolean(form.querySelector('[name="enforceDeviceSyncLimit"]')?.checked),
+          enforceGlobalAiKillSwitch: Boolean(form.querySelector('[name="enforceGlobalAiKillSwitch"]')?.checked),
           trialAi: Number(fd.get('trialAi')),
           proAi: Number(fd.get('proAi')),
           freeAi: Number(fd.get('freeAi')),
+          maxFreeDevices: Number(fd.get('maxFreeDevices')),
+          maxProDevices: Number(fd.get('maxProDevices')),
           aiAnomalyCalls: Number(fd.get('aiAnomalyCalls')),
-          enforceGlobalAiKillSwitch: Boolean(form.querySelector('[name="enforceGlobalAiKillSwitch"]')?.checked),
+          aiAnomalyCostVnd: Number(fd.get('aiAnomalyCostVnd')),
           globalAiDailyLimit: Number(fd.get('globalAiDailyLimit')),
         };
-      } else if (key === 'maintenance' || key === 'banner') {
+      } else if (key === 'referral') {
+        value = {
+          shops: Number(fd.get('shops')),
+          percent: Number(fd.get('percent')),
+          months: Number(fd.get('months')),
+        };
+      } else if (['ai-voice', 'ai-invoice', 'ai-order'].includes(key)) {
+        const rawTemp = String(fd.get('temperature') || '').trim();
+        const rawIn = String(fd.get('inputPerMillionVnd') || '').trim();
+        const rawOut = String(fd.get('outputPerMillionVnd') || '').trim();
+        value = {
+          enabled: Boolean(form.querySelector('[name="enabled"]')?.checked),
+          prompt: String(fd.get('prompt') || '').trim(),
+          model: String(fd.get('model') || '').trim(),
+          fallback: String(fd.get('fallback') || '').trim(),
+          maxTokens: Number(fd.get('maxTokens')),
+          temperature: rawTemp === '' ? null : Number(rawTemp),
+          inputPerMillionVnd: rawIn === '' ? null : Number(rawIn),
+          outputPerMillionVnd: rawOut === '' ? null : Number(rawOut),
+        };
+      } else if (key === 'maintenance') {
         value = {
           enabled: Boolean(form.querySelector('[name="enabled"]')?.checked),
           message: String(fd.get('message') || '').trim(),
+        };
+      } else if (key === 'banner') {
+        value = {
+          enabled: Boolean(form.querySelector('[name="enabled"]')?.checked),
+          message: String(fd.get('message') || '').trim(),
+          startsAt: String(fd.get('startsAt') || '').trim() || null,
+          endsAt: String(fd.get('endsAt') || '').trim() || null,
         };
       } else if (key === 'identity') {
         value = {
           legalName: String(fd.get('legalName') || '').trim(),
           registrationNumber: String(fd.get('registrationNumber') || '').trim(),
+          issuedOn: String(fd.get('issuedOn') || '').trim(),
+          issuedBy: String(fd.get('issuedBy') || '').trim(),
           email: String(fd.get('email') || '').trim(),
           phone: String(fd.get('phone') || '').trim(),
           address: String(fd.get('address') || '').trim(),
+          fanpage: String(fd.get('fanpage') || '').trim(),
+          zalo: String(fd.get('zalo') || '').trim(),
+          ministryUrl: String(fd.get('ministryUrl') || '').trim(),
+          ministryImage: String(fd.get('ministryImage') || '').trim(),
         };
       } else {
         value = { format: 'markdown', body: String(fd.get('body') || '').trim() };
