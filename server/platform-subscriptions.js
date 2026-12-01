@@ -5,6 +5,7 @@ const { authenticate, requireCsrf, ApiError } = require('./auth');
 const { UUID_PATTERN, withUser } = require('./db');
 const { readPublicConfig } = require('./platform-config');
 const { makePayosSubscriptions } = require('./providers/payos-subscriptions');
+const { parseStrict, subscriptionCheckoutSchema, subscriptionCancelSchema } = require('./security-validation');
 
 const PAGE = '/goi-slink';
 const API = '/api/stores/:storeId/subscription-checkout';
@@ -46,16 +47,18 @@ function registerSubscriptionRoutes(app, { pool, env, payos = makePayosSubscript
     const order = request.query.orderCode
       ? await owner(request,'status',{orderCode:request.query.orderCode})
       : await owner(request,'latest');
+    const reward = await owner(request,'reward');
     const pricing = (await readPublicConfig(pool)).pricing?.value;
-    return { order, plans:pricing?.plans || [], checkoutEnabled };
+    return { order, plans:pricing?.plans || [], reward:reward || null, checkoutEnabled };
+  });
+
+  app.post(API + '/cancel', { config:{rateLimit:{max:8,timeWindow:'1 minute'}} }, async request => {
+    const { orderCode } = parseStrict(subscriptionCancelSchema, request.body, 'Mã thanh toán không hợp lệ.');
+    return owner(request,'cancel',{orderCode});
   });
 
   app.post(API, { config:{rateLimit:{max:8,timeWindow:'1 minute'}} }, async request => {
-    const {requestId, months, expectedAmount} = request.body || {};
-    if (!UUID_PATTERN.test(String(requestId || '')) || ![1,6,12].includes(months)
-      || !Number.isSafeInteger(expectedAmount) || expectedAmount < 1 || expectedAmount > 1000000000) {
-      throw new ApiError(400,'subscription_invalid','Chọn đúng gói và kiểm tra số tiền.');
-    }
+    const { requestId, months, expectedAmount } = parseStrict(subscriptionCheckoutSchema, request.body, 'Chọn đúng gói và kiểm tra số tiền.');
     if (!checkoutEnabled) throw new ApiError(503,'subscription_not_configured','Thanh toán tự động chưa mở. Hãy liên hệ hỗ trợ.');
     const checkout = await owner(request,'reserve',{requestId,months,expectedAmount});
     if (checkout.checkoutUrl || checkout.status !== 'pending') return checkout;

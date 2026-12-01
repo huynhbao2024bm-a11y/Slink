@@ -91,18 +91,19 @@ test('platform admin: authorization, store isolation, locks, session revocation 
   assert.equal((await get('/api/stores/' + identity + '/products')).statusCode,200);
   assert.equal((await post('/api/platform/settings',{ ...maintenance,revision:1,value:{enabled:false,message:''} })).statusCode,200);
   assert.equal((await post('/api/platform/settings',{key:'flags',revision:0,value:{orderAi:false,purchaseAi:true,channelAi:true},reason:'Tạm ngừng AI'})).statusCode,200);
-  assert.equal((await post('/api/stores/' + identity + '/ai/parse-order',{transcript:'Một cái giấy'})).json().error.code,'ai_disabled');
+  assert.equal((await app.inject({ method: 'POST', url: '/api/stores/' + identity + '/ai/parse-order', payload: { transcript: 'Một cái giấy' }, headers: admin.headers })).json().error.code, 'ai_disabled');
 
   const pricing = { key:'pricing',revision:0,reason:'Kiểm tra hạn mức',
     value:{ plans:[{months:1,priceVnd:99000},{months:6,priceVnd:500000},{months:12,priceVnd:900000}],
       trialDays:14,enforceAiQuota:true,trialAi:0,proAi:300,freeAi:0 } };
   assert.equal((await post('/api/platform/settings',pricing)).statusCode,200);
   const invoiceUrl = '/api/stores/' + identity + '/ai/parse-invoice';
-  const invoiceBody = { mimeType:'image/png',imageBase64:'A'.repeat(120) };
-  assert.equal((await post(invoiceUrl,invoiceBody)).json().error.code,'ai_quota');
-  assert.equal((await post('/api/platform/stores/' + identity + '/ai-bonus',{ duration:1,reason:'Tặng một lượt' })).statusCode,200);
-  assert.equal((await post(invoiceUrl,invoiceBody)).json().error.code,'ai_unavailable','one granted attempt reaches the provider adapter');
-  assert.equal((await post(invoiceUrl,invoiceBody)).json().error.code,'ai_quota','the bonus does not repeat');
+  const invoiceBody = { mimeType: 'image/png', imageBase64: Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(82, 1)]).toString('base64') };
+  const sendInvoice = () => app.inject({ method: 'POST', url: invoiceUrl, payload: invoiceBody, headers: admin.headers });
+  assert.equal((await sendInvoice()).json().error.code, 'ai_quota');
+  assert.equal((await post('/api/platform/stores/' + identity + '/ai-bonus', { duration: 1, reason: 'Tặng một lượt' })).statusCode, 200);
+  assert.equal((await sendInvoice()).json().error.code, 'ai_unavailable', 'one granted attempt reaches the provider adapter');
+  assert.equal((await sendInvoice()).json().error.code, 'ai_quota', 'the bonus does not repeat');
   const ops = await register('ops@slink.invalid');
   await runtime.pool.query('RESET ROLE');
   await runtime.pool.query('UPDATE users SET email_verified_at=now() WHERE id=$1',[ops.body.user.id]);

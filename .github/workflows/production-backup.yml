@@ -71,3 +71,15 @@ jobs:
           include-hidden-files: true
           retention-days: 30
           if-no-files-found: error
+
+      - name: Upload encrypted backup to Cloudflare R2 (when configured)
+        if: env.R2_ENDPOINT != '' && env.R2_BUCKET != '' && env.R2_ACCESS_KEY_ID != '' && env.R2_SECRET_ACCESS_KEY != ''
+        env:
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: |
+          aws s3 cp .backup-out/ "s3://${R2_BUCKET}/slink-backups/$(date -u +%Y/%m/%d)/run-${GITHUB_RUN_NUMBER}/" \
+            --recursive --endpoint-url "${R2_ENDPOINT}" --no-progress

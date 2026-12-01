@@ -5,7 +5,7 @@ const helmet = require('@fastify/helmet');
 const rateLimit = require('@fastify/rate-limit');
 const staticFiles = require('@fastify/static');
 const { existsSync, readFileSync } = require('node:fs');
-const { createHash } = require('node:crypto');
+const { createHash, timingSafeEqual } = require('node:crypto');
 const { brotliCompressSync, constants: zlibConstants, gzipSync } = require('node:zlib');
 const path = require('node:path');
 const { ApiError, emailVerificationDisabled, registerAuthRoutes } = require('./auth');
@@ -47,9 +47,11 @@ const { registerHrCrmRoutes } = require('./hr-crm');
 const { registerBatchRoutes } = require('./batches');
 const { registerShiftRoutes } = require('./shifts');
 const { registerPrivacyRoutes } = require('./platform-privacy');
+const { registerAiSampleRoutes } = require('./platform-ai-samples');
 const { registerSubscriptionRoutes } = require('./platform-subscriptions');
 const { registerPlatformAdminRoutes } = require('./platform-admin');
 const { DOCUMENTS, readPublicConfig, publicBanner, renderPublishedPolicy } = require('./platform-config');
+const { createAnomalyTracker } = require('./security-alerts');
 const legalContent = require('../legal-content');
 
 const APP_ROOT = path.resolve(__dirname, '..');
@@ -334,7 +336,18 @@ function validateProductionConfig(env) {
   }
 }
 
-async function buildServer({ pool = null, env = process.env, logger = true, firebaseVerifier = null, aiClient = null, sendAdminOtp, subscriptionPayos } = {}) {
+async function buildServer({ pool = null, env = process.env, logger = true, firebaseVerifier = null, aiClient = null, sendAdminOtp, subscriptionPayos, securityAlertFetch = globalThis.fetch } = {}) {
+  const anomalyTracker = createAnomalyTracker({ env, fetchImpl: securityAlertFetch });
+  const originSecretBuf = typeof env.SLINK_ORIGIN_SECRET === 'string' && env.SLINK_ORIGIN_SECRET.trim()
+    ? Buffer.from(env.SLINK_ORIGIN_SECRET.trim(), 'utf8')
+    : null;
+  let allowedCorsOrigin = '';
+  if (typeof env.PUBLIC_ORIGIN === 'string' && env.PUBLIC_ORIGIN.trim()) {
+    try {
+      allowedCorsOrigin = new URL(env.PUBLIC_ORIGIN.trim()).origin;
+    } catch {}
+  }
+
   const app = Fastify({
     logController: new LogController({
       disableRequestLogging: (request) => request.url.startsWith('/api/') || request.url.includes('?'),
@@ -344,10 +357,12 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
       redact: {
         paths: [
           'req.headers.cookie', 'req.headers.authorization', 'req.headers["x-csrf-token"]',
+          'req.headers["x-admin-csrf-token"]', 'req.headers["x-slink-origin-secret"]',
           'req.headers["secure-token"]', 'req.headers["x-webhook-token"]', 'req.headers["x-ghn-webhook-secret"]',
           'req.headers["x-api-key"]', 'req.headers["token"]',
           'req.body.password', 'req.body.currentPassword', 'req.body.newPassword', 'req.body.pin',
-          'req.body.secret', 'req.body.code', 'req.body.token', 'req.body.idToken', 'req.body.firebaseIdToken',
+          'req.body.secret', 'req.body.code', 'req.body.totpCode', 'req.body.token', 'req.body.idToken', 'req.body.firebaseIdToken',
+          'req.body.phone', 'req.body.email',
           'req.body.captchaToken', 'req.body.captchaAnswer', 'req.body.registrationTicket',
           'req.body.imageBase64',
           'req.body.refreshToken', 'req.body.signature', 'req.body.credentials', 'req.body.credentials.*',
@@ -407,6 +422,31 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
   });
   await app.register(staticFiles, { root: APP_ROOT, prefix: '/', serve: false });
 
+  app.addHook('onRequest', async (request, reply) => {
+    const pathName = request.url.split('?')[0];
+    if (originSecretBuf && pathName !== '/health' && pathName !== '/api/health' && pathName !== '/api/ready') {
+      const provided = typeof request.headers['x-slink-origin-secret'] === 'string'
+        ? Buffer.from(request.headers['x-slink-origin-secret'], 'utf8')
+        : null;
+      if (!provided || provided.length !== originSecretBuf.length || !timingSafeEqual(provided, originSecretBuf)) {
+        return reply.code(403).send({
+          error: { code: 'origin_forbidden', message: 'Truy cập trực tiếp không hợp lệ.' },
+        });
+      }
+    }
+    const reqOrigin = typeof request.headers.origin === 'string' ? request.headers.origin.trim() : '';
+    if (allowedCorsOrigin && reqOrigin && reqOrigin === allowedCorsOrigin) {
+      reply.header('vary', 'Origin');
+      reply.header('access-control-allow-origin', allowedCorsOrigin);
+      reply.header('access-control-allow-credentials', 'true');
+      reply.header('access-control-allow-headers', 'Content-Type, Authorization, X-CSRF-Token, X-Admin-CSRF-Token');
+      reply.header('access-control-allow-methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+      if (request.method === 'OPTIONS') {
+        return reply.code(204).send();
+      }
+    }
+  });
+
   app.addHook('onSend', async (request, reply, payload) => {
     const pathName = request.url.split('?')[0];
     reply.header('permissions-policy', 'camera=(self), microphone=(self), geolocation=(), payment=()');
@@ -426,6 +466,12 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
 
   app.addHook('onResponse', async (request, reply) => {
     if (!request.url.startsWith('/api/')) return;
+    if (reply.statusCode >= 500) {
+      anomalyTracker.recordHttp5xx({
+        route: request.routeOptions.url || '/api/:unmatched',
+        statusCode: reply.statusCode,
+      });
+    }
     request.log.info({
       method: request.method,
       route: request.routeOptions.url || '/api/:unmatched',
@@ -471,6 +517,7 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
       .type('text/html; charset=utf-8')
       .send(`google-site-verification: ${fileName}\n`));
   }
+  app.get('/health', async () => ({ status: 'ok' }));
   app.get('/api/health', async () => ({ status: 'ok' }));
   app.get('/api/platform-public', async () => {
     const config = await readPublicConfig(pool);
@@ -508,7 +555,12 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
       const adminSchema = await pool.query(`SELECT
         to_regclass('public.platform_admins') IS NOT NULL
         AND to_regclass('public.platform_admin_events') IS NOT NULL
+        AND to_regclass('public.platform_ai_samples') IS NOT NULL
+        AND to_regclass('public.platform_ai_global_usage') IS NOT NULL
+        AND has_function_privilege(current_user, 'public.platform_ai_sample_owner(uuid,text,jsonb)', 'EXECUTE')
         AND has_function_privilege(current_user, 'public.platform_is_admin()', 'EXECUTE')
+        AND has_function_privilege(current_user, 'public.platform_admin_totp(text,jsonb)', 'EXECUTE')
+        AND has_function_privilege(current_user, 'public.platform_ai_release(uuid,text,boolean)', 'EXECUTE')
         AND has_function_privilege(current_user, 'public.platform_admin_execute(text,uuid,jsonb)', 'EXECUTE') AS ready`);
       if (!adminSchema.rows[0]?.ready) return reply.code(503).send({ status: 'unavailable' });
       return { status: 'ready' };
@@ -519,8 +571,9 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
 
   if (pool) {
     registerAuthRoutes(app, { pool, env, firebaseVerifier });
-    registerPlatformAdminRoutes(app, { pool, env, sendOtp: sendAdminOtp });
+    registerPlatformAdminRoutes(app, { pool, env, sendOtp: sendAdminOtp, anomalyTracker });
     registerPrivacyRoutes(app,{pool,env});
+    registerAiSampleRoutes(app,{pool,env});
     registerSubscriptionRoutes(app, { pool, env, payos:subscriptionPayos });
     registerProductRoutes(app, { pool, env });
     registerProductImageRoutes(app, { pool, env });
@@ -543,7 +596,7 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
     registerStoreSettingsRoutes(app, { pool, env });
     registerExportRoutes(app, { pool, env });
     registerAccountingTt152Routes(app, { pool, env });
-    registerAiAssistantRoutes(app, { pool, env, aiClient });
+    registerAiAssistantRoutes(app, { pool, env, aiClient, securityAlertFetch });
     registerStaffRoutes(app, { pool, env });
     registerCashRegisterRoutes(app, { pool, env });
     registerAuditRoutes(app, { pool, env });

@@ -62,7 +62,10 @@ function validateConfig(key, revision, input) {
     return value;
   }
   if (key === 'maintenance') return { enabled: boolean(input.enabled), message: string(input.message, 240) };
-  if (key === 'flags') return Object.fromEntries(FEATURES.map(name => [name, boolean(input[name])]));
+  if (key === 'flags') return {
+    ...Object.fromEntries(FEATURES.map(name => [name, boolean(input[name])])),
+    trainingSamples: boolean(input.trainingSamples ?? false),
+  };
   if (key === 'referral') return { shops: integer(input.shops,1,100), percent: integer(input.percent,1,99), months: integer(input.months,1,12) };
   if (key === 'pricing') {
     const plans = [1,6,12].map(months => {
@@ -74,8 +77,15 @@ function validateConfig(key, revision, input) {
     return { plans, trialDays: integer(input.trialDays, 0, 365),
       enforceAiQuota: boolean(input.enforceAiQuota),
       enforceAccountingExport: boolean(input.enforceAccountingExport ?? false),
+      enforceDeviceSyncLimit: boolean(input.enforceDeviceSyncLimit ?? false),
+      enforceGlobalAiKillSwitch: boolean(input.enforceGlobalAiKillSwitch ?? false),
       trialAi: integer(input.trialAi, 0, 10000), proAi: integer(input.proAi, 0, 100000),
-      freeAi: integer(input.freeAi, 0, 10000) };
+      freeAi: integer(input.freeAi, 0, 10000),
+      maxFreeDevices: input.maxFreeDevices == null ? 1 : integer(input.maxFreeDevices, 1, 100),
+      maxProDevices: input.maxProDevices == null ? 10 : integer(input.maxProDevices, 1, 500),
+      aiAnomalyCalls: input.aiAnomalyCalls == null ? 100 : integer(input.aiAnomalyCalls, 1, 100000),
+      aiAnomalyCostVnd: input.aiAnomalyCostVnd == null ? 100000 : integer(input.aiAnomalyCostVnd, 1, 1000000000),
+      globalAiDailyLimit: input.globalAiDailyLimit == null ? 1500 : integer(input.globalAiDailyLimit, 1, 1000000) };
   }
   if (['ai-order','ai-invoice','ai-voice'].includes(key)) {
     const model = value => {
@@ -93,10 +103,27 @@ function validateConfig(key, revision, input) {
   return invalid();
 }
 
+const PUBLIC_CONFIG_TTL_MS = 15_000;
+const publicConfigCache = new WeakMap();
+
+function clearPublicConfigCache(pool) {
+  if (pool) publicConfigCache.delete(pool);
+}
+
 async function readPublicConfig(pool, scope = 'public') {
   if (!pool) return {};
+  let scopeCache = publicConfigCache.get(pool);
+  if (!scopeCache) {
+    scopeCache = new Map();
+    publicConfigCache.set(pool, scopeCache);
+  }
+  const now = Date.now();
+  const cached = scopeCache.get(scope);
+  if (cached && cached.expiresAt > now) return cached.value;
   const result = await pool.query('SELECT public.platform_public_config($1) AS value', [scope]);
-  return result.rows[0]?.value || {};
+  const value = result.rows[0]?.value || {};
+  scopeCache.set(scope, { value, expiresAt: now + PUBLIC_CONFIG_TTL_MS });
+  return value;
 }
 
 function publicBanner(config, now = new Date().toISOString()) {
@@ -104,4 +131,4 @@ function publicBanner(config, now = new Date().toISOString()) {
   return banner?.enabled && (!banner.startsAt || banner.startsAt <= now) && (!banner.endsAt || now < banner.endsAt) ? banner.message : '';
 }
 
-module.exports = { DOCUMENTS, validateConfig, readPublicConfig, publicBanner, renderPublishedPolicy };
+module.exports = { DOCUMENTS, validateConfig, readPublicConfig, clearPublicConfigCache, publicBanner, renderPublishedPolicy };

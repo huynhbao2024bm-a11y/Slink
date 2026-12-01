@@ -1,5 +1,35 @@
 # Slink — Delivery roadmap and evidence ledger
 
+## 2026-12-01 · Xây dựng lại Trang Quản trị Nội bộ chuẩn Enterprise SaaS & Triển khai Bảo mật Khóa cứng (Đợt 1 + Đợt 2)
+
+- **Trang Quản trị Nội bộ `/quan-tri-noi-bo` (Enterprise SaaS Ops Console):**
+  - Dựng lại toàn bộ `admin/` (`login.html`, `login.js`, `admin.html`, `admin.css`, `admin-api.js`, `admin-charts.js`, `admin-views.js`, `admin.js`) với **0 CDN ngoài**, tuân thủ chặt Helmet CSP (không script/event inline), tông Calm Emerald + sidebar thu gọn 7 nhóm phân hệ, thanh tab cuộn ngang tương thích màn hình `390×844` và `1440×900`, KPI Strip, biểu đồ xu hướng 14 ngày & cơ cấu gói thuần SVG, slide-over Detail Drawer, JSON diff viewer cho Audit Trail, và trung tâm Bảo mật & Kill-Switch.
+- **Khóa cứng Xác thực & Chống lạm dụng (Đợt 1 + Đợt 2):**
+  - **Admin Gate & TOTP 2FA:** Cổng đăng nhập riêng (`/quan-tri-noi-bo/dang-nhap`), cookie riêng `slink_admin_session` + `slink_admin_csrf` (`SameSite=Strict`, idle timeout), TOTP RFC 6238 (AES-256-GCM + QR SVG nội bộ, chống replay qua `totp_last_step`), tự động khóa Email OTP khi admin đã bật TOTP (`403 totp_required`).
+  - **Super Admin Recovery & Token Version:** Chặn "Quên mật khẩu" web cho Super Admin (`platform_is_super_admin`), cung cấp `--generate-password` & `--reset-super-password` trên CLI bootstrap; bổ sung `users.token_version` & `sessions.token_version` tự tăng khi đổi/đặt lại mật khẩu, khóa user hoặc thu hồi mọi phiên.
+  - **Anti-Mass-Assignment & Validation:** Cài `zod@4.6.7`, chuẩn hóa `.strict()` schemas cho auth, admin writes, subscription checkouts/cancel và 3 AI endpoints; kiểm tra magic bytes nhị phân JPEG/PNG/WebP trên upload AI; tách `systemInstruction` + `responseSchema` cho Gemini (`parse-order`, `parse-invoice`, `parse-channel-order`).
+  - **DoS, AI Kill-Switch & Giám sát:** Semaphore giới hạn đồng thời `scrypt` (`MAX_CONCURRENT_SCRYPT = 3`), `sharp.concurrency(1)`, DB statement/query timeouts (`10s` / `15s`), **Global AI Kill-Switch** (`platform_ai_global_usage` + tự động tắt flag + hoàn quota `platform_ai_release` khi Gemini lỗi 5xx/429 + API `ai-killswitch/reset`), Cloudflare Origin Secret (`SLINK_ORIGIN_SECRET` qua `timingSafeEqual`, miễn trừ `/health`, `/api/health`, `/api/ready`), Strict CORS theo `PUBLIC_ORIGIN`, logger redact headers/PII/TOTP, cảnh báo Telegram (`5xx` spike, lỗi đăng nhập quản trị, kill-switch), và bước backup R2 off-site tùy chọn trong `production-backup.yml`.
+- **Bằng chứng xác minh cục bộ (sau lần sửa mã cuối cùng):**
+  - `npm test`: **145/145 PASS** (0 fail, 0 skipped).
+  - `SLINK_ADMIN_BROWSER_TEST=true` trên 7 suite (`security-hardening-v2.test.js`, `platform-admin.test.js`, `platform-admin-completion.test.js`, `platform-subscriptions.test.js`, `platform-referral-entitlement.test.js`, `platform-privacy.test.js`, `platform-ai-samples.test.js`): **10/10 PASS** (Playwright desktop `1440×900` & mobile `390×844` không tràn ngang, 0 lỗi trang/console).
+  - `node e2e/commercial-responsive.js`: **PASS** (`390×844` & `1440×900`).
+  - `scripts/postgres-native-acceptance.ps1 -IncludeBackupRestore -LocalStateRoot D:\Slink`: **PASS** trên PostgreSQL 18 (migration `20261201160000_security_hardening_totp_killswitch.sql`, quyền `slink_migrator`/`slink_app`, sao lưu mã hóa và khôi phục đối chiếu từng dòng **77/77 bảng public**).
+  - `corepack pnpm audit --prod`: **0 high / 0 critical**; `git diff --check`: sạch.
+  - Toàn bộ thay đổi chỉ commit cục bộ trên nhánh `codex/production-release-gate-20261129`, chưa push/merge/deploy.
+
+## 2026-12-01 · Hoàn thiện toàn bộ phần còn lại của Đặc tả Quản trị & Kho mẫu AI
+
+- **Kho mẫu AI (`/mau-cai-thien-ai` & `/quan-tri-noi-bo`):** Đã kiểm chứng nộp/duyệt/rút/xuất JSONL 12 mẫu mỗi phần, tự xóa chọn ảnh xấu ngay khi chọn nhầm tệp không phải ảnh (`admin/ai-samples.js`), chặn rút mẫu nếu không còn quyền chủ sở hữu và bỏ qua mẫu rút giữa các phần xuất phân trang.
+- **RAM Config Cache & Xóa Cache:** `readPublicConfig` dùng RAM cache 15 giây theo `pool` + `scope`, tự xóa khi Super Admin lưu `settings`, và bổ sung nút **Xóa Cache** (`POST /api/platform/cache/clear`, Super Admin + OTP + `XAC NHAN` + nhật ký).
+- **Cảnh báo AI bất thường & Reset Demo 1-chạm:** Tab `Lượt AI` đánh dấu `is_anomalous` và tô đỏ (`Bất thường`) khi vượt ngưỡng lượt/chi phí ngày. Thêm cờ `stores.is_demo_sandbox` được trigger bảo vệ không cho `slink_app` sửa, cùng nút `Reset Demo` (`stores/:id/demo-reset`, Ops & Super Admin) chỉ dọn dữ liệu phát sinh trên cửa hàng demo sandbox mà giữ nguyên tuyệt đối cửa hàng thật.
+- **Thực thi xóa PII & Hạ bậc mềm theo thiết bị:** Thêm `privacy-requests/:id/execute-erasure` (Super Admin, từ trạng thái `approved` sang `fulfilled`) ẩn danh thông tin cá nhân trên `users`, `customers`, `suppliers`, `stores`, thu hồi phiên/mời/AI sample mà giữ nguyên `orders`, `payments`, `cash_movements` phục vụ sổ kế toán. Thêm `platform_store_devices` và `platform_record_store_device` giới hạn thiết bị đồng bộ sau khi hết gói Pro/Trial, đồng thời giữ dung sai cho chứng từ ngoại tuyến phát sinh trước thời điểm hết hạn.
+- **Tự động áp dụng ưu đãi giới thiệu payOS, hủy checkout & chống trùng thiết bị (`same_device`):** `platform_referral_progress()` phát hiện trùng `device_id` giữa hai cửa hàng; `platform_subscription_owner` tự tính giảm giá theo `platform_referral_rewards`, cho phép hủy checkout đang chờ (`POST /api/stores/:storeId/subscription-checkout/cancel`), và chỉ trừ `months_left` khi `platform_subscription_receive` đối soát thanh toán `paid`.
+- **Bằng chứng xác minh cục bộ:**
+  - `npm test`: **144/144 pass** (0 fail) trên toàn bộ suite máy chủ (`server/test/platform-admin-completion.test.js`, `server/test/platform-ai-samples.test.js` cùng toàn bộ test hiện hành).
+  - `scripts/postgres-native-acceptance.ps1 -IncludeBackupRestore -LocalStateRoot D:\Slink`: **PASS** trên PostgreSQL 18 (chạy toàn bộ migration tới `20261201150000_platform_admin_completion.sql`, kiểm tra quyền `slink_migrator`/`slink_app`, sao lưu mã hóa, khôi phục vào DB rỗng và đối chiếu **76/76 bảng public từng dòng**).
+  - Playwright Chromium (`390x844` mobile & `1440x900` desktop): `SLINK_ADMIN_BROWSER_TEST=true` trên `platform-admin-completion.test.js` (3/3) & `platform-admin.test.js` và `node e2e/commercial-responsive.js` **PASS** (0 overflow, 0 console/page/5xx error).
+  - Toàn bộ thay đổi đang giữ trên nhánh cục bộ `codex/production-release-gate-20261129`, chưa push/merge/deploy lên production.
+
 ## 2026-11-30 · Nguồn giới thiệu và giới hạn xuất sổ kế toán
 
 - Chủ cửa hàng đã xác minh có thể lấy liên kết giới thiệu. Khi người nhận tạo cửa hàng bằng email hoặc Google, nguồn được lưu cùng giao dịch tạo cửa hàng. Mã sai để người dùng sửa hoặc bỏ trống và thử lại. Các lượt ghi tay vẫn có nguồn riêng trong trang quản trị. Kiểm thử API cục bộ kiểm tra mã ổn định, quyền chủ, cách xử lý mã sai và nguồn từ cả hai cách đăng ký.

@@ -20,6 +20,8 @@ function createPool(env = process.env) {
     max: Number(env.DB_POOL_MAX || 10),
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 10000,
+    statement_timeout: Number(env.DB_STATEMENT_TIMEOUT_MS || 10000),
+    query_timeout: Number(env.DB_QUERY_TIMEOUT_MS || 15000),
     application_name: 'slink-api',
   });
 }

@@ -1,6 +1,7 @@
 'use strict';
 
 const sharp = require('sharp');
+sharp.concurrency(1);
 const { createHash } = require('node:crypto');
 const { ApiError, authenticate } = require('./auth');
 const { UUID_PATTERN, withStore } = require('./db');

@@ -24,6 +24,14 @@ async function beginOffline(client, metadata) {
     const actor = await client.query("SELECT current_setting('app.user_id', true) AS id");
     if (actor.rows[0].id !== metadata.actorUserId) throw new ApiError(403, 'offline_identity_changed', 'Đăng nhập đúng người đã ghi chứng từ này để đồng bộ.');
   }
+  const shopRow = await client.query("SELECT NULLIF(current_setting('app.store_id', true), '')::uuid AS id");
+  const shopId = shopRow.rows[0]?.id;
+  if (shopId) {
+    const deviceAccess = await client.query('SELECT public.platform_record_store_device($1, $2, $3) AS value', [shopId, metadata.deviceId, metadata.occurredAt]);
+    if (deviceAccess.rows[0]?.value?.allowed === false) {
+      throw new ApiError(402, 'device_limit_reached', 'Cửa hàng đã đạt giới hạn thiết bị đồng bộ của gói hiện tại. Hãy nâng cấp Pro hoặc liên hệ hỗ trợ.');
+    }
+  }
   await client.query("SELECT set_config('app.offline_occurred_at', $1, true), set_config('app.offline_cash_session_id', $2, true)", [metadata.occurredAt, metadata.cashSessionId || '']);
 }
 

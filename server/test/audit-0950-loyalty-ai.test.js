@@ -551,7 +551,10 @@ test('0.9.6.0 AI & Automation: F&B local parse, unknown supplier-code fallback, 
     headers,
     payload: {
       mimeType: 'image/jpeg',
-      imageBase64: Buffer.from('fake-jpeg-bytes-for-test-0960-padding-bytes-01234567890123456789012345678901234567890123456789').toString('base64'),
+      imageBase64: Buffer.concat([
+        Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+        Buffer.from('fake-jpeg-bytes-for-test-0960-padding-bytes-01234567890123456789012345678901234567890123456789'),
+      ]).toString('base64'),
       draftVersion: 2,
     },
   });

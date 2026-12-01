@@ -25,10 +25,48 @@ const { assertSafeOutboundUrl } = require('./providers/safe-url');
 const scrypt = promisify(scryptCallback);
 const SESSION_COOKIE = 'slink_session';
 const CSRF_COOKIE = 'slink_csrf';
+const ADMIN_SESSION_COOKIE = 'slink_admin_session';
+const ADMIN_CSRF_COOKIE = 'slink_admin_csrf';
 const SESSION_DAYS = 14;
+const ADMIN_SESSION_HOURS = 4;
 const VERIFY_HOURS = 24;
 const PASSWORD_RESET_HOURS = 1;
 const PASSWORD_OPTIONS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+const MAX_CONCURRENT_SCRYPT = 3;
+const MAX_SCRYPT_QUEUE = 50;
+let activeScrypt = 0;
+const scryptWaiters = [];
+
+function runScryptLimited(task) {
+  if (activeScrypt < MAX_CONCURRENT_SCRYPT) {
+    activeScrypt += 1;
+    return Promise.resolve().then(task).finally(() => {
+      activeScrypt -= 1;
+      const next = scryptWaiters.shift();
+      if (next) next();
+    });
+  }
+  if (scryptWaiters.length >= MAX_SCRYPT_QUEUE) {
+    return Promise.reject(new ApiError(503, 'server_busy', 'Hệ thống đang bận xác thực. Vui lòng thử lại sau giây lát.'));
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const idx = scryptWaiters.indexOf(start);
+      if (idx !== -1) scryptWaiters.splice(idx, 1);
+      reject(new ApiError(503, 'server_busy', 'Hệ thống đang bận xác thực. Vui lòng thử lại sau giây lát.'));
+    }, 5000);
+    function start() {
+      clearTimeout(timer);
+      activeScrypt += 1;
+      Promise.resolve().then(task).then(resolve, reject).finally(() => {
+        activeScrypt -= 1;
+        const next = scryptWaiters.shift();
+        if (next) next();
+      });
+    }
+    scryptWaiters.push(start);
+  });
+}
 
 class ApiError extends Error {
   constructor(statusCode, code, message) {
@@ -71,7 +109,7 @@ async function requireCaptchaIfEnabled(pool, env, body) {
 
 async function hashPassword(password) {
   const salt = randomBytes(16);
-  const derived = await scrypt(password, salt, 64, PASSWORD_OPTIONS);
+  const derived = await runScryptLimited(() => scrypt(password, salt, 64, PASSWORD_OPTIONS));
   return `scrypt$${PASSWORD_OPTIONS.N}$${PASSWORD_OPTIONS.r}$${PASSWORD_OPTIONS.p}$${salt.toString('base64url')}$${derived.toString('base64url')}`;
 }
 
@@ -95,29 +133,41 @@ async function verifyPassword(password, encoded) {
     return false;
   }
   if (salt.length !== 16 || expected.length !== 64) return false;
-  const actual = await scrypt(password, salt, expected.length, PASSWORD_OPTIONS);
+  const actual = await runScryptLimited(() => scrypt(password, salt, expected.length, PASSWORD_OPTIONS));
   return timingSafeEqual(actual, expected);
 }
 
-function cookieOptions(env, maxAge) {
+function cookieOptions(env, maxAge, sameSite = 'lax') {
   return {
     path: '/',
-    sameSite: 'lax',
+    sameSite,
     secure: env.NODE_ENV === 'production',
     maxAge,
   };
 }
 
 function setSessionCookies(reply, env, sessionToken, csrfToken) {
-  const options = cookieOptions(env, SESSION_DAYS * 24 * 60 * 60);
+  const options = cookieOptions(env, SESSION_DAYS * 24 * 60 * 60, 'lax');
   reply.setCookie(SESSION_COOKIE, sessionToken, { ...options, httpOnly: true });
   reply.setCookie(CSRF_COOKIE, csrfToken, { ...options, httpOnly: false });
 }
 
+function setAdminSessionCookies(reply, env, sessionToken, csrfToken) {
+  const options = cookieOptions(env, ADMIN_SESSION_HOURS * 60 * 60, 'strict');
+  reply.setCookie(ADMIN_SESSION_COOKIE, sessionToken, { ...options, httpOnly: true });
+  reply.setCookie(ADMIN_CSRF_COOKIE, csrfToken, { ...options, httpOnly: false });
+}
+
 function clearSessionCookies(reply, env) {
-  const options = { ...cookieOptions(env, 0), expires: new Date(0) };
+  const options = { ...cookieOptions(env, 0, 'lax'), expires: new Date(0) };
   reply.clearCookie(SESSION_COOKIE, { ...options, httpOnly: true });
   reply.clearCookie(CSRF_COOKIE, { ...options, httpOnly: false });
+}
+
+function clearAdminSessionCookies(reply, env) {
+  const options = { ...cookieOptions(env, 0, 'strict'), expires: new Date(0) };
+  reply.clearCookie(ADMIN_SESSION_COOKIE, { ...options, httpOnly: true });
+  reply.clearCookie(ADMIN_CSRF_COOKIE, { ...options, httpOnly: false });
 }
 
 async function authenticate(pool, request) {
@@ -128,6 +178,7 @@ async function authenticate(pool, request) {
     `SELECT s.user_id, s.csrf_digest, COALESCE(s.platform_verified_until > now(), false) AS platform_verified, u.email, u.display_name, u.workspace_mode
      FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_digest = $1 AND s.revoked_at IS NULL AND s.expires_at > now()
+       AND s.token_version = u.token_version
        AND u.status = 'active' AND (u.email_verified_at IS NOT NULL OR $2::boolean)`,
     [tokenDigest, Boolean(request.server?.slinkEmailVerificationDisabled)]
   );
@@ -140,6 +191,45 @@ async function authenticate(pool, request) {
     tokenDigest,
     csrfDigest: result.rows[0].csrf_digest,
     platformVerified: result.rows[0].platform_verified,
+    isAdminCookie: false,
+  };
+  return request.auth;
+}
+
+async function authenticateAdmin(pool, request, env = {}) {
+  const adminToken = request.cookies?.[ADMIN_SESSION_COOKIE];
+  const fallbackToken = !adminToken ? request.cookies?.[SESSION_COOKIE] : null;
+  const token = adminToken || fallbackToken;
+  const usingAdminCookie = Boolean(adminToken);
+  if (!token || token.length > 128) throw new ApiError(401, 'unauthorized', 'Vui lòng đăng nhập để tiếp tục.');
+  const tokenDigest = digest(token);
+  const idleMinutes = Math.max(5, Math.min(240, Number(env.SLINK_ADMIN_IDLE_MINUTES || 180)));
+  const result = await pool.query(
+    `UPDATE sessions s
+     SET last_activity_at = now()
+     FROM users u
+     WHERE s.user_id = u.id
+       AND s.token_digest = $1
+       AND s.revoked_at IS NULL
+       AND s.expires_at > now()
+       AND s.token_version = u.token_version
+       AND (s.session_kind <> 'admin' OR s.last_activity_at >= now() - ($3::text || ' minutes')::interval)
+       AND u.status = 'active'
+       AND (u.email_verified_at IS NOT NULL OR $2::boolean)
+     RETURNING s.user_id, s.csrf_digest, COALESCE(s.platform_verified_until > now(), false) AS platform_verified, s.session_kind, u.email, u.display_name, u.workspace_mode`,
+    [tokenDigest, Boolean(request.server?.slinkEmailVerificationDisabled), idleMinutes]
+  );
+  if (!result.rowCount) throw new ApiError(401, 'unauthorized', 'Phiên quản trị đã hết hạn hoặc bị thu hồi.');
+  request.auth = {
+    userId: result.rows[0].user_id,
+    email: result.rows[0].email,
+    displayName: result.rows[0].display_name,
+    workspaceMode: result.rows[0].workspace_mode,
+    tokenDigest,
+    csrfDigest: result.rows[0].csrf_digest,
+    platformVerified: result.rows[0].platform_verified,
+    sessionKind: result.rows[0].session_kind,
+    isAdminCookie: usingAdminCookie,
   };
   return request.auth;
 }
@@ -152,10 +242,15 @@ function assertSameOrigin(request, env) {
   }
 }
 
-function requireCsrf(request, env) {
+function requireCsrf(request, env, { adminCookie = false } = {}) {
   assertSameOrigin(request, env);
-  const cookieToken = request.cookies?.[CSRF_COOKIE];
-  const headerToken = request.headers['x-csrf-token'];
+  const useAdmin = adminCookie || Boolean(request.auth?.isAdminCookie);
+  const cookieToken = useAdmin
+    ? (request.cookies?.[ADMIN_CSRF_COOKIE] || request.cookies?.[CSRF_COOKIE])
+    : request.cookies?.[CSRF_COOKIE];
+  const headerToken = useAdmin
+    ? (request.headers['x-admin-csrf-token'] || request.headers['x-csrf-token'])
+    : request.headers['x-csrf-token'];
   if (typeof cookieToken !== 'string' || typeof headerToken !== 'string' || cookieToken !== headerToken || cookieToken.length > 128) {
     throw new ApiError(403, 'csrf_rejected', 'Phiên bảo mật đã hết hạn. Vui lòng tải lại trang.');
   }
@@ -231,14 +326,16 @@ async function recordVerificationToken(client, userId) {
   return token;
 }
 
-async function createUserSession(pool, userId, reply, env, { activatePendingOwner = false } = {}) {
+async function createUserSession(pool, userId, reply, env, { activatePendingOwner = false, sessionKind = 'shop' } = {}) {
   const demoBypass = emailVerificationDisabled(env);
   const sessionToken = newToken();
   const csrfToken = newToken();
-  const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000);
+  const expiresAt = sessionKind === 'admin'
+    ? new Date(Date.now() + ADMIN_SESSION_HOURS * 60 * 60 * 1000)
+    : new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000);
   const user = await withUser(pool, userId, async (client) => {
     const found = await client.query(
-      'SELECT id, email, display_name, workspace_mode, status, email_verified_at FROM users WHERE id = $1 FOR UPDATE',
+      'SELECT id, email, display_name, workspace_mode, status, email_verified_at, token_version FROM users WHERE id = $1 FOR UPDATE',
       [userId]
     );
     if (!found.rowCount) throw new ApiError(401, 'invalid_credentials', 'Email hoặc mật khẩu không đúng.');
@@ -260,15 +357,19 @@ async function createUserSession(pool, userId, reply, env, { activatePendingOwne
       throw new ApiError(401, 'invalid_credentials', 'Email hoặc mật khẩu không đúng.');
     }
     const session = await client.query(
-      'INSERT INTO sessions (user_id, token_digest, csrf_digest, expires_at) VALUES ($1, $2, $3, $4) RETURNING id',
-      [userId, digest(sessionToken), digest(csrfToken), expiresAt]
+      'INSERT INTO sessions (user_id, token_digest, csrf_digest, expires_at, token_version, session_kind) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
+      [userId, digest(sessionToken), digest(csrfToken), expiresAt, found.rows[0].token_version, sessionKind]
     );
     await recordSecurityEvent(client, userId, 'login_succeeded', session.rows[0].id);
     return found.rows[0];
   });
   const stores = await listStores(pool, userId);
   const platformAdmin = await withUser(pool, userId, async client => (await client.query('SELECT platform_is_admin() AS allowed')).rows[0].allowed);
-  setSessionCookies(reply, env, sessionToken, csrfToken);
+  if (sessionKind === 'admin') {
+    setAdminSessionCookies(reply, env, sessionToken, csrfToken);
+  } else {
+    setSessionCookies(reply, env, sessionToken, csrfToken);
+  }
   return { user: { id: user.id, email: user.email, displayName: user.display_name, workspaceMode: user.workspace_mode, platformAdmin }, stores };
 }
 
@@ -780,16 +881,21 @@ function registerAuthRoutes(app, { pool, env, firebaseVerifier = null }) {
     config: { rateLimit: { max: 5, timeWindow: '1 hour' } },
   }, async (request) => {
     assertSameOrigin(request, env);
-    await requireCaptchaIfEnabled(pool, env, request.body || {});
-    const email = typeof request.body?.email === 'string' ? request.body.email.trim() : '';
+    const { parseStrict, passwordResetRequestSchema } = require('./security-validation');
+    const body = parseStrict(passwordResetRequestSchema, request.body);
+    await requireCaptchaIfEnabled(pool, env, body);
+    const email = body.email.trim();
     const emailNormalized = email.toLowerCase();
     if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ApiError(400, 'validation_error', 'Email không hợp lệ.');
     const found = await pool.query(
       `SELECT id, email, display_name, firebase_uid FROM users WHERE email_normalized = $1 AND status = 'active' AND email_verified_at IS NOT NULL`,
       [emailNormalized]
     );
+    const superBlocked = found.rowCount
+      ? Boolean((await pool.query('SELECT public.platform_is_super_admin($1, NULL) AS blocked', [emailNormalized])).rows[0]?.blocked)
+      : false;
     let delivery;
-    if (found.rowCount) {
+    if (found.rowCount && !superBlocked) {
       const row = found.rows[0];
       const publicOrigin = env.PUBLIC_ORIGIN || 'http://127.0.0.1:3000';
       if (verifier.configured && typeof verifier.sendPasswordResetEmail === 'function') {
@@ -839,9 +945,11 @@ function registerAuthRoutes(app, { pool, env, firebaseVerifier = null }) {
     config: { rateLimit: { max: 8, timeWindow: '1 hour' } },
   }, async (request) => {
     assertSameOrigin(request, env);
-    const token = request.body?.token;
-    const password = typeof request.body?.password === 'string' ? request.body.password : '';
-    if (typeof token !== 'string' || token.length < 32 || token.length > 128) throw new ApiError(400, 'invalid_token', 'Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.');
+    const { parseStrict, passwordResetCompleteSchema } = require('./security-validation');
+    const body = parseStrict(passwordResetCompleteSchema, request.body, 'Liên kết hoặc mật khẩu mới không hợp lệ.');
+    const token = body.token;
+    const password = body.password;
+    if (token.length < 32 || token.length > 128) throw new ApiError(400, 'invalid_token', 'Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.');
     if (password.length < 12 || password.length > 128) throw new ApiError(400, 'validation_error', 'Mật khẩu mới cần từ 12 đến 128 ký tự.');
     const tokenDigest = digest(token);
     const validToken = await pool.query(
@@ -860,10 +968,12 @@ function registerAuthRoutes(app, { pool, env, firebaseVerifier = null }) {
       );
       if (!found.rowCount) throw new ApiError(400, 'invalid_token', 'Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.');
       const userId = found.rows[0].user_id;
+      const superCheck = await client.query('SELECT public.platform_is_super_admin(NULL, $1) AS blocked', [userId]);
+      if (superCheck.rows[0]?.blocked) throw new ApiError(400, 'invalid_token', 'Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.');
       await client.query("SELECT set_config('app.user_id', $1, true)", [userId]);
       await client.query('UPDATE password_reset_tokens SET consumed_at = now() WHERE id = $1', [found.rows[0].id]);
       const updated = await client.query(
-        `UPDATE users SET password_hash = $2, password_changed_at = now(), updated_at = now()
+        `UPDATE users SET password_hash = $2, password_changed_at = now(), token_version = token_version + 1, updated_at = now()
          WHERE id = $1 AND status = 'active' AND email_verified_at IS NOT NULL RETURNING id, firebase_uid`,
         [userId, passwordHash]
       );
@@ -1007,16 +1117,18 @@ function registerAuthRoutes(app, { pool, env, firebaseVerifier = null }) {
       if (!firstConfirm) {
         throw new ApiError(409, 'confirmation_already_used', 'Phiên xác nhận đổi mật khẩu này đã được sử dụng. Hãy gửi lại email xác nhận.');
       }
-      await client.query(
+      const nextVer = (await client.query(
         `UPDATE users
          SET password_hash = $2,
              firebase_uid = COALESCE(firebase_uid, $3),
              email_verified_at = COALESCE(email_verified_at, now()),
              password_changed_at = now(),
+             token_version = token_version + 1,
              updated_at = now()
-         WHERE id = $1`,
+         WHERE id = $1 RETURNING token_version`,
         [auth.userId, passwordHash, firebaseUid]
-      );
+      )).rows[0].token_version;
+      await client.query('UPDATE sessions SET token_version = $3 WHERE user_id = $1 AND token_digest = $2', [auth.userId, auth.tokenDigest, nextVer]);
       await client.query(
         'UPDATE password_reset_tokens SET consumed_at = now() WHERE user_id = $1 AND consumed_at IS NULL',
         [auth.userId]
@@ -1057,10 +1169,11 @@ function registerAuthRoutes(app, { pool, env, firebaseVerifier = null }) {
         throw new ApiError(400, 'validation_error', 'Mật khẩu mới cần khác mật khẩu hiện tại.');
       }
       const passwordHash = await hashPassword(newPassword);
-      await client.query(
-        'UPDATE users SET password_hash = $2, password_changed_at = now(), updated_at = now() WHERE id = $1',
+      const nextVer = (await client.query(
+        'UPDATE users SET password_hash = $2, password_changed_at = now(), token_version = token_version + 1, updated_at = now() WHERE id = $1 RETURNING token_version',
         [auth.userId, passwordHash]
-      );
+      )).rows[0].token_version;
+      await client.query('UPDATE sessions SET token_version = $3 WHERE user_id = $1 AND token_digest = $2', [auth.userId, auth.tokenDigest, nextVer]);
       await client.query(
         'UPDATE password_reset_tokens SET consumed_at = now() WHERE user_id = $1 AND consumed_at IS NULL',
         [auth.userId]
@@ -1081,8 +1194,10 @@ function registerAuthRoutes(app, { pool, env, firebaseVerifier = null }) {
     config: { rateLimit: { max: 10, timeWindow: '15 minutes' } },
   }, async (request, reply) => {
     assertSameOrigin(request, env);
-    const email = typeof request.body?.email === 'string' ? request.body.email.trim().toLowerCase() : '';
-    const password = typeof request.body?.password === 'string' ? request.body.password : '';
+    const { parseStrict, shopLoginSchema } = require('./security-validation');
+    const loginBody = parseStrict(shopLoginSchema, request.body, 'Email hoặc mật khẩu không đúng.');
+    const email = loginBody.email.toLowerCase();
+    const password = loginBody.password;
     if (!email || email.length > 254 || !password || password.length > 128) throw new ApiError(401, 'invalid_credentials', 'Email hoặc mật khẩu không đúng.');
     const demoBypass = emailVerificationDisabled(env);
     const found = await pool.query(
@@ -1176,8 +1291,12 @@ function registerAuthRoutes(app, { pool, env, firebaseVerifier = null }) {
 
 module.exports = {
   ApiError,
+  DUMMY_PASSWORD_HASH,
   authenticate,
+  authenticateAdmin,
   assertSameOrigin,
+  clearAdminSessionCookies,
+  clearSessionCookies,
   digest,
   deliverEmail,
   emailVerificationDisabled,
@@ -1186,6 +1305,7 @@ module.exports = {
   newToken,
   registerAuthRoutes,
   requireCsrf,
+  setAdminSessionCookies,
   setSessionCookies,
   sendVerification,
   verifyPassword,

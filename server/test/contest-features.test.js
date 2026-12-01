@@ -374,7 +374,10 @@ test('Gemini AI Assistant grounds parse-order & parse-invoice against DB catalog
   assert.equal(orderBody.customerId, realCustomerId);
   assert.equal(orderBody.isDebt, true);
 
-  const fakeBase64 = Buffer.from('fake-jpeg-binary-data-for-invoice-ocr-testing-payload-1234567890'.repeat(4)).toString('base64');
+  const fakeBase64 = Buffer.concat([
+    Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+    Buffer.from('fake-jpeg-binary-data-for-invoice-ocr-testing-payload-1234567890'.repeat(4)),
+  ]).toString('base64');
   const invRes = await app.inject({
     method: 'POST',
     url: `/api/stores/${owner.storeId}/ai/parse-invoice`,
@@ -566,7 +569,7 @@ test('purchase OCR sends one image with the separate key and preserves blanks an
       total_vnd: '0',
     }) }] } }] }), { status: 200 });
   });
-  const imageBase64 = Buffer.alloc(90, 23).toString('base64');
+  const imageBase64 = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(86, 23)]).toString('base64');
   const result = await app.inject({
     method: 'POST', url: `/api/stores/${owner.storeId}/ai/parse-invoice`, headers: owner.headers,
     payload: { mimeType: 'image/jpeg', imageBase64, draftVersion: 2 },

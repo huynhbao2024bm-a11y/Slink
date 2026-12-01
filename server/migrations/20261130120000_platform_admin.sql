@@ -255,6 +255,20 @@ BEGIN
       ORDER BY u.day DESC,u.calls DESC,u.store_id,u.task LIMIT 51 OFFSET page_offset
     ) r;
     RETURN result;
+  ELSIF op = 'ai-samples' THEN
+    SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.created_at DESC,r.id),'[]'::jsonb) INTO result FROM (
+      SELECT id,task,state,created_at,(input ? 'image') AS has_image
+      FROM public.platform_ai_samples WHERE term='' OR id::text=term
+      ORDER BY created_at DESC,id LIMIT 51 OFFSET page_offset
+    ) r;
+    RETURN result;
+  ELSIF op = 'ai-sample-detail' THEN
+    SELECT jsonb_build_object('id',id,'task',task,'state',state,'input',input,'output',output)
+      INTO result FROM public.platform_ai_samples WHERE id=target AND state IN ('pending','approved');
+    IF NOT FOUND THEN RAISE EXCEPTION 'sample_not_found' USING ERRCODE='P0002'; END IF;
+    RETURN result;
+  ELSIF op = 'ai-sample-export' THEN
+    RETURN public.platform_ai_sample_export(actor,payload->>'task',(payload->>'after')::uuid,trim(payload->>'reason'));
   ELSIF op = 'overview' THEN
     RETURN jsonb_build_object('users', (SELECT count(*) FROM public.users),
       'stores', (SELECT count(*) FROM public.stores),
@@ -399,7 +413,7 @@ BEGIN
       WHERE (term = '' OR u.email ILIKE '%' || term || '%' OR e.action ILIKE '%' || term || '%')
         AND (payload->>'from' IS NULL OR e.created_at >= (payload->>'from')::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
         AND (payload->>'to' IS NULL OR e.created_at < ((payload->>'to')::date+1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
-        AND (admin_role='super' OR e.action <> 'privacy-review')
+        AND (admin_role='super' OR e.action NOT IN ('privacy-review','ai-sample-review','ai-sample-export'))
       ORDER BY e.created_at DESC, e.id LIMIT 51 OFFSET page_offset
     ) r;
     RETURN result;
@@ -472,6 +486,9 @@ BEGIN
     END IF;
   ELSIF op = 'privacy-review' THEN
     after_data := public.platform_privacy_review(target,payload);
+    before_data := jsonb_build_object('state',after_data->'from');
+  ELSIF op = 'ai-sample-review' THEN
+    after_data := public.platform_ai_sample_review(target,payload->>'status',payload->>'expectedStatus');
     before_data := jsonb_build_object('state',after_data->'from');
   ELSIF op IN ('subscription-refund','checkout-refund') THEN
     after_data := public.platform_record_subscription_refund(actor,target,(payload->>'orderCode')::bigint,

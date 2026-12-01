@@ -1,13 +1,193 @@
 <!doctype html>
-<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Quản trị Slink</title><link rel="stylesheet" href="/quan-tri-noi-bo/admin.css"><script src="/quan-tri-noi-bo/admin.js" defer></script></head>
-<body><header><a href="/">slink.</a><h1>Quản trị hệ thống</h1><button id="reload">Tải lại</button></header>
-<main><p id="message" role="status" aria-live="polite"></p><section id="summary" aria-label="Tổng quan"></section>
-<section id="otp" hidden>
-<form id="otp-form"><h2>Xác thực quản trị</h2><button type="button" id="send-code">Gửi mã qua email</button>
-<label for="otp-code">Mã xác thực</label><input id="otp-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
-<button>Xác thực</button></form></section>
-<section id="workspace" hidden><nav aria-label="Quản trị"><button data-tab="stores" aria-pressed="true">Cửa hàng</button><button data-tab="users" aria-pressed="false">Tài khoản</button><button data-tab="settings" aria-pressed="false">Cấu hình</button><button data-tab="subscription-checkouts" aria-pressed="false">Đối soát payOS</button><button data-tab="payments" aria-pressed="false">Gói cước</button><button data-tab="ai-usage" aria-pressed="false">Lượt AI</button><button data-tab="referrals" aria-pressed="false">Giới thiệu</button><button data-tab="traction" aria-pressed="false">Số liệu</button><button data-tab="privacy-requests" aria-pressed="false" hidden>Yêu cầu dữ liệu</button><button data-tab="events" aria-pressed="false">Lịch sử</button></nav>
-<form id="search-form"><label for="search">Tìm tên hoặc email</label><div class="search-row"><input id="search" type="search" maxlength="120"><button>Tìm</button></div><label id="store-filter-label">Gói và trạng thái<select id="store-filter"><option value="">Tất cả</option><option value="trial">Đang dùng thử</option><option value="pro">Pro</option><option value="expiring">Sắp hết hạn</option><option value="free">Miễn phí</option><option value="locked">Đã khóa</option></select></label><div id="event-date" hidden><label>Từ ngày<input id="from" type="date"></label><label>Đến ngày<input id="to" type="date"></label></div></form>
-<form id="export-form" hidden><label>Từ ngày<input id="export-from" type="date" required></label><label>Đến ngày<input id="export-to" type="date" required></label><button>Tải bảng kê CSV</button></form>
-<div id="list" aria-live="polite"></div><footer><button id="prev">Trang trước</button><span id="page"></span><button id="next">Trang sau</button></footer></section>
-</main><dialog id="confirm"><form id="action-form"><h2 id="action-title"></h2><p id="action-target"></p><p id="effect"></p><div id="action-fields"></div><label for="reason">Lý do</label><textarea id="reason" required minlength="3" maxlength="500" rows="3"></textarea><p id="action-error" role="alert"></p><footer><button type="button" id="cancel">Hủy</button><button id="submit" type="submit">Xác nhận</button></footer></form></dialog></body></html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Bảng điều hành Nội bộ — Slink</title>
+  <link rel="stylesheet" href="/quan-tri-noi-bo/admin.css">
+</head>
+<body class="ops-body">
+  <div id="app-shell" class="ops-shell">
+    <aside id="sidebar" class="sidebar" aria-label="Điều hướng Quản trị Nội bộ">
+      <div class="sidebar-brand">
+        <div class="brand-left">
+          <span class="brand-mark" aria-hidden="true">S</span>
+          <div class="brand-copy">
+            <strong>Slink Ops</strong>
+            <span>Nội bộ</span>
+          </div>
+        </div>
+        <button id="sidebar-toggle" type="button" class="icon-btn" aria-label="Thu gọn menu" title="Thu gọn menu">&#9776;</button>
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav">
+        <div class="nav-group">
+          <span class="nav-group-label">Điều hành</span>
+          <button type="button" class="nav-item active" data-tab="overview">Tổng quan</button>
+          <button type="button" class="nav-item" data-tab="traction">Tăng trưởng</button>
+        </div>
+        <div class="nav-group">
+          <span class="nav-group-label">Khách hàng</span>
+          <button type="button" class="nav-item" data-tab="stores">Cửa hàng</button>
+          <button type="button" class="nav-item" data-tab="users" data-super-only="true">Người dùng</button>
+        </div>
+        <div class="nav-group">
+          <span class="nav-group-label">Tài chính &amp; Gói</span>
+          <button type="button" class="nav-item" data-tab="payments">Thanh toán</button>
+          <button type="button" class="nav-item" data-tab="subscription-checkouts">Đối soát payOS</button>
+          <button type="button" class="nav-item" data-tab="referrals">Giới thiệu</button>
+        </div>
+        <div class="nav-group">
+          <span class="nav-group-label">AI Operations</span>
+          <button type="button" class="nav-item" data-tab="ai-usage">Hạn mức &amp; AI</button>
+          <button type="button" class="nav-item" data-tab="ai-samples" data-super-only="true">Mẫu AI</button>
+        </div>
+        <div class="nav-group">
+          <span class="nav-group-label">Tuân thủ &amp; Hệ thống</span>
+          <button type="button" class="nav-item" data-tab="privacy-requests" data-super-only="true">Quyền riêng tư</button>
+          <button type="button" class="nav-item" data-tab="settings">Cấu hình</button>
+        </div>
+        <div class="nav-group">
+          <span class="nav-group-label">An toàn &amp; Kiểm toán</span>
+          <button type="button" class="nav-item" data-tab="security" data-super-only="true">Bảo mật &amp; Kill-Switch</button>
+          <button type="button" class="nav-item" data-tab="events">Nhật ký</button>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div id="sidebar-user" class="sidebar-user">Đang kiểm tra phiên...</div>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-title-wrap">
+          <h1 id="view-title">Tổng quan Hệ thống</h1>
+          <span id="session-pill" class="badge badge-neutral">Đang tải...</span>
+        </div>
+
+        <div class="topbar-controls">
+          <form id="search-form" class="search-form">
+            <input id="search" type="search" placeholder="Tìm cửa hàng, email, mã giao dịch..." aria-label="Tìm kiếm">
+            <button id="search-btn" type="submit" class="btn btn-outline btn-sm">Tìm</button>
+          </form>
+          <button id="refresh-btn" type="button" class="btn btn-ghost btn-sm">Làm mới</button>
+          <button id="clear-cache" type="button" class="btn btn-outline btn-sm">Xóa cache cấu hình</button>
+          <button id="logout-btn" type="button" class="btn btn-danger btn-sm">Đăng xuất</button>
+        </div>
+      </header>
+
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+      <section id="gate-section" class="gate-section hidden" aria-label="Xác thực hai lớp quản trị">
+        <div class="gate-card">
+          <div class="gate-header">
+            <span class="badge badge-info">Bảo mật 2FA Nội bộ</span>
+            <h2 id="gate-heading">Xác thực Google Authenticator</h2>
+            <p id="gate-desc" class="muted-small">Phiên quản trị cần xác thực 2FA trước khi mở dữ liệu vận hành.</p>
+          </div>
+
+          <div id="gate-error" class="alert-box hidden" role="alert"></div>
+
+          <div id="totp-verify-box" class="hidden">
+            <form id="totp-verify-form" class="stack-form">
+              <div class="field">
+                <label for="totp-verify-code">Mã 6 chữ số từ Google Authenticator</label>
+                <input id="totp-verify-code" type="text" inputmode="numeric" pattern="\d{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000" required>
+              </div>
+              <button type="submit" class="btn btn-primary btn-full">Xác thực vào Bảng điều hành</button>
+            </form>
+          </div>
+
+          <div id="totp-enroll-box" class="hidden">
+            <div class="enroll-steps">
+              <p><strong>Bước 1:</strong> Tạo mã QR riêng cho tài khoản của bạn và quét bằng ứng dụng <em>Google Authenticator</em> hoặc <em>1Password</em>.</p>
+              <div class="enroll-actions">
+                <button id="totp-setup-btn" type="button" class="btn btn-outline btn-sm">Tạo mã QR TOTP</button>
+                <button id="totp-cancel-enroll-btn" type="button" class="btn btn-ghost btn-sm hidden">Quay lại Bảng điều hành</button>
+              </div>
+              <div id="totp-qr-panel" class="qr-panel hidden">
+                <div id="totp-qr-wrap" class="qr-svg-wrap" aria-label="Mã QR Google Authenticator"></div>
+                <div class="qr-secret-box">
+                  <span class="muted-small">Hoặc nhập thủ công khóa bí mật Base32:</span>
+                  <code id="totp-secret-code" class="secret-code"></code>
+                </div>
+              </div>
+              <form id="totp-enable-form" class="stack-form hidden">
+                <div class="field">
+                  <label for="totp-enable-code">Bước 2: Nhập mã 6 số đầu tiên để kích hoạt vĩnh viễn TOTP</label>
+                  <input id="totp-enable-code" type="text" inputmode="numeric" pattern="\d{6}" maxlength="6" placeholder="000000" required>
+                </div>
+                <button type="submit" class="btn btn-primary btn-full">Kích hoạt Google Authenticator</button>
+              </form>
+            </div>
+
+            <div id="email-otp-fallback" class="otp-fallback">
+              <hr class="divider">
+              <p class="muted-small"><strong>Dự phòng tạm thời (chỉ khả dụng trước khi bật TOTP):</strong> Nhận mã OTP 6 chữ số qua email nội bộ.</p>
+              <div class="inline-form">
+                <button id="otp-send-btn" type="button" class="btn btn-outline btn-sm">Gửi mã OTP qua Email</button>
+                <span id="otp-sent-hint" class="muted-small hidden">Đã gửi mã OTP qua email (hiệu lực 5 phút).</span>
+              </div>
+              <form id="otp-verify-form" class="inline-form hidden">
+                <input id="otp-verify-code" type="text" inputmode="numeric" pattern="\d{6}" maxlength="6" placeholder="Nhập mã 6 số" aria-label="Mã OTP email" required>
+                <button type="submit" class="btn btn-primary btn-sm">Xác nhận OTP</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <main id="workspace-section" class="workspace-section hidden">
+        <div id="summary-area" class="summary-area"></div>
+        <div id="toolbar-area" class="toolbar-area"></div>
+        <div id="list" class="list-area" aria-live="polite"></div>
+        <footer id="pager" class="pager hidden">
+          <button id="prev-page" type="button" class="btn btn-outline btn-sm">Trang trước</button>
+          <span id="page-indicator" class="muted-small">Trang 1</span>
+          <button id="next-page" type="button" class="btn btn-outline btn-sm">Trang sau</button>
+        </footer>
+      </main>
+    </div>
+  </div>
+
+  <div id="drawer" class="drawer-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+    <aside class="drawer-panel">
+      <div class="drawer-head">
+        <h2 id="drawer-title">Chi tiết</h2>
+        <button id="drawer-close" type="button" class="icon-btn" aria-label="Đóng chi tiết">&times;</button>
+      </div>
+      <div id="drawer-body" class="drawer-body"></div>
+    </aside>
+  </div>
+
+  <div id="confirm" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <form id="confirm-form" class="modal-panel">
+      <div class="modal-head">
+        <h2 id="confirm-title">Xác nhận thao tác</h2>
+      </div>
+      <p id="confirm-summary" class="muted-small"></p>
+      <div id="confirm-extra" class="confirm-extra"></div>
+      <div class="field">
+        <label for="reason">Lý do thao tác (lưu vào nhật ký bất biến GMT+7)</label>
+        <textarea id="reason" name="reason" rows="3" minlength="3" maxlength="500" required placeholder="Ghi rõ lý do hoặc số phiếu hỗ trợ..."></textarea>
+      </div>
+      <div id="confirm-word-wrap" class="field">
+        <label for="confirm-word">Gõ XAC NHAN để tiếp tục</label>
+        <input id="confirm-word" name="confirmation" type="text" autocomplete="off" placeholder="XAC NHAN">
+      </div>
+      <div id="confirm-error" class="alert-box hidden" role="alert"></div>
+      <div class="modal-actions">
+        <button id="cancel" type="button" class="btn btn-ghost">Hủy bỏ</button>
+        <button id="submit" type="submit" class="btn btn-primary">Xác nhận thực hiện</button>
+      </div>
+    </form>
+  </div>
+
+  <script src="/quan-tri-noi-bo/admin-api.js"></script>
+  <script src="/quan-tri-noi-bo/admin-charts.js"></script>
+  <script src="/quan-tri-noi-bo/admin-views.js"></script>
+  <script src="/quan-tri-noi-bo/admin.js"></script>
+</body>
+</html>
