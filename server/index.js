@@ -179,7 +179,7 @@ for (const fileName of new Set(ASSETS.values())) {
   STATIC_TEXT_CACHE.set(fileName, buildStaticTextEntry(readFileSync(path.join(APP_ROOT, fileName)), contentType));
 }
 
-const DEFAULT_PUBLIC_ORIGIN = 'https://slink-xny3.onrender.com';
+const DEFAULT_PUBLIC_ORIGIN = 'https://slink.com.vn';
 const SITEMAP_HOME_LASTMOD = '2026-11-25';
 
 function parseGoogleSiteVerification(env = {}) {
@@ -262,7 +262,7 @@ function resolvePublicOrigin(request, env) {
   }
   const host = typeof request.headers.host === 'string' && /^[a-z0-9.:-]+$/i.test(request.headers.host)
     ? request.headers.host
-    : 'slink-xny3.onrender.com';
+    : 'slink.com.vn';
   return `${request.protocol === 'https' ? 'https' : 'http'}://${host}`;
 }
 
