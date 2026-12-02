@@ -175,7 +175,7 @@ async function authenticate(pool, request) {
   if (!token || token.length > 128) throw new ApiError(401, 'unauthorized', 'Vui lòng đăng nhập để tiếp tục.');
   const tokenDigest = digest(token);
   const result = await pool.query(
-    `SELECT s.user_id, s.csrf_digest, COALESCE(s.platform_verified_until > now(), false) AS platform_verified, u.email, u.display_name, u.workspace_mode
+    `SELECT s.user_id, s.csrf_digest, s.impersonate_store_id, COALESCE(s.platform_verified_until > now(), false) AS platform_verified, u.email, u.display_name, u.workspace_mode
      FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_digest = $1 AND s.revoked_at IS NULL AND s.expires_at > now()
        AND s.token_version = u.token_version
@@ -183,11 +183,15 @@ async function authenticate(pool, request) {
     [tokenDigest, Boolean(request.server?.slinkEmailVerificationDisabled)]
   );
   if (!result.rowCount) throw new ApiError(401, 'unauthorized', 'Vui lòng đăng nhập để tiếp tục.');
+  if (result.rows[0].impersonate_store_id && request.method !== 'GET' && request.url.startsWith('/api/stores/')) {
+    throw new ApiError(403, 'impersonation_read_only', 'Phiên hỗ trợ chỉ đọc: không được phép thay đổi dữ liệu cửa hàng.');
+  }
   request.auth = {
     userId: result.rows[0].user_id,
     email: result.rows[0].email,
     displayName: result.rows[0].display_name,
     workspaceMode: result.rows[0].workspace_mode,
+    impersonateStoreId: result.rows[0].impersonate_store_id || null,
     tokenDigest,
     csrfDigest: result.rows[0].csrf_digest,
     platformVerified: result.rows[0].platform_verified,

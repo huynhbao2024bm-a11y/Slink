@@ -4,6 +4,8 @@
   const { api, escapeHtml, formatDateTime, formatNumber, formatShortDate, formatVnd, mountSafeSvg, setOnOtpRequired, uuid } = window.SlinkAdminApi;
   const views = window.SlinkAdminViews;
 
+  const cp = window.SlinkControlPlane;
+
   const TAB_TITLES = {
     overview: 'Tổng quan & Điều hành Hệ thống',
     traction: 'Tăng trưởng & Doanh thu SaaS',
@@ -18,6 +20,7 @@
     settings: 'Cấu hình Hệ thống',
     security: 'Trung tâm Bảo mật & Kill-Switch',
     events: 'Nhật ký Thao tác Bất biến',
+    ...(cp?.TAB_META || {}),
   };
 
   const state = {
@@ -38,6 +41,7 @@
     traction: null,
     settings: null,
     securitySummary: null,
+    cpData: null,
     enrollingTotpInSession: false,
   };
 
@@ -133,7 +137,7 @@
   }
 
   function renderSessionHeader(sess) {
-    const roleLabel = sess.role === 'super' ? 'Super Admin' : 'Ops Admin';
+    const roleLabel = sess.role === 'super' ? 'Super Admin' : sess.role === 'auditor' ? 'Finance / Auditor' : 'Ops Admin';
     el.sidebarUser.textContent = `${sess.email} (${roleLabel})`;
     el.sessionPill.textContent = `${roleLabel} • ${sess.totpEnabled ? 'TOTP Bật' : 'Chưa bật TOTP'}`;
     el.sessionPill.className = `badge ${sess.totpEnabled ? 'badge-success' : 'badge-warn'}`;
@@ -202,6 +206,10 @@
 
   async function inspectEntity(kind, id) {
     if (kind === 'store') {
+      if (cp?.openStoreDeepDrawer) {
+        await cp.openStoreDeepDrawer(id, openDrawer, showToast, () => loadCurrentTab().catch(() => {}));
+        return;
+      }
       const store = state.items.find((s) => s.id === id) || state.storesCache.find((s) => s.id === id);
       if (!store) return;
       openDrawer(`Cửa hàng: ${store.name}`, `
@@ -336,6 +344,10 @@
       toolbarHtml = v.toolbarHtml;
       listHtml = v.listHtml || '<div class="row">Chưa có nhật ký thao tác nào.</div>';
       showPager = true;
+    } else if (cp?.isControlPlaneTab(state.tab)) {
+      const v = cp.renderTab(state.tab, state.cpData || {}, role);
+      toolbarHtml = v.toolbarHtml || '';
+      listHtml = v.listHtml || '';
     }
 
     el.summaryArea.innerHTML = summaryHtml;
@@ -383,6 +395,8 @@
       state.overview = overview;
       state.items = usageRes.items || [];
       state.hasMore = Boolean(usageRes.hasMore);
+    } else if (cp?.isControlPlaneTab(state.tab)) {
+      state.cpData = await cp.loadTabData(state.tab);
     } else {
       const res = await api(`/api/platform/${state.tab}?` + q.toString());
       state.items = res.items || [];
@@ -1074,6 +1088,106 @@
       el.submitBtn.disabled = false;
     }
   });
+
+  document.addEventListener('click', async (event) => {
+    const cpBtn = event.target.closest('[data-cp-action]');
+    if (!cpBtn) return;
+    const act = cpBtn.dataset.cpAction;
+    const id = cpBtn.dataset.id;
+    cpBtn.disabled = true;
+    try {
+      if (act === 'vietqr-approve' || act === 'vietqr-reject') {
+        const status = act === 'vietqr-approve' ? 'approved' : 'rejected';
+        await api(`/api/platform/vietqr-orders/${id}/review`, { method: 'POST', body: { status, note: status === 'approved' ? 'Đã đối soát chuyển khoản' : 'Chưa nhận được chuyển khoản' } });
+        showToast(status === 'approved' ? 'Đã duyệt & kích hoạt Pro cho cửa hàng.' : 'Đã từ chối giao dịch VietQR.');
+      } else if (act === 'promo-toggle') {
+        await api(`/api/platform/promos/${encodeURIComponent(id)}/toggle`, { method: 'POST', body: {} });
+        showToast('Đã cập nhật trạng thái mã khuyến mãi.');
+      } else if (act === 'rollback-config') {
+        await api('/api/platform/config/rollback', { method: 'POST', body: { eventId: id } });
+        showToast('Đã khôi phục cấu hình về phiên bản trước.');
+      }
+      await loadCurrentTab();
+    } catch (err) {
+      showToast(err?.message || 'Thao tác thất bại.', true);
+    } finally {
+      if (cpBtn.isConnected) cpBtn.disabled = false;
+    }
+  });
+
+  document.addEventListener('submit', async (event) => {
+    const cpForm = event.target.closest('[data-cp-form]');
+    if (!cpForm) return;
+    event.preventDefault();
+    const kind = cpForm.dataset.cpForm;
+    try {
+      if (kind === 'promo-upsert') {
+        await api('/api/platform/promos', {
+          method: 'POST',
+          body: {
+            code: cpForm.elements.code.value,
+            discountType: cpForm.elements.discountType.value,
+            discountValue: Number(cpForm.elements.discountValue.value),
+            maxUses: cpForm.elements.maxUses.value ? Number(cpForm.elements.maxUses.value) : null,
+            validUntil: cpForm.elements.validUntil.value || null,
+            note: cpForm.elements.note.value,
+          },
+        });
+        showToast('Đã lưu mã khuyến mãi.');
+      } else if (kind === 'announcement-create') {
+        await api('/api/platform/announcements', {
+          method: 'POST',
+          body: {
+            title: cpForm.elements.title.value,
+            channel: cpForm.elements.channel.value,
+            targetSegment: cpForm.elements.targetSegment.value,
+            body: cpForm.elements.body.value,
+          },
+        });
+        showToast('Đã phát thông báo tới phân khúc đã chọn.');
+      } else if (kind === 'config-vietqr') {
+        await api('/api/platform/config/extended', {
+          method: 'POST',
+          body: {
+            key: 'vietqr',
+            revision: Number(cpForm.dataset.revision || 0),
+            reason: 'Cập nhật tài khoản VietQR nhận thanh toán',
+            value: {
+              enabled: Boolean(cpForm.elements.enabled.checked),
+              bankBin: cpForm.elements.bankBin.value,
+              bankName: cpForm.elements.bankName.value,
+              accountNo: cpForm.elements.accountNo.value,
+              accountName: cpForm.elements.accountName.value,
+              transferPrefix: cpForm.elements.transferPrefix.value,
+              note: cpForm.elements.note.value,
+            },
+          },
+        });
+        showToast('Đã lưu thông tin VietQR.');
+      } else if (kind === 'config-extended') {
+        const parsed = JSON.parse(cpForm.elements.jsonValue.value);
+        await api('/api/platform/config/extended', {
+          method: 'POST',
+          body: {
+            key: cpForm.dataset.configKey,
+            revision: Number(cpForm.dataset.revision || 0),
+            reason: cpForm.elements.reason.value,
+            value: parsed,
+          },
+        });
+        showToast(`Đã lưu & phát hành cấu hình ${cpForm.dataset.configKey}.`);
+      }
+      await loadCurrentTab();
+    } catch (err) {
+      showToast(err?.message || 'Lưu cấu hình thất bại.', true);
+    }
+  });
+
+  cp?.initCmdK(
+    (tab) => { state.tab = tab; state.offset = 0; loadCurrentTab().catch((e) => showToast(e.message, true)); },
+    (storeId) => { inspectEntity('store', storeId).catch((e) => showToast(e.message, true)); },
+    showToast
+  );
 
   boot();
 })();

@@ -1502,7 +1502,7 @@
     else if (action === 'pos-ai-search-chip') {
       const q = button.dataset.query || '';
       const search = document.getElementById('pos-search');
-      if (search && q) { search.value = q; S.state.searchTerms.pos = q; S.fn.refreshPosCatalog?.(); search.focus(); }
+      if (search && q) { search.value = q; S.state.posSearchTerm = q; S.fn.searchPosProducts?.(q); search.focus(); }
     }
     else if (action === 'pos-delivery-ai-paste') {
       const box = document.getElementById('pos-delivery-ai-box');
@@ -1558,13 +1558,20 @@
         if (res.internalNote) form.elements.internalNote.value = res.internalNote;
         if (res.paymentStatusSnapshot) form.elements.paymentStatusSnapshot.value = res.paymentStatusSnapshot;
         if (Array.isArray(res.items) && res.items.length) {
-          const lineRows = form.querySelectorAll('.channel-order-line');
+          const linesWrap = document.getElementById('channel-order-lines');
           res.items.forEach((it, idx) => {
-            const row = lineRows[idx];
+            if (linesWrap && idx >= linesWrap.querySelectorAll('.channel-order-line').length) {
+              linesWrap.insertAdjacentHTML('beforeend', S.fn.channelOrderLineRow(idx));
+            }
+            const row = (linesWrap || form).querySelectorAll('.channel-order-line')[idx];
             if (!row) return;
-            const sel = row.querySelector('[name="productId"]');
-            const qty = row.querySelector('[name="quantity"]');
-            if (sel && it.productId) sel.value = it.productId;
+            const sel = row.querySelector('[data-channel-order-mapping]');
+            const qty = row.querySelector('[data-channel-order-quantity]');
+            const mappingVal = it.mappingId || it.productId || '';
+            if (sel && mappingVal) {
+              sel.value = mappingVal;
+              sel.dispatchEvent(new Event('change', { bubbles: true }));
+            }
             if (qty && it.quantity) qty.value = String(it.quantity);
           });
           S.fn.updateChannelOrderTotal?.(form);
@@ -1992,13 +1999,20 @@
         if (res.internalNote) form.elements.internalNote.value = res.internalNote;
         if (res.paymentStatusSnapshot) form.elements.paymentStatusSnapshot.value = res.paymentStatusSnapshot;
         if (Array.isArray(res.items) && res.items.length) {
-          const lineRows = form.querySelectorAll('.channel-order-line');
+          const linesWrap = document.getElementById('channel-order-lines');
           res.items.forEach((it, idx) => {
-            const row = lineRows[idx];
+            if (linesWrap && idx >= linesWrap.querySelectorAll('.channel-order-line').length) {
+              linesWrap.insertAdjacentHTML('beforeend', S.fn.channelOrderLineRow(idx));
+            }
+            const row = (linesWrap || form).querySelectorAll('.channel-order-line')[idx];
             if (!row) return;
-            const sel = row.querySelector('[name="productId"]');
-            const qty = row.querySelector('[name="quantity"]');
-            if (sel && it.productId) sel.value = it.productId;
+            const sel = row.querySelector('[data-channel-order-mapping]');
+            const qty = row.querySelector('[data-channel-order-quantity]');
+            const mappingVal = it.mappingId || it.productId || '';
+            if (sel && mappingVal) {
+              sel.value = mappingVal;
+              sel.dispatchEvent(new Event('change', { bubbles: true }));
+            }
             if (qty && it.quantity) qty.value = String(it.quantity);
           });
           S.fn.updateChannelOrderTotal?.(form);

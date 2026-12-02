@@ -667,7 +667,7 @@
     } : null;
     const focusTarget = options && options.focus ? options.focus : activeFocus;
     const panels = [];
-    if (window.matchMedia('(min-width: 1101px)').matches) {
+    if (window.matchMedia('(min-width: 961px)').matches) {
       const desktop = document.querySelector('.pos-layout > .cart-panel'); if (desktop) panels.push({ el: desktop, isDesktop: true });
     }
     if (drawerWasOpen) { const current = drawer.querySelector('.cart-panel'); if (current) panels.push({ el: current, isDesktop: false }); }
@@ -875,7 +875,7 @@
       : '';
     const canBack = S.state.store.role !== 'cashier';
     const topbar = `<header class='pos-topbar'>
-      ${canBack ? `<button type='button' class='pos-exit-btn' data-action='exit-pos' aria-label='Về trang quản trị'>${S.fn.icon('back', 16)}<span>Về quản trị</span></button>` : `<span class='pos-exit-btn' style='pointer-events:none'>${S.fn.esc(S.state.store.settings.storeName || 'Slink POS')}</span>`}
+      ${canBack ? `<button type='button' class='pos-exit-btn' data-action='exit-pos' aria-label='Về trang quản trị'>${S.fn.icon('back', 16)}<span>Về quản trị</span></button>` : `<span class='pos-exit-btn' style='pointer-events:none' title='${S.fn.esc(S.state.store.settings.storeName || 'Slink POS')}'>${S.fn.icon('store', 16)}<span>${S.fn.esc(S.state.store.settings.storeName || 'Slink POS')}</span></span>`}
       <div class='pos-search-bar'>
         <div class='search-wrap pos-search' data-tour-target='pos-search'><span class='search-symbol'>⌕</span><input class='input' id='pos-search' type='search' placeholder='Tìm hàng, mã vạch…' value='${S.fn.esc(query)}' aria-label='Tìm sản phẩm'></div>
         <button class='pos-topbar-chip' type='button' data-action='pos-scan' aria-label='Quét mã vạch bằng camera' title='Quét mã vạch'>${S.fn.icon('scan', 17)}</button>
@@ -1702,6 +1702,18 @@
       const text = conflictUi.buildReconciliationText(operation, inspection);
       await S.fn.download('doi-chieu-' + String(operation.key || operationId).slice(0, 12) + '.txt', text, 'text/plain;charset=utf-8');
       S.fn.toast('Đã tải phiếu đối chiếu');
+      return;
+    }
+    if (action === 'discard-non-sale') {
+      await S.state.offlineDisk.resolveConflict(scope, operationId, {
+        result: { discarded: true },
+        meta: { mode: 'discarded_after_reconciliation' },
+      });
+      S.state.offlineConflictInspections.delete(operationId);
+      S.fn.toast('Đã bỏ qua chứng từ xung đột', 'Hàng đợi đồng bộ đã được mở khóa.');
+      await S.fn.offlineRowsChanged(false);
+      await S.fn.openOfflineRecords();
+      S.fn.startOfflineSync();
       return;
     }
     const allowedActions = ['acknowledge-synced', 'resolve-historical', 'resolve-discounted', 'requeue-stock-count'];

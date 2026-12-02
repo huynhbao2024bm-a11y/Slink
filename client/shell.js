@@ -190,8 +190,15 @@
 
 
   S.fn.openLegalModal = function openLegalModal(kind) {
-    const k = kind === 'privacy' ? 'privacy' : 'terms';
-    const title = k === 'privacy' ? 'Chính sách bảo mật' : 'Điều khoản sử dụng';
+    const allowed = ['terms', 'privacy', 'payment-policy', 'service-policy'];
+    const k = allowed.includes(kind) ? kind : 'terms';
+    const titles = {
+      terms: 'Điều khoản sử dụng',
+      privacy: 'Chính sách bảo mật',
+      'payment-policy': 'Chính sách thanh toán & hoàn tiền',
+      'service-policy': 'Chính sách cung cấp dịch vụ',
+    };
+    const title = titles[k] || 'Điều khoản sử dụng';
     const legal = window.SlinkLegalContent;
     const html = legal
       ? `<div class='legal-modal-body' style='max-height:60vh;overflow:auto;padding-right:4px'>${legal.renderLegalSectionsHtml(k)}<p class='muted' style='margin-top:14px;font-size:12px'><a href='/legal/${k}' target='_blank' rel='noopener'>Mở trang độc lập</a></p></div>`
@@ -1415,7 +1422,7 @@
       const picker = S.dom.root.querySelector('.pos-warehouse-picker details:not([hidden])');
       if (warehousePickerOpen && picker) picker.open = true;
       const drawer = document.getElementById('drawer-cart');
-      if (drawerOpen && drawer && window.matchMedia('(max-width: 1100px)').matches) {
+      if (drawerOpen && drawer && window.matchMedia('(max-width: 960px)').matches) {
         drawer.classList.add('open'); drawer.setAttribute('aria-hidden', 'false'); drawer.removeAttribute('inert');
         S.dom.root.querySelectorAll('[data-action="open-cart"]').forEach(button => button.setAttribute('aria-expanded', 'true'));
       }

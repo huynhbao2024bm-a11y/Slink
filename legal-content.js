@@ -57,6 +57,47 @@
     },
   ];
 
+  const PAYMENT_POLICY_SECTIONS = [
+    {
+      title: '1. Gói dịch vụ & dùng thử miễn phí',
+      body: 'Mỗi cửa hàng mới được cấp thời gian dùng thử đầy đủ tính năng trước khi lựa chọn nâng cấp lên gói Pro theo chu kỳ tháng hoặc nhiều tháng. Giá niêm yết luôn hiển thị bằng đồng Việt Nam (VND) và đã thông báo rõ trước khi thanh toán.',
+    },
+    {
+      title: '2. Phương thức thanh toán hợp lệ',
+      body: 'Slink hỗ trợ thanh toán trực tuyến qua cổng payOS (tự động gia hạn ngay khi nhận webhook xác nhận) và chuyển khoản VietQR theo mã tham chiếu đơn hàng được duyệt bởi bộ phận vận hành.',
+    },
+    {
+      title: '3. Thời gian kích hoạt & hóa đơn đối soát',
+      body: 'Giao dịch payOS thành công được cộng ngày Pro ngay lập tức. Giao dịch chuyển khoản VietQR thủ công được đối soát và kích hoạt trong vòng 15–60 phút làm việc sau khi chủ cửa hàng bấm xác nhận đã chuyển khoản.',
+    },
+    {
+      title: '4. Chính sách hoàn tiền & xử lý thanh toán nhầm/thừa',
+      body: 'Trong vòng 7 ngày đầu kể từ lần thanh toán đầu tiên, nếu hệ thống phát sinh lỗi kỹ thuật nghiêm trọng từ phía Slink mà không thể khắc phục trong 48 giờ, khách hàng được hoàn 100% số tiền đã thanh toán. Trường hợp chuyển thừa hoặc sai số tiền qua payOS, Slink đối soát và hoàn trả phần chênh lệch qua kênh hỗ trợ chính thức.',
+    },
+  ];
+
+  const SERVICE_POLICY_SECTIONS = [
+    {
+      title: '1. Phạm vi cung cấp dịch vụ SaaS',
+      body: 'Slink cung cấp phần mềm quản lý bán hàng đa thiết bị (Web PWA & Android) theo mô hình dịch vụ trực tuyến (SaaS), cam kết duy trì khả năng bán hàng ngoại tuyến (Offline POS) và đồng bộ máy chủ khi kết nối internet ổn định.',
+    },
+    {
+      title: '2. Giới hạn trách nhiệm & bảo trì hệ thống',
+      body: 'Khi thực hiện bảo trì nâng cấp định kỳ, Slink thông báo trước trên banner ứng dụng. Slink không chịu trách nhiệm đối với gián đoạn phát sinh do mất kết nối mạng nội bộ, thiết bị phần cứng hỏng hóc hoặc khóa API bên thứ ba do cửa hàng tự cấu hình.',
+    },
+    {
+      title: '3. Hỗ trợ kỹ thuật & tiếp nhận khiếu nại',
+      body: 'Mọi yêu cầu hỗ trợ, hướng dẫn sử dụng hoặc khiếu nại chất lượng dịch vụ được tiếp nhận qua email hỗ trợ chính thức và trang Hướng dẫn sử dụng của Slink.',
+    },
+  ];
+
+  const LEGAL_META = {
+    terms: { title: 'Điều khoản sử dụng Slink', docTitle: 'Điều khoản sử dụng — Slink', description: 'Điều khoản sử dụng phần mềm quản lý bán hàng POS, tồn kho, sổ quỹ số nguyên VND và phân quyền cửa hàng Slink.', sections: TERMS_SECTIONS },
+    privacy: { title: 'Chính sách bảo mật & Dữ liệu cá nhân', docTitle: 'Chính sách bảo mật — Slink', description: 'Chính sách bảo mật, cô lập dữ liệu cửa hàng và quyền xuất/xóa dữ liệu cá nhân của Slink theo Nghị định 13/2023/NĐ-CP.', sections: PRIVACY_SECTIONS },
+    'payment-policy': { title: 'Chính sách thanh toán, gia hạn & hoàn tiền', docTitle: 'Chính sách thanh toán — Slink', description: 'Quy định thanh toán gói dịch vụ Slink qua payOS, VietQR, thời gian kích hoạt và hoàn tiền minh bạch.', sections: PAYMENT_POLICY_SECTIONS },
+    'service-policy': { title: 'Chính sách cung cấp dịch vụ Slink', docTitle: 'Chính sách cung cấp dịch vụ — Slink', description: 'Cam kết chất lượng vận hành SaaS, bảo trì hệ thống và tiếp nhận hỗ trợ khách hàng của Slink.', sections: SERVICE_POLICY_SECTIONS },
+  };
+
   function esc(text) {
     return String(text == null ? '' : text)
       .replace(/&/g, '&amp;')
@@ -67,25 +108,27 @@
   }
 
   function renderLegalSectionsHtml(kind) {
-    const sections = kind === 'privacy' ? PRIVACY_SECTIONS : TERMS_SECTIONS;
+    const meta = LEGAL_META[kind] || LEGAL_META.terms;
     return `<div class='legal-doc'>
       <p class='muted' style='margin:0 0 12px'>Cập nhật lần cuối: ${esc(LAST_UPDATED)}</p>
-      ${sections.map((s) => `<section class='legal-section'><h3>${esc(s.title)}</h3><p>${esc(s.body)}</p></section>`).join('')}
+      ${meta.sections.map((s) => `<section class='legal-section'><h3>${esc(s.title)}</h3><p>${esc(s.body)}</p></section>`).join('')}
     </div>`;
   }
 
   function renderStandaloneLegalPage(kind, options) {
-    const isPrivacy = kind === 'privacy';
-    const pathSegment = '/legal/' + kind;
-    const title = options?.published ? options.title + ' — Slink' : isPrivacy ? 'Chính sách bảo mật — Slink' : 'Điều khoản sử dụng — Slink';
-    const heading = options?.published ? options.title : isPrivacy ? 'Chính sách bảo mật & Dữ liệu cá nhân' : 'Điều khoản sử dụng Slink';
-    const description = isPrivacy
-      ? 'Chính sách bảo mật, cô lập dữ liệu cửa hàng và quyền xuất/xóa dữ liệu cá nhân của Slink theo Nghị định 13/2023/NĐ-CP.'
-      : 'Điều khoản sử dụng phần mềm quản lý bán hàng POS, tồn kho, sổ quỹ số nguyên VND và phân quyền cửa hàng Slink.';
+    const meta = LEGAL_META[kind] || LEGAL_META.terms;
+    const pathSegment = '/legal/' + (LEGAL_META[kind] ? kind : 'terms');
+    const title = options?.published ? options.title + ' — Slink' : meta.docTitle;
+    const heading = options?.published ? options.title : meta.title;
+    const description = meta.description;
     const rawOrigin = options && typeof options.origin === 'string' ? options.origin.replace(/\/+$/, '') : '';
     const canonicalUrl = rawOrigin ? `${rawOrigin}${pathSegment}` : '';
-    const otherHref = isPrivacy ? '/legal/terms' : '/legal/privacy';
-    const otherLabel = isPrivacy ? 'Xem Điều khoản sử dụng' : 'Xem Chính sách bảo mật';
+    const identity = options?.identity || {};
+    const identityParts = [identity.legalName, identity.registrationNumber ? `Mã số: ${identity.registrationNumber}` : '', identity.address, identity.phone ? `Hotline: ${identity.phone}` : '', identity.email].filter(Boolean);
+    const navLinks = Object.entries(LEGAL_META)
+      .filter(([k]) => k !== kind)
+      .map(([k, item]) => `<a href="/legal/${k}">${esc(item.title)}</a>`)
+      .join('');
     return `<!doctype html>
 <html lang="vi">
 <head>
@@ -128,9 +171,11 @@
   <main>
     <h1>${esc(heading)}</h1>
     ${options?.published ? `<div class="legal-doc"><p>Phiên bản ${esc(options.published.revision)} · ${esc(options.published.updatedAt?.slice(0,10))}</p>${typeof options.publishedMarkup === 'string' ? `<div style="overflow-wrap:anywhere">${options.publishedMarkup}</div>` : `<div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(options.published.value.body)}</div>`}</div>` : renderLegalSectionsHtml(kind)}
+    ${identityParts.length ? `<p class="muted" style="margin-top:18px;padding-top:12px;border-top:1px solid #e6ece8">${esc(identityParts.join(' · '))}</p>` : ''}
     <nav class="nav">
       <a href="/">← Quay lại Slink</a>
-      <a href="${otherHref}">${esc(otherLabel)}</a>
+      <a href="/huong-dan">Hướng dẫn sử dụng</a>
+      ${navLinks}
     </nav>
   </main>
 </body>
@@ -142,6 +187,9 @@
     LAST_UPDATED_ISO,
     TERMS_SECTIONS,
     PRIVACY_SECTIONS,
+    PAYMENT_POLICY_SECTIONS,
+    SERVICE_POLICY_SECTIONS,
+    LEGAL_META,
     renderLegalSectionsHtml,
     renderStandaloneLegalPage,
   };

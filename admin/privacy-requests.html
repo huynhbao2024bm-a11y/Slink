@@ -8,24 +8,38 @@
   <link rel="stylesheet" href="/yeu-cau-du-lieu/page.css">
   <script defer src="/yeu-cau-du-lieu/page.js"></script>
 </head>
-<body>
-  <header><a href="/">Về Slink</a></header>
-  <main>
-    <h1>Yêu cầu dữ liệu</h1>
-    <p id="privacy-message" role="status" aria-live="polite"></p>
-    <form id="privacy-form" hidden>
-      <label for="privacy-kind">Bạn muốn làm gì?</label>
-      <select id="privacy-kind">
-        <option value="access">Xem hoặc nhận dữ liệu cá nhân</option>
-        <option value="erase-account">Yêu cầu xóa dữ liệu tài khoản</option>
-        <option value="erase-store" hidden>Xóa dữ liệu cửa hàng</option>
-      </select>
-      <label for="privacy-note">Ghi chú (nếu có)</label>
-      <textarea id="privacy-note" maxlength="500" rows="3"></textarea>
-      <p class="muted">Không gửi mật khẩu, mã OTP hoặc giấy tờ cá nhân qua ghi chú.</p>
-      <button type="submit">Gửi yêu cầu</button>
-    </form>
-    <section aria-label="Yêu cầu đã gửi" id="privacy-list"></section>
-  </main>
+<body class="ops-body">
+  <div class="privacy-page">
+    <header class="privacy-header">
+      <div>
+        <h1>Yêu cầu dữ liệu cá nhân (Nghị định 13 PDPA)</h1>
+        <p class="muted-small" style="margin:0">Xem, tải về bản sao hoặc yêu cầu xóa dữ liệu tài khoản và cửa hàng của bạn.</p>
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <a class="btn btn-outline btn-sm" href="/legal/privacy">Chính sách bảo mật</a>
+        <a class="btn btn-primary btn-sm" href="/">← Về Slink</a>
+      </div>
+    </header>
+    <main style="display:grid;gap:16px">
+      <p id="privacy-message" class="privacy-card" role="status" aria-live="polite" style="margin:0"></p>
+      <form id="privacy-form" class="privacy-card" hidden style="display:grid;gap:12px">
+        <div class="field">
+          <label for="privacy-kind">Bạn muốn làm gì?</label>
+          <select id="privacy-kind">
+            <option value="access">Xem hoặc nhận dữ liệu cá nhân</option>
+            <option value="erase-account">Yêu cầu xóa dữ liệu tài khoản</option>
+            <option value="erase-store" hidden>Xóa dữ liệu cửa hàng</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="privacy-note">Ghi chú (nếu có)</label>
+          <textarea id="privacy-note" maxlength="500" rows="3"></textarea>
+        </div>
+        <p class="muted-small" style="margin:0">Không gửi mật khẩu, mã OTP hoặc giấy tờ cá nhân qua ghi chú.</p>
+        <div><button type="submit" class="btn btn-primary btn-sm">Gửi yêu cầu</button></div>
+      </form>
+      <section aria-label="Yêu cầu đã gửi" id="privacy-list" class="privacy-card"></section>
+    </main>
+  </div>
 </body>
 </html>

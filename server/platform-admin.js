@@ -180,9 +180,19 @@ function registerPlatformAdminRoutes(app, { pool, env, sendOtp = deliverEmail, a
   app.post('/api/platform/session/totp/setup', { config: { rateLimit: { max: 10, timeWindow: '15 minutes' } } }, async request => {
     const { auth } = await identify(request, false);
     const masterSecret = requireOtpSecret();
+    const existing = await totpCall(auth, 'get-secret');
+    if (existing?.totpEnabled) {
+      if (!auth.platformVerified) {
+        throw new ApiError(403, 'totp_reauth_required', 'Cần xác thực 2FA hiện tại trước khi đổi khóa Google Authenticator.');
+      }
+      const { code: currentCode } = parseStrict(adminTotpCodeSchema, { code: request.body?.currentCode || '' }, 'Nhập mã 6 chữ số hiện tại để xác nhận đổi khóa 2FA.');
+      const curSecret = decryptTotpSecret(existing.secretEnc, masterSecret);
+      const curCheck = verifyTotp(curSecret, currentCode, { window: 1 });
+      if (!curCheck.valid) throw new ApiError(400, 'otp_invalid', 'Mã 2FA hiện tại không đúng.');
+    }
     const secret = generateTotpSecret();
     const secretEnc = encryptTotpSecret(secret, masterSecret);
-    await totpCall(auth, 'save-pending', { secretEnc });
+    await totpCall(auth, 'save-pending', { secretEnc, reauthed: Boolean(auth.platformVerified) });
     const uri = buildTotpUri({ issuer: 'Slink Admin', accountName: auth.email, secret });
     const qrSvg = renderTotpQrSvg(uri);
     return { secret, uri, qrSvg };
@@ -193,13 +203,16 @@ function registerPlatformAdminRoutes(app, { pool, env, sendOtp = deliverEmail, a
     const { code } = parseStrict(adminTotpCodeSchema, request.body, 'Nhập mã 6 chữ số từ Google Authenticator.');
     const masterSecret = requireOtpSecret();
     const state = await totpCall(auth, 'get-secret');
+    if (state?.totpEnabled && !auth.platformVerified) {
+      throw new ApiError(403, 'totp_reauth_required', 'Tài khoản đã bật 2FA. Hãy xác thực phiên hiện tại trước khi thay thế.');
+    }
     if (!state?.pendingSecretEnc || !state.pendingExpiresAt || Date.parse(state.pendingExpiresAt) <= Date.now()) {
       throw new ApiError(400, 'totp_setup_expired', 'Phiên thiết lập mã 2FA đã hết hạn. Hãy tạo mã QR mới.');
     }
     const secret = decryptTotpSecret(state.pendingSecretEnc, masterSecret);
     const check = verifyTotp(secret, code, { window: 1 });
     if (!check.valid) throw new ApiError(400, 'otp_invalid', 'Mã 6 chữ số không đúng. Kiểm tra lại đồng hồ thiết bị.');
-    await totpCall(auth, 'enable', { step: check.step });
+    await totpCall(auth, 'enable', { step: check.step, reauthed: Boolean(auth.platformVerified) });
     await pool.query(
       `UPDATE sessions SET platform_verified_until = now() + ($2::text || ' minutes')::interval, platform_otp_digest = NULL
        WHERE token_digest = $1 AND revoked_at IS NULL AND expires_at > now()`,

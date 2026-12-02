@@ -1,6 +1,7 @@
 'use strict';
 
 const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 const params = new URLSearchParams(window.location.search);
 const storeId = params.get('store');
 const endpoint = '/api/stores/' + encodeURIComponent(storeId || '') + '/subscription-checkout';
@@ -118,17 +119,110 @@ async function refresh() {
       : 'Thanh toán tự động chưa mở. Liên hệ hỗ trợ để gia hạn.';
     const plans = $('billing-plans');
     plans.replaceChildren();
-    if (!current.checkoutEnabled) return;
-    if (!current.plans.length) $('billing-notice').textContent = 'Chưa có gói mở bán.';
-    for (const plan of current.plans) {
+    const bootstrap = await fetch('/api/platform/bootstrap', { credentials: 'same-origin' }).then((r) => r.ok ? r.json() : {}).catch(() => ({}));
+    const vietqrCfg = bootstrap.vietqrPublic || { enabled: false };
+    const planList = current.plans?.length ? current.plans : (bootstrap.pricing?.plans || []).filter((p) => !p.hidden);
+
+    if (!current.checkoutEnabled && !vietqrCfg.enabled) return;
+    if (!planList.length) $('billing-notice').textContent = 'Chưa có gói mở bán.';
+    for (const plan of planList) {
+      const card = document.createElement('div');
+      card.className = 'plan-card';
       const finalPrice = discountedAmount(plan);
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.textContent = plan.months + ' tháng · ' + money(finalPrice);
-      button.addEventListener('click', () => create(plan));
-      plans.append(button);
+      const title = document.createElement('strong');
+      title.textContent = plan.name || (plan.months + ' tháng');
+      const priceEl = document.createElement('div');
+      priceEl.className = 'plan-price';
+      priceEl.textContent = money(finalPrice);
+      const btnWrap = document.createElement('div');
+      btnWrap.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-top:10px';
+      if (current.checkoutEnabled) {
+        const payosBtn = document.createElement('button');
+        payosBtn.type = 'button';
+        payosBtn.className = 'btn btn-primary btn-sm';
+        payosBtn.textContent = 'Thanh toán payOS';
+        payosBtn.addEventListener('click', () => create(plan));
+        btnWrap.append(payosBtn);
+      }
+      if (vietqrCfg.enabled && vietqrCfg.bankBin && vietqrCfg.accountNo) {
+        const qrBtn = document.createElement('button');
+        qrBtn.type = 'button';
+        qrBtn.className = 'btn btn-outline btn-sm';
+        qrBtn.textContent = 'Chuyển khoản VietQR';
+        qrBtn.addEventListener('click', () => startVietqr(plan, vietqrCfg));
+        btnWrap.append(qrBtn);
+      }
+      card.append(title, priceEl, btnWrap);
+      plans.append(card);
     }
+    if (vietqrCfg.enabled) await refreshVietqrHistory();
   } catch (error) { $('billing-notice').textContent = error.message; }
 }
+
+let activePromoCode = '';
+$('promo-apply-btn')?.addEventListener('click', async () => {
+  const code = ($('promo-code-input')?.value || '').trim().toUpperCase();
+  if (!code) { activePromoCode = ''; $('promo-status').textContent = ''; return; }
+  try {
+    const token = document.cookie.split('; ').find((p) => p.startsWith('slink_csrf='))?.slice('slink_csrf='.length);
+    const res = await fetch('/api/stores/' + encodeURIComponent(storeId || '') + '/promo-preview', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': decodeURIComponent(token || '') },
+      body: JSON.stringify({ code, amountVnd: 99000 }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error?.message || 'Mã không hợp lệ');
+    activePromoCode = data.code;
+    $('promo-status').textContent = `Đã áp dụng mã ${data.code} (áp dụng khi tạo chuyển khoản VietQR).`;
+  } catch (err) {
+    activePromoCode = '';
+    $('promo-status').textContent = err.message;
+  }
+});
+
+async function startVietqr(plan, bank) {
+  const panel = $('vietqr-panel');
+  const content = $('vietqr-content');
+  if (!panel || !content) return;
+  panel.hidden = false;
+  content.textContent = 'Đang tạo mã chuyển khoản VietQR...';
+  try {
+    const token = document.cookie.split('; ').find((p) => p.startsWith('slink_csrf='))?.slice('slink_csrf='.length);
+    const res = await fetch('/api/stores/' + encodeURIComponent(storeId || '') + '/vietqr-orders', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': decodeURIComponent(token || '') },
+      body: JSON.stringify({ months: plan.months, promoCode: activePromoCode || null }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error?.message || 'Chưa tạo được yêu cầu VietQR.');
+    const o = data.order;
+    const qrUrl = `https://img.vietqr.io/image/${encodeURIComponent(bank.bankBin)}-${encodeURIComponent(bank.accountNo)}-compact2.png?amount=${encodeURIComponent(o.amount_vnd)}&addInfo=${encodeURIComponent(o.transfer_ref)}&accountName=${encodeURIComponent(bank.accountName || '')}`;
+    content.innerHTML = `
+      <img class="vietqr-img" src="${esc(qrUrl)}" alt="Mã VietQR thanh toán" />
+      <div><strong>Ngân hàng:</strong> ${esc(bank.bankName || bank.bankBin)}</div>
+      <div><strong>Số tài khoản:</strong> <code>${esc(bank.accountNo)}</code> (${esc(bank.accountName || '')})</div>
+      <div><strong>Số tiền:</strong> <strong>${esc(money(Number(o.amount_vnd)))}</strong></div>
+      <div><strong>Nội dung chuyển khoản bắt buộc:</strong> <code>${esc(o.transfer_ref)}</code></div>
+      <div class="muted-small">${esc(bank.note || '')}</div>`;
+    await refreshVietqrHistory();
+  } catch (err) {
+    content.textContent = err.message;
+  }
+}
+
+async function refreshVietqrHistory() {
+  const panel = $('vietqr-panel');
+  const hist = $('vietqr-history');
+  if (!panel || !hist) return;
+  try {
+    const res = await fetch('/api/stores/' + encodeURIComponent(storeId || '') + '/vietqr-orders', { credentials: 'same-origin', cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    const items = data.items || [];
+    if (items.length) panel.hidden = false;
+    hist.innerHTML = items.length ? '<h3>Yêu cầu VietQR gần đây</h3>' + items.map((i) => `<div class="drawer-kv"><span><code>${esc(i.transfer_ref)}</code> · ${esc(i.plan_months)} tháng · ${esc(money(Number(i.amount_vnd)))}</span><strong>${esc(i.status)}</strong></div>`).join('') : '';
+  } catch {}
+}
+
 $('billing-refresh').addEventListener('click',refresh);
 refresh();

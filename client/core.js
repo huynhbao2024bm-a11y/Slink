@@ -403,7 +403,7 @@
   };
   S.state.activeReceiptPngPreview = { dataUrl: '', blob: null, filename: '', title: '', text: '' };
 
-  S.state.cartViewport = window.matchMedia('(min-width: 1101px)');
+  S.state.cartViewport = window.matchMedia('(min-width: 961px)');
 
   S.fn.resolveEffectivePermissions = function resolveEffectivePermissions(role, overrides, serverEffective) {
     const base = S.state.ROLE_CAPABILITIES[role] || {};
@@ -1549,7 +1549,7 @@
         try { hasQueued = (await S.state.offlineDisk.operations(activeScope)).some(row => row.state !== 'acknowledged'); }
         catch (err) { S.state.offlineState.storageIssue = err?.message || ''; }
       }
-      if (!navigator.onLine) {
+      if (!navigator.onLine || hasQueued) {
         return S.fn.queueOfflineOperation(url, options);
       }
       const onlineBody = JSON.parse(JSON.stringify(options.body));
@@ -1561,7 +1561,7 @@
         S.fn.updateOfflineStatus();
         return direct;
       } catch (err) {
-        if (!navigator.onLine && (!err.status || err.status >= 502 || err.code === 'connection_timeout') && err.name !== 'AbortError') {
+        if ((!navigator.onLine || !err.status || err.status >= 502 || err.code === 'connection_timeout') && err.name !== 'AbortError') {
           return S.fn.queueOfflineOperation(url, options);
         }
         throw err;

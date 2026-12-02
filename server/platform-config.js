@@ -23,6 +23,94 @@ function renderPublishedPolicy(published) {
 
 const IDENTITY = ['legalName','registrationNumber','issuedOn','issuedBy','address','phone','email','fanpage','zalo','ministryUrl','ministryImage'];
 
+const DEFAULT_CONFIG_ENTRIES = {
+  flags: { orderAi: true, purchaseAi: true, channelAi: true, trainingSamples: false },
+  'feature-flags': {
+    ai_voice_order: { enabled: true, killSwitch: false, rolloutPercent: 100, allowedPlans: ['free', 'trial', 'pro'], allowedStoreIds: [], description: 'Lên đơn nhanh bằng giọng nói / văn bản' },
+    ai_invoice_scan: { enabled: true, killSwitch: false, rolloutPercent: 100, allowedPlans: ['free', 'trial', 'pro'], allowedStoreIds: [], description: 'Đọc ảnh hóa đơn nhập hàng bằng AI' },
+    ai_channel_order: { enabled: true, killSwitch: false, rolloutPercent: 100, allowedPlans: ['free', 'trial', 'pro'], allowedStoreIds: [], description: 'Điền đơn kênh sàn TMĐT bằng AI' },
+    auto_tax_report: { enabled: true, killSwitch: false, rolloutPercent: 100, allowedPlans: ['trial', 'pro'], allowedStoreIds: [], description: 'Xuất sổ sách kế toán TT152/2025' },
+    offline_pos_sync: { enabled: true, killSwitch: false, rolloutPercent: 100, allowedPlans: ['free', 'trial', 'pro'], allowedStoreIds: [], description: 'Bán hàng ngoại tuyến & đồng bộ hàng đợi' },
+    e_invoice_beta: { enabled: false, killSwitch: false, rolloutPercent: 0, allowedPlans: ['pro'], allowedStoreIds: [], description: 'Kết nối phát hành hóa đơn điện tử' },
+  },
+  vietqr: {
+    enabled: false,
+    bankBin: '',
+    bankName: '',
+    accountNo: '',
+    accountName: '',
+    transferPrefix: 'SLK',
+    note: 'Chuyển khoản đúng nội dung rồi bấm "Tôi đã chuyển khoản" để Admin kích hoạt.',
+  },
+  'cms-home': {
+    heroTitle: 'Quản lý bán hàng nhanh gọn, chính xác từng đồng',
+    heroSubtitle: 'Bán hàng tại quầy (POS), tồn kho đa chi nhánh, biến thể màu/size, công nợ khách hàng và sổ quỹ số nguyên VND.',
+    heroCtaPrimary: 'Dùng thử miễn phí 14 ngày',
+    heroCtaSecondary: 'Xem bảng giá',
+    noticeText: '',
+    apkDownloadUrl: '/download/android',
+    apkVersion: '0.10.0',
+    faqs: [
+      { q: 'Slink có dùng được khi mất mạng không?', a: 'Có. POS lưu đơn ngoại tuyến vào IndexedDB và tự đồng bộ lên máy chủ ngay khi có mạng.' },
+      { q: 'Dữ liệu tiền tệ có bị làm tròn sai số không?', a: 'Không. Toàn bộ số tiền được lưu và tính toán bằng số nguyên VND (BigInt).' },
+      { q: 'Có xuất được sổ sách cho hộ kinh doanh không?', a: 'Có. Slink hỗ trợ xuất báo cáo doanh thu, thu chi và sổ sách theo chuẩn Thông tư 152.' },
+    ],
+    onboardingChecklist: [
+      { key: 'add_product', label: 'Thêm sản phẩm đầu tiên', description: 'Tạo hoặc nhập nhanh danh sách hàng hóa kèm giá vốn/giá bán.' },
+      { key: 'first_sale', label: 'Tạo đơn bán hàng thử', description: 'Mở quầy POS, chọn sản phẩm và hoàn tất một đơn thu tiền.' },
+      { key: 'setup_vietqr', label: 'Khai báo tài khoản VietQR', description: 'Cấu hình ngân hàng nhận tiền để hiển thị mã QR ngay khi thanh toán.' },
+    ],
+  },
+  guides: {
+    title: 'Trung tâm Hướng dẫn Sử dụng Slink',
+    subtitle: 'Tài liệu thao tác thực tế cho chủ cửa hàng, thu ngân, thủ kho và kế toán.',
+    categories: [
+      {
+        id: 'pos',
+        name: 'Bán hàng POS & In bill',
+        articles: [
+          { id: 'pos-quick', title: 'Bán hàng tại quầy & phím tắt F1-F9', summary: 'Tìm hàng nhanh, áp dụng giảm giá, chọn khách hàng và thanh toán tiền mặt/VietQR.', body: 'Nhấn F1 để tìm sản phẩm theo tên hoặc mã vạch, F2 mở thanh toán, F4 chuyển chế độ giao hàng, F9 hoàn tất đơn.', shortcut: 'F1 / F2 / F9' },
+          { id: 'pos-print', title: 'Kết nối máy in nhiệt Bluetooth 58mm/80mm', summary: 'In hóa đơn trực tiếp từ trình duyệt hoặc ứng dụng Android.', body: 'Vào Cài đặt -> Phần cứng in để chọn khổ giấy 58mm hoặc 80mm và in thử biên nhận.' },
+        ],
+      },
+      {
+        id: 'inventory',
+        name: 'Kho đa chi nhánh & Nhập hàng',
+        articles: [
+          { id: 'inv-receive', title: 'Nhập hàng từ ảnh hóa đơn (AI)', summary: 'Chụp ảnh hóa đơn giấy để tự điền mặt hàng, số lượng và giá nhập.', body: 'Trong mục Nhập hàng, chọn Đọc ảnh hóa đơn, kiểm tra lại đơn giá từng dòng trước khi lưu.' },
+          { id: 'inv-transfer', title: 'Điều chuyển & Kiểm kê kho', summary: 'Luân chuyển hàng giữa các chi nhánh và chốt tồn kho theo phiên.', body: 'Tạo phiếu chuyển kho ở trạng thái Đang đi, kho nhận kiểm đếm thực tế và bấm Nhận hàng.' },
+        ],
+      },
+      {
+        id: 'finance',
+        name: 'Sổ quỹ, Công nợ & Kế toán TT152',
+        articles: [
+          { id: 'fin-cashbook', title: 'Mở/Đóng ca két & Thu chi tiền mặt', summary: 'Đối chiếu tiền đầu ca, tiền thu bán hàng và chênh lệch cuối ca.', body: 'Thu ngân mở ca trước khi bán và đếm tiền thực tế khi đóng ca để hệ thống ghi nhận chênh lệch minh bạch.' },
+          { id: 'fin-tt152', title: 'Xuất sổ sách doanh thu & thuế', summary: 'Tải bảng kê doanh thu, chi phí và báo cáo theo Thông tư 152.', body: 'Vào Báo cáo -> Chọn kỳ kế toán và xuất file Excel/CSV phục vụ kê khai thuế.' },
+        ],
+      },
+    ],
+  },
+  'tax-rules': {
+    rules: [
+      { code: 'RETAIL_GOODS', name: 'Phân phối, cung cấp hàng hóa (Bán lẻ)', circularRef: 'TT 40/2021 & TT 152', industry: 'retail', vatRatePct: '1.0', pitRatePct: '0.5', revenueThresholdVnd: 100000000, effectiveFrom: '2026-01-01', note: 'Áp dụng cho cửa hàng tạp hóa, thời trang, mỹ phẩm.' },
+      { code: 'FNB_SERVICE', name: 'Dịch vụ ăn uống, cafe, lưu trú', circularRef: 'TT 40/2021 & TT 152', industry: 'fnb', vatRatePct: '3.0', pitRatePct: '1.5', revenueThresholdVnd: 100000000, effectiveFrom: '2026-01-01', note: 'Áp dụng cho quán cafe, trà sữa, nhà hàng.' },
+    ],
+    reportHeaderNote: 'Số liệu trích xuất từ hệ thống Slink POS — đơn vị tiền tệ VND nguyên.',
+    eInvoiceHub: [
+      { provider: 'misa', label: 'MISA meInvoice', endpoint: '', enabled: false },
+      { provider: 'viettel', label: 'Viettel S-Invoice', endpoint: '', enabled: false },
+    ],
+  },
+  'remote-config': {
+    maxImageUploadMb: 5,
+    defaultTrialDays: 14,
+    sessionIdleMinutes: 30,
+    loginMaxAttempts: 5,
+    pwaVersionNote: 'Bản ổn định Production',
+  },
+};
+
 function validateConfig(key, revision, input) {
   const invalid = () => { throw new ApiError(400, 'invalid_config', 'Kiểm tra lại các giá trị cấu hình.'); };
   const string = (value, limit) => typeof value === 'string' && value.length <= limit ? value.trim() : invalid();
@@ -36,13 +124,15 @@ function validateConfig(key, revision, input) {
   const url = (value, host) => {
     const raw = string(value, 1000);
     if (!raw) return '';
+    if (raw.startsWith('/')) return raw;
     try {
       const parsed = new URL(raw);
-      if (parsed.protocol === 'https:' && !parsed.username && !parsed.password &&
+      if (parsed.protocol === 'https:' && !urlHasCreds(parsed) &&
           (!host || parsed.hostname === host || parsed.hostname.endsWith('.' + host))) return parsed.href;
     } catch {}
     return invalid();
   };
+  const urlHasCreds = parsed => Boolean(parsed.username || parsed.password);
   integer(revision, 0, 2147483646);
   if (!input || typeof input !== 'object' || Array.isArray(input)) return invalid();
   if (DOCUMENTS.has(key)) {
@@ -66,15 +156,114 @@ function validateConfig(key, revision, input) {
     ...Object.fromEntries(FEATURES.map(name => [name, boolean(input[name])])),
     trainingSamples: boolean(input.trainingSamples ?? false),
   };
+  if (key === 'feature-flags') {
+    const out = {};
+    for (const [fk, fv] of Object.entries(input)) {
+      if (!/^[a-z0-9_]{2,64}$/.test(fk) || !fv || typeof fv !== 'object') return invalid();
+      const plans = Array.isArray(fv.allowedPlans) ? fv.allowedPlans.filter(p => ['free','trial','pro'].includes(p)) : ['free','trial','pro'];
+      const stores = Array.isArray(fv.allowedStoreIds) ? fv.allowedStoreIds.map(s => string(String(s), 64)).filter(Boolean).slice(0, 200) : [];
+      out[fk] = {
+        enabled: boolean(fv.enabled),
+        killSwitch: boolean(fv.killSwitch ?? false),
+        rolloutPercent: integer(fv.rolloutPercent ?? 100, 0, 100),
+        allowedPlans: plans,
+        allowedStoreIds: stores,
+        description: string(fv.description || '', 240),
+      };
+    }
+    return out;
+  }
+  if (key === 'vietqr') {
+    return {
+      enabled: boolean(input.enabled),
+      bankBin: string(input.bankBin || '', 16),
+      bankName: string(input.bankName || '', 120),
+      accountNo: string(input.accountNo || '', 40),
+      accountName: string(input.accountName || '', 120),
+      transferPrefix: string(input.transferPrefix || 'SLK', 16) || 'SLK',
+      note: string(input.note || '', 300),
+    };
+  }
+  if (key === 'cms-home') {
+    const faqs = Array.isArray(input.faqs) ? input.faqs.slice(0, 30).map(f => ({ q: string(f?.q || '', 300), a: string(f?.a || '', 2000) })).filter(f => f.q && f.a) : [];
+    const checklist = Array.isArray(input.onboardingChecklist) ? input.onboardingChecklist.slice(0, 20).map(c => ({ key: string(c?.key || '', 64), label: string(c?.label || '', 160), description: string(c?.description || '', 400) })).filter(c => c.key && c.label) : [];
+    return {
+      heroTitle: string(input.heroTitle || '', 240),
+      heroSubtitle: string(input.heroSubtitle || '', 600),
+      heroCtaPrimary: string(input.heroCtaPrimary || '', 120),
+      heroCtaSecondary: string(input.heroCtaSecondary || '', 120),
+      noticeText: string(input.noticeText || '', 400),
+      apkDownloadUrl: url(input.apkDownloadUrl || '/download/android'),
+      apkVersion: string(input.apkVersion || '', 40),
+      faqs,
+      onboardingChecklist: checklist,
+    };
+  }
+  if (key === 'guides') {
+    const categories = Array.isArray(input.categories) ? input.categories.slice(0, 20).map(cat => ({
+      id: string(cat?.id || '', 64),
+      name: string(cat?.name || '', 120),
+      articles: Array.isArray(cat?.articles) ? cat.articles.slice(0, 40).map(a => ({
+        id: string(a?.id || '', 64),
+        title: string(a?.title || '', 200),
+        summary: string(a?.summary || '', 400),
+        body: string(a?.body || '', 8000),
+        shortcut: string(a?.shortcut || '', 80),
+      })).filter(a => a.id && a.title) : [],
+    })).filter(c => c.id && c.name) : [];
+    return { title: string(input.title || '', 160), subtitle: string(input.subtitle || '', 400), categories };
+  }
+  if (key === 'tax-rules') {
+    const rules = Array.isArray(input.rules) ? input.rules.slice(0, 50).map(r => ({
+      code: string(r?.code || '', 64),
+      name: string(r?.name || '', 200),
+      circularRef: string(r?.circularRef || '', 120),
+      industry: string(r?.industry || 'retail', 64),
+      vatRatePct: string(String(r?.vatRatePct ?? '0'), 16),
+      pitRatePct: string(String(r?.pitRatePct ?? '0'), 16),
+      revenueThresholdVnd: integer(Number(r?.revenueThresholdVnd ?? 100000000), 0, 100000000000),
+      effectiveFrom: string(r?.effectiveFrom || '', 40),
+      note: string(r?.note || '', 400),
+    })).filter(r => r.code && r.name) : [];
+    const eInvoiceHub = Array.isArray(input.eInvoiceHub) ? input.eInvoiceHub.slice(0, 20).map(h => ({
+      provider: string(h?.provider || '', 64),
+      label: string(h?.label || '', 120),
+      endpoint: url(h?.endpoint || ''),
+      enabled: boolean(Boolean(h?.enabled)),
+    })).filter(h => h.provider) : [];
+    return { rules, reportHeaderNote: string(input.reportHeaderNote || '', 400), eInvoiceHub };
+  }
+  if (key === 'remote-config') {
+    return {
+      maxImageUploadMb: integer(input.maxImageUploadMb ?? 5, 1, 25),
+      defaultTrialDays: integer(input.defaultTrialDays ?? 14, 0, 365),
+      sessionIdleMinutes: integer(input.sessionIdleMinutes ?? 30, 5, 1440),
+      loginMaxAttempts: integer(input.loginMaxAttempts ?? 5, 3, 20),
+      pwaVersionNote: string(input.pwaVersionNote || '', 200),
+    };
+  }
   if (key === 'referral') return { shops: integer(input.shops,1,100), percent: integer(input.percent,1,99), months: integer(input.months,1,12) };
   if (key === 'pricing') {
-    const plans = [1,6,12].map(months => {
-      const plan = input.plans?.find(item => item?.months === months);
-      if (!plan) return invalid();
+    const rawPlans = Array.isArray(input.plans) && input.plans.length ? input.plans : invalid();
+    const seen = new Set();
+    const plans = rawPlans.slice(0, 12).map(plan => {
+      const months = integer(plan?.months, 1, 60);
+      if (seen.has(months)) return invalid();
+      seen.add(months);
       const price = integer(plan.priceVnd, 1, 1000000000);
-      return { months, priceVnd: price, promoVnd: plan.promoVnd == null ? null : integer(plan.promoVnd, 1, price), description: string(plan.description || '', 500) };
+      return {
+        months,
+        name: string(plan.name || `Gói ${months} tháng`, 80),
+        badge: string(plan.badge || '', 40),
+        priceVnd: price,
+        promoVnd: plan.promoVnd == null ? null : integer(plan.promoVnd, 1, price),
+        description: string(plan.description || '', 500),
+        features: Array.isArray(plan.features) ? plan.features.slice(0, 15).map(f => string(String(f), 160)).filter(Boolean) : [],
+        hidden: boolean(plan.hidden ?? false),
+      };
     });
     return { plans, trialDays: integer(input.trialDays, 0, 365),
+      freeAllMode: boolean(input.freeAllMode ?? false),
       enforceAiQuota: boolean(input.enforceAiQuota),
       enforceAccountingExport: boolean(input.enforceAccountingExport ?? false),
       enforceDeviceSyncLimit: boolean(input.enforceDeviceSyncLimit ?? false),
@@ -101,6 +290,27 @@ function validateConfig(key, revision, input) {
       outputPerMillionVnd: input.outputPerMillionVnd == null ? null : integer(input.outputPerMillionVnd,0,1000000000) };
   }
   return invalid();
+}
+
+function isFeatureEnabled(config, flagKey, { storeId = '', plan = 'free', storeOverrides = {} } = {}) {
+  if (storeOverrides && Object.hasOwn(storeOverrides, flagKey)) {
+    return Boolean(storeOverrides[flagKey]);
+  }
+  const ff = (config?.['feature-flags']?.value || DEFAULT_CONFIG_ENTRIES['feature-flags'])[flagKey];
+  if (!ff) return true;
+  if (ff.killSwitch || !ff.enabled) return false;
+  if (Array.isArray(ff.allowedStoreIds) && ff.allowedStoreIds.includes(storeId)) return true;
+  if (Array.isArray(ff.allowedPlans) && ff.allowedPlans.length && !ff.allowedPlans.includes(plan)) return false;
+  const pct = Number(ff.rolloutPercent ?? 100);
+  if (pct >= 100) return true;
+  if (pct <= 0) return false;
+  let hash = 0;
+  for (let i = 0; i < storeId.length; i++) hash = ((hash * 31) + storeId.charCodeAt(i)) % 100;
+  return hash < pct;
+}
+
+function computeConfigRevision(config) {
+  return Object.values(config || {}).reduce((sum, entry) => sum + Number(entry?.revision || 0), 0);
 }
 
 const PUBLIC_CONFIG_TTL_MS = 15_000;
@@ -131,4 +341,14 @@ function publicBanner(config, now = new Date().toISOString()) {
   return banner?.enabled && (!banner.startsAt || banner.startsAt <= now) && (!banner.endsAt || now < banner.endsAt) ? banner.message : '';
 }
 
-module.exports = { DOCUMENTS, validateConfig, readPublicConfig, clearPublicConfigCache, publicBanner, renderPublishedPolicy };
+module.exports = {
+  DOCUMENTS,
+  DEFAULT_CONFIG_ENTRIES,
+  validateConfig,
+  readPublicConfig,
+  clearPublicConfigCache,
+  publicBanner,
+  renderPublishedPolicy,
+  isFeatureEnabled,
+  computeConfigRevision,
+};
