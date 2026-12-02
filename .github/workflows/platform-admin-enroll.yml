@@ -30,35 +30,29 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Set up Node.js and pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 11.25.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.22.0
-          cache: pnpm
-
-      - name: Install production dependencies
-        run: pnpm install --frozen-lockfile --prod
+      - name: Install pg driver
+        run: npm install --no-save pg
 
       - name: Enroll and activate Super Admin
         run: |
           node -e '
+          const { randomBytes, scryptSync } = require("node:crypto");
           const { Pool } = require("pg");
-          const { hashPassword } = require("./server/auth");
           const { databaseTransportOptions } = require("./server/database-transport");
           (async () => {
             const email = String(process.env.ADMIN_EMAIL || "").trim().toLowerCase();
             const pw = String(process.env.BOOTSTRAP_PW || "");
             if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Invalid email");
             if (pw.length < 32) throw new Error("SLINK_ADMIN_BOOTSTRAP_PW secret missing or too short");
+            const salt = randomBytes(16);
+            const opts = { N: 16384, r: 8, p: 1 };
+            const derived = scryptSync(pw, salt, 64, opts);
+            const hash = `scrypt$${opts.N}$${opts.r}$${opts.p}$${salt.toString("base64url")}$${derived.toString("base64url")}`;
             const url = process.env.MIGRATION_DATABASE_URL;
             const pool = new Pool({ connectionString: url, ...databaseTransportOptions(process.env, url, "MIGRATION_DATABASE_URL"), max: 1 });
             const client = await pool.connect();
             try {
               await client.query("BEGIN");
-              const hash = await hashPassword(pw);
               let u = await client.query("SELECT id FROM public.users WHERE email_normalized = $1 FOR UPDATE", [email]);
               let userId;
               if (!u.rowCount) {
