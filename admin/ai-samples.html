@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Mẫu cải thiện AI · Slink</title>
+  <link rel="stylesheet" href="/mau-cai-thien-ai/page.css">
+  <script defer src="/mau-cai-thien-ai/page.js"></script>
+</head>
+<body>
+  <header><a href="/">Về Slink</a></header>
+  <main>
+    <h1>Mẫu cải thiện AI</h1>
+    <p id="sample-store" class="muted"></p>
+    <p id="sample-message" role="status" aria-live="polite"></p>
+    <form id="sample-form" hidden>
+      <fieldset id="sample-fields" class="sample-fields">
+        <label for="sample-task">Mẫu dùng cho</label>
+        <select id="sample-task"><option value="ai-order">Đọc đơn từ tin nhắn</option><option value="ai-invoice">Đọc phiếu nhập</option><option value="ai-voice">Đọc lời nói</option></select>
+        <label for="sample-text">Nội dung đã bỏ thông tin riêng</label>
+        <textarea id="sample-text" rows="4" maxlength="2500" placeholder="Ví dụ: Lấy 2 hộp bút, mỗi hộp 25.000 đ"></textarea>
+        <div id="sample-photo-fields" hidden>
+          <label for="sample-photo">Ảnh phiếu đã che thông tin riêng (nếu có)</label>
+          <input id="sample-photo" type="file" accept="image/jpeg,image/png,image/webp">
+          <div id="sample-preview" hidden><img id="sample-image" class="sample-image" alt="Xem lại ảnh phiếu gửi"><button id="sample-remove-photo" type="button">Bỏ ảnh</button></div>
+        </div>
+        <h2>Kết quả đã sửa đúng</h2>
+        <div id="sample-rows"></div>
+        <button type="button" id="sample-add">Thêm dòng hàng</button>
+        <label for="sample-total">Tổng tiền (đ), nếu có</label>
+        <input id="sample-total" inputmode="numeric" maxlength="18">
+        <p>Bỏ tên riêng, số điện thoại, địa chỉ, mã khách và thông tin thanh toán khỏi nội dung hoặc ảnh. Slink duyệt mẫu trước khi dùng để huấn luyện AI.</p>
+        <label class="sample-consent"><input type="checkbox" id="sample-consent" required><span>Tôi đã kiểm tra nội dung và đồng ý cho Slink dùng mẫu này để cải thiện AI.</span></label>
+        <button id="sample-submit">Gửi mẫu</button>
+      </fieldset>
+    </form>
+    <h2>Mẫu đã gửi</h2>
+    <p class="muted">Bạn có thể rút mẫu khỏi kho Slink. Việc này không thu hồi được tệp đã tải xuống trước đó.</p>
+    <section aria-label="Mẫu đã gửi" id="sample-history"></section>
+    <footer><button id="sample-prev" disabled>Trang trước</button><button id="sample-next" disabled>Trang sau</button></footer>
+  </main>
+</body>
+</html>

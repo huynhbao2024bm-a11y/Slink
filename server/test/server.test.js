@@ -3,7 +3,7 @@ const { test } = require('node:test');
 const { buildServer } = require('../index');
 
 test('server exposes the app shell and health routes without exposing source files', async (t) => {
-  const pool = { query: async () => ({ rows: [{ '?column?': 1 }] }), end: async () => {} };
+  const pool = { query: async () => ({ rows: [{ '?column?': 1, ready: true }] }), end: async () => {} };
   const app = await buildServer({ pool, logger: false, env: {} });
   t.after(() => app.close());
 

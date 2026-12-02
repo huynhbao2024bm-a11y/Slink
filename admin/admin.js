@@ -1,0 +1,1079 @@
+'use strict';
+
+(function initAdminConsole() {
+  const { api, escapeHtml, formatDateTime, formatNumber, formatShortDate, formatVnd, mountSafeSvg, setOnOtpRequired, uuid } = window.SlinkAdminApi;
+  const views = window.SlinkAdminViews;
+
+  const TAB_TITLES = {
+    overview: 'Tổng quan & Điều hành Hệ thống',
+    traction: 'Tăng trưởng & Doanh thu SaaS',
+    stores: 'Quản lý Cửa hàng & Gói',
+    users: 'Tài khoản & Phân quyền',
+    payments: 'Lịch sử Thanh toán',
+    'subscription-checkouts': 'Đối soát payOS',
+    referrals: 'Thưởng Giới thiệu',
+    'ai-usage': 'Hạn mức AI & Cảnh báo',
+    'ai-samples': 'Mẫu Huấn luyện AI',
+    'privacy-requests': 'Quyền riêng tư (PDPA)',
+    settings: 'Cấu hình Hệ thống',
+    security: 'Trung tâm Bảo mật & Kill-Switch',
+    events: 'Nhật ký Thao tác Bất biến',
+  };
+
+  const state = {
+    tab: 'overview',
+    offset: 0,
+    search: '',
+    storeFilter: '',
+    chartMetric: 'orders',
+    eventFrom: '',
+    eventTo: '',
+    exportFrom: '',
+    exportTo: '',
+    session: null,
+    items: [],
+    hasMore: false,
+    storesCache: [],
+    overview: null,
+    traction: null,
+    settings: null,
+    securitySummary: null,
+    enrollingTotpInSession: false,
+  };
+
+  let pendingConfirm = null;
+
+  const el = {
+    sidebar: document.getElementById('sidebar'),
+    sidebarToggle: document.getElementById('sidebar-toggle'),
+    sidebarUser: document.getElementById('sidebar-user'),
+    viewTitle: document.getElementById('view-title'),
+    sessionPill: document.getElementById('session-pill'),
+    searchForm: document.getElementById('search-form'),
+    searchInput: document.getElementById('search'),
+    refreshBtn: document.getElementById('refresh-btn'),
+    clearCacheBtn: document.getElementById('clear-cache'),
+    logoutBtn: document.getElementById('logout-btn'),
+    toast: document.getElementById('toast'),
+    gateSection: document.getElementById('gate-section'),
+    gateHeading: document.getElementById('gate-heading'),
+    gateDesc: document.getElementById('gate-desc'),
+    gateError: document.getElementById('gate-error'),
+    totpVerifyBox: document.getElementById('totp-verify-box'),
+    totpVerifyForm: document.getElementById('totp-verify-form'),
+    totpVerifyCode: document.getElementById('totp-verify-code'),
+    totpEnrollBox: document.getElementById('totp-enroll-box'),
+    totpSetupBtn: document.getElementById('totp-setup-btn'),
+    totpCancelEnrollBtn: document.getElementById('totp-cancel-enroll-btn'),
+    totpQrPanel: document.getElementById('totp-qr-panel'),
+    totpQrWrap: document.getElementById('totp-qr-wrap'),
+    totpSecretCode: document.getElementById('totp-secret-code'),
+    totpEnableForm: document.getElementById('totp-enable-form'),
+    totpEnableCode: document.getElementById('totp-enable-code'),
+    emailOtpFallback: document.getElementById('email-otp-fallback'),
+    otpSendBtn: document.getElementById('otp-send-btn'),
+    otpSentHint: document.getElementById('otp-sent-hint'),
+    otpVerifyForm: document.getElementById('otp-verify-form'),
+    otpVerifyCode: document.getElementById('otp-verify-code'),
+    workspaceSection: document.getElementById('workspace-section'),
+    summaryArea: document.getElementById('summary-area'),
+    toolbarArea: document.getElementById('toolbar-area'),
+    list: document.getElementById('list'),
+    pager: document.getElementById('pager'),
+    prevPage: document.getElementById('prev-page'),
+    nextPage: document.getElementById('next-page'),
+    pageIndicator: document.getElementById('page-indicator'),
+    drawer: document.getElementById('drawer'),
+    drawerTitle: document.getElementById('drawer-title'),
+    drawerBody: document.getElementById('drawer-body'),
+    drawerClose: document.getElementById('drawer-close'),
+    confirm: document.getElementById('confirm'),
+    confirmForm: document.getElementById('confirm-form'),
+    confirmTitle: document.getElementById('confirm-title'),
+    confirmSummary: document.getElementById('confirm-summary'),
+    confirmExtra: document.getElementById('confirm-extra'),
+    reasonInput: document.getElementById('reason'),
+    confirmWordWrap: document.getElementById('confirm-word-wrap'),
+    confirmWordInput: document.getElementById('confirm-word'),
+    confirmError: document.getElementById('confirm-error'),
+    cancelBtn: document.getElementById('cancel'),
+    submitBtn: document.getElementById('submit'),
+  };
+
+  function showToast(msg, isError = false) {
+    el.toast.textContent = msg;
+    el.toast.classList.toggle('toast-error', isError);
+    el.toast.classList.remove('hidden');
+    clearTimeout(showToast._timer);
+    showToast._timer = setTimeout(() => el.toast.classList.add('hidden'), 4500);
+  }
+
+  function showGateError(msg) {
+    if (!msg) {
+      el.gateError.textContent = '';
+      el.gateError.classList.add('hidden');
+      return;
+    }
+    el.gateError.textContent = msg;
+    el.gateError.classList.remove('hidden');
+  }
+
+  function applyRoleVisibility(role) {
+    const superEls = document.querySelectorAll('[data-super-only="true"]');
+    superEls.forEach((node) => {
+      node.classList.toggle('hidden', role !== 'super');
+    });
+  }
+
+  function setActiveNav(tab) {
+    document.querySelectorAll('#sidebar-nav .nav-item').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tab === tab);
+    });
+    el.viewTitle.textContent = TAB_TITLES[tab] || 'Bảng điều hành Nội bộ';
+  }
+
+  function renderSessionHeader(sess) {
+    const roleLabel = sess.role === 'super' ? 'Super Admin' : 'Ops Admin';
+    el.sidebarUser.textContent = `${sess.email} (${roleLabel})`;
+    el.sessionPill.textContent = `${roleLabel} • ${sess.totpEnabled ? 'TOTP Bật' : 'Chưa bật TOTP'}`;
+    el.sessionPill.className = `badge ${sess.totpEnabled ? 'badge-success' : 'badge-warn'}`;
+  }
+
+  function showGate(sess, enrollingDuringVerified = false) {
+    state.enrollingTotpInSession = enrollingDuringVerified;
+    el.workspaceSection.classList.add('hidden');
+    el.gateSection.classList.remove('hidden');
+    showGateError('');
+
+    if (!sess.totpEnabled) {
+      el.gateHeading.textContent = 'Cài đặt 2FA Google Authenticator';
+      el.gateDesc.textContent = 'Bảo vệ tài khoản quản trị bằng mã TOTP Google Authenticator (chuẩn RFC 6238).';
+      el.totpVerifyBox.classList.add('hidden');
+      el.totpEnrollBox.classList.remove('hidden');
+      el.totpCancelEnrollBtn.classList.toggle('hidden', !enrollingDuringVerified);
+      el.emailOtpFallback.classList.toggle('hidden', enrollingDuringVerified);
+    } else {
+      el.gateHeading.textContent = 'Xác thực 2FA Google Authenticator';
+      el.gateDesc.textContent = 'Nhập mã 6 chữ số hiện tại trên ứng dụng Google Authenticator của bạn để mở khóa phiên.';
+      el.totpVerifyBox.classList.remove('hidden');
+      el.totpEnrollBox.classList.add('hidden');
+      el.totpVerifyCode.value = '';
+      el.totpVerifyCode.focus();
+    }
+  }
+
+  function showWorkspace() {
+    state.enrollingTotpInSession = false;
+    el.gateSection.classList.add('hidden');
+    el.workspaceSection.classList.remove('hidden');
+  }
+
+  function openConfirm({ title, summary, requireWord = true, extraHtml = '', submitLabel = 'Xác nhận thực hiện', onSubmit }) {
+    pendingConfirm = { requireWord, onSubmit };
+    el.confirmTitle.textContent = title;
+    el.confirmSummary.textContent = summary || '';
+    el.confirmExtra.innerHTML = extraHtml;
+    el.reasonInput.value = '';
+    el.confirmWordInput.value = '';
+    el.confirmWordInput.required = Boolean(requireWord);
+    el.confirmWordWrap.classList.toggle('hidden', !requireWord);
+    el.confirmError.classList.add('hidden');
+    el.confirmError.textContent = '';
+    el.submitBtn.textContent = submitLabel;
+    el.submitBtn.disabled = false;
+    el.confirm.classList.remove('hidden');
+    el.reasonInput.focus();
+  }
+
+  function closeConfirm() {
+    pendingConfirm = null;
+    el.confirm.classList.add('hidden');
+  }
+
+  function openDrawer(title, htmlContent) {
+    el.drawerTitle.textContent = title;
+    el.drawerBody.innerHTML = htmlContent;
+    el.drawer.classList.remove('hidden');
+  }
+
+  function closeDrawer() {
+    el.drawer.classList.add('hidden');
+  }
+
+  async function inspectEntity(kind, id) {
+    if (kind === 'store') {
+      const store = state.items.find((s) => s.id === id) || state.storesCache.find((s) => s.id === id);
+      if (!store) return;
+      openDrawer(`Cửa hàng: ${store.name}`, `
+        <div class="drawer-kv"><span>Mã cửa hàng</span><code>${escapeHtml(store.id)}</code></div>
+        <div class="drawer-kv"><span>Chủ sở hữu</span><strong>${escapeHtml(store.owner_email || '—')}</strong></div>
+        <div class="drawer-kv"><span>Trạng thái gói</span><strong>${escapeHtml(store.access_status)} (${escapeHtml(store.status)})</strong></div>
+        <div class="drawer-kv"><span>Demo Sandbox</span><strong>${store.is_demo_sandbox ? 'Có (cho phép Reset Demo)' : 'Không'}</strong></div>
+        <div class="drawer-kv"><span>Hạn Pro</span><strong>${escapeHtml(formatDateTime(store.pro_until))}</strong></div>
+        <div class="drawer-kv"><span>Hạn dùng thử</span><strong>${escapeHtml(formatDateTime(store.trial_until))}</strong></div>
+        <div class="drawer-kv"><span>Số đơn đã bán</span><strong>${formatNumber(store.order_count)}</strong></div>
+        <div class="drawer-kv"><span>Đơn gần nhất</span><strong>${escapeHtml(formatDateTime(store.last_sale_at))}</strong></div>
+        <div class="drawer-kv"><span>Thiết bị / AI Bonus</span><strong>${formatNumber(store.device_count)} thiết bị / ${formatNumber(store.ai_bonus)} lượt</strong></div>
+        <div class="drawer-kv"><span>Lượt AI tháng này</span><strong>${formatNumber(store.ai_calls_month)}</strong></div>
+      `);
+      return;
+    }
+    if (kind === 'user') {
+      const user = state.items.find((u) => u.id === id);
+      if (!user) return;
+      openDrawer(`Tài khoản: ${user.email}`, `
+        <div class="drawer-kv"><span>User ID</span><code>${escapeHtml(user.id)}</code></div>
+        <div class="drawer-kv"><span>Tên hiển thị</span><strong>${escapeHtml(user.display_name || '—')}</strong></div>
+        <div class="drawer-kv"><span>Trạng thái</span><strong>${escapeHtml(user.status)}</strong></div>
+        <div class="drawer-kv"><span>Email xác minh</span><strong>${user.verified ? 'Đã xác minh' : 'Chưa xác minh'}</strong></div>
+        <div class="drawer-kv"><span>Quyền Admin</span><strong>${user.is_admin ? escapeHtml(user.admin_role) : 'Không'}</strong></div>
+        <div class="drawer-kv"><span>Google Auth 2FA</span><strong>${user.totp_enabled ? 'Đã bật' : 'Chưa bật'}</strong></div>
+        <div class="drawer-kv"><span>Token Version</span><code>v${escapeHtml(user.token_version ?? 1)}</code></div>
+        <div class="drawer-kv"><span>Ngày tạo</span><strong>${escapeHtml(formatDateTime(user.created_at))}</strong></div>
+      `);
+      return;
+    }
+    if (kind === 'event') {
+      const ev = state.items.find((e) => e.id === id);
+      if (!ev) return;
+      openDrawer(`Nhật ký: ${ev.action}`, `
+        <div class="drawer-kv"><span>Event ID</span><code>${escapeHtml(ev.id)}</code></div>
+        <div class="drawer-kv"><span>Người thực hiện</span><strong>${escapeHtml(ev.actor_email)}</strong></div>
+        <div class="drawer-kv"><span>Đối tượng</span><code>${escapeHtml(ev.target_id || 'Toàn hệ thống')}</code></div>
+        <div class="drawer-kv"><span>Lý do</span><strong>${escapeHtml(ev.reason)}</strong></div>
+        <div class="drawer-kv"><span>Thời điểm</span><strong>${escapeHtml(formatDateTime(ev.created_at))}</strong></div>
+        <div><strong>Dữ liệu trước (before_value):</strong><pre class="json-box">${escapeHtml(JSON.stringify(ev.before_value ?? null, null, 2))}</pre></div>
+        <div><strong>Dữ liệu sau (after_value):</strong><pre class="json-box">${escapeHtml(JSON.stringify(ev.after_value ?? null, null, 2))}</pre></div>
+      `);
+      return;
+    }
+    if (kind === 'sample') {
+      const detail = await api(`/api/platform/ai-samples/${id}`);
+      const img = detail?.input?.image;
+      openDrawer(`Mẫu AI: ${detail.task}`, `
+        <div class="drawer-kv"><span>Mã mẫu</span><code>${escapeHtml(detail.id)}</code></div>
+        <div class="drawer-kv"><span>Trạng thái</span><strong>${escapeHtml(detail.state)}</strong></div>
+        ${img?.base64 ? `<div><strong>Ảnh đã gỡ EXIF:</strong><br><img class="sample-photo-preview" src="data:${escapeHtml(img.mimeType || 'image/webp')};base64,${escapeHtml(img.base64)}" alt="Mẫu ảnh AI"></div>` : ''}
+        <div><strong>Input:</strong><pre class="json-box">${escapeHtml(JSON.stringify(detail.input, null, 2))}</pre></div>
+        <div><strong>Output chuẩn:</strong><pre class="json-box">${escapeHtml(JSON.stringify(detail.output, null, 2))}</pre></div>
+      `);
+    }
+  }
+
+  function renderActiveTab() {
+    const role = state.session?.role || 'ops';
+    let summaryHtml = '';
+    let toolbarHtml = '';
+    let listHtml = '';
+    let showPager = false;
+
+    if (state.tab === 'overview') {
+      summaryHtml = views.renderExecutiveSummary(state.overview, state.traction, state, role);
+      toolbarHtml = views.renderStoreFilterToolbar(state);
+      listHtml = state.items.length
+        ? state.items.map((s) => views.renderStoreRow(s, role)).join('')
+        : '<div class="row">Chưa có cửa hàng nào phù hợp bộ lọc.</div>';
+      showPager = true;
+    } else if (state.tab === 'traction') {
+      const v = views.renderTractionView(state.traction);
+      summaryHtml = v.summaryHtml;
+      toolbarHtml = v.toolbarHtml;
+      listHtml = v.listHtml;
+    } else if (state.tab === 'stores') {
+      toolbarHtml = views.renderStoreFilterToolbar(state);
+      listHtml = state.items.length
+        ? state.items.map((s) => views.renderStoreRow(s, role)).join('')
+        : '<div class="row">Không tìm thấy cửa hàng phù hợp.</div>';
+      showPager = true;
+    } else if (state.tab === 'users') {
+      toolbarHtml = '<div class="toolbar-card"><div class="toolbar-title">Danh bạ tài khoản &amp; Quyền quản trị</div></div>';
+      listHtml = state.items.length
+        ? state.items.map((u) => views.renderUserRow(u, role)).join('')
+        : '<div class="row">Không tìm thấy người dùng nào.</div>';
+      showPager = true;
+    } else if (state.tab === 'payments') {
+      const v = views.renderPaymentsView(state.items, state, role);
+      toolbarHtml = v.toolbarHtml;
+      listHtml = v.listHtml || '<div class="row">Chưa có giao dịch thu tiền gói nào.</div>';
+      showPager = true;
+    } else if (state.tab === 'subscription-checkouts') {
+      const v = views.renderCheckoutsView(state.items, role);
+      toolbarHtml = v.toolbarHtml;
+      listHtml = v.listHtml || '<div class="row">Chưa có lệnh payOS nào.</div>';
+      showPager = true;
+    } else if (state.tab === 'referrals') {
+      const v = views.renderReferralsView(state.items, role);
+      toolbarHtml = v.toolbarHtml;
+      listHtml = v.listHtml || '<div class="row">Chưa có lượt giới thiệu nào.</div>';
+      showPager = true;
+    } else if (state.tab === 'ai-usage') {
+      const v = views.renderAiUsageView(state.items, state.overview);
+      summaryHtml = v.summaryHtml;
+      toolbarHtml = v.toolbarHtml;
+      listHtml = v.listHtml || '<div class="row">Chưa phát sinh lượt gọi AI nào.</div>';
+      showPager = true;
+    } else if (state.tab === 'ai-samples') {
+      const v = views.renderAiSamplesView(state.items, role);
+      toolbarHtml = v.toolbarHtml;
+      listHtml = v.listHtml || '<div class="row">Chưa có mẫu AI nào được gửi.</div>';
+      showPager = true;
+    } else if (state.tab === 'privacy-requests') {
+      const v = views.renderPrivacyView(state.items, role);
+      toolbarHtml = v.toolbarHtml;
+      listHtml = v.listHtml || '<div class="row">Chưa có yêu cầu quyền riêng tư nào.</div>';
+      showPager = true;
+    } else if (state.tab === 'settings') {
+      const v = views.renderSettingsView(state.settings, role);
+      toolbarHtml = v.toolbarHtml;
+      listHtml = v.listHtml;
+    } else if (state.tab === 'security') {
+      const v = views.renderSecurityView(state.securitySummary, state.session, role);
+      summaryHtml = v.summaryHtml;
+      toolbarHtml = v.toolbarHtml;
+      listHtml = v.listHtml || '<div class="row">Chưa có quản trị viên nào.</div>';
+    } else if (state.tab === 'events') {
+      const v = views.renderEventsView(state.items, state);
+      toolbarHtml = v.toolbarHtml;
+      listHtml = v.listHtml || '<div class="row">Chưa có nhật ký thao tác nào.</div>';
+      showPager = true;
+    }
+
+    el.summaryArea.innerHTML = summaryHtml;
+    el.toolbarArea.innerHTML = toolbarHtml;
+    el.list.innerHTML = listHtml;
+    el.pager.classList.toggle('hidden', !showPager);
+    el.prevPage.disabled = state.offset <= 0;
+    el.nextPage.disabled = !state.hasMore;
+    el.pageIndicator.textContent = `Trang ${Math.floor(state.offset / 50) + 1}`;
+  }
+
+  async function loadCurrentTab() {
+    setActiveNav(state.tab);
+    const q = new URLSearchParams();
+    q.set('offset', String(state.offset));
+    if (state.search) q.set('search', state.search);
+    if (state.storeFilter && ['overview', 'stores'].includes(state.tab)) q.set('filter', state.storeFilter);
+    if (state.tab === 'events') {
+      if (state.eventFrom) q.set('from', state.eventFrom);
+      if (state.eventTo) q.set('to', state.eventTo);
+    }
+
+    if (state.tab === 'overview') {
+      const [overview, traction, storesRes] = await Promise.all([
+        api('/api/platform/overview'),
+        api('/api/platform/traction'),
+        api('/api/platform/stores?' + q.toString()),
+      ]);
+      state.overview = overview;
+      state.traction = traction;
+      state.items = storesRes.items || [];
+      state.hasMore = Boolean(storesRes.hasMore);
+      if (!state.storeFilter && !state.search) state.storesCache = state.items;
+    } else if (state.tab === 'traction') {
+      state.traction = await api('/api/platform/traction');
+    } else if (state.tab === 'settings') {
+      state.settings = await api('/api/platform/settings');
+    } else if (state.tab === 'security') {
+      state.securitySummary = await api('/api/platform/security-summary');
+    } else if (state.tab === 'ai-usage') {
+      const [overview, usageRes] = await Promise.all([
+        api('/api/platform/overview'),
+        api('/api/platform/ai-usage?' + q.toString()),
+      ]);
+      state.overview = overview;
+      state.items = usageRes.items || [];
+      state.hasMore = Boolean(usageRes.hasMore);
+    } else {
+      const res = await api(`/api/platform/${state.tab}?` + q.toString());
+      state.items = res.items || [];
+      state.hasMore = Boolean(res.hasMore);
+      if (state.tab === 'stores' && !state.storeFilter && !state.search) {
+        state.storesCache = state.items;
+      }
+    }
+
+    renderActiveTab();
+  }
+
+  async function boot() {
+    setOnOtpRequired(() => {
+      if (state.session) showGate({ ...state.session, verified: false }, false);
+    });
+
+    try {
+      const sess = await api('/api/platform/session');
+      state.session = sess;
+      applyRoleVisibility(sess.role);
+      renderSessionHeader(sess);
+      if (!sess.verified) {
+        showGate(sess, false);
+        return;
+      }
+      showWorkspace();
+      await loadCurrentTab();
+    } catch (err) {
+      if (err?.status === 401) return;
+      showToast(err?.message || 'Không thể tải phiên quản trị.', true);
+    }
+  }
+
+  // Sidebar & Topbar Listeners
+  el.sidebarToggle.addEventListener('click', () => {
+    el.sidebar.classList.toggle('collapsed');
+  });
+
+  document.getElementById('sidebar-nav').addEventListener('click', async (event) => {
+    const btn = event.target.closest('[data-tab]');
+    if (!btn) return;
+    const nextTab = btn.dataset.tab;
+    if (nextTab === state.tab && state.offset === 0) return;
+    state.tab = nextTab;
+    state.offset = 0;
+    try {
+      await loadCurrentTab();
+    } catch (err) {
+      showToast(err?.message || 'Lỗi tải dữ liệu tab.', true);
+    }
+  });
+
+  el.searchForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    state.search = String(el.searchInput.value || '').trim();
+    state.offset = 0;
+    await loadCurrentTab().catch((err) => showToast(err.message, true));
+  });
+
+  el.refreshBtn.addEventListener('click', () => {
+    loadCurrentTab().then(() => showToast('Đã làm mới dữ liệu.')).catch((err) => showToast(err.message, true));
+  });
+
+  el.clearCacheBtn.addEventListener('click', () => {
+    openConfirm({
+      title: 'Xóa cache cấu hình công khai',
+      summary: 'Làm mới bộ nhớ đệm cấu hình (flags, giá, bảo trì, pháp lý) ngay lập tức trên máy chủ.',
+      requireWord: true,
+      onSubmit: async ({ requestId, reason, confirmation }) => {
+        await api('/api/platform/cache/clear', { method: 'POST', body: { requestId, reason, confirmation } });
+        showToast('Đã xóa cache cấu hình thành công.');
+      },
+    });
+  });
+
+  el.logoutBtn.addEventListener('click', async () => {
+    try {
+      await api('/api/platform/auth/logout', { method: 'POST', body: {} });
+    } catch {}
+    window.location.replace('/quan-tri-noi-bo/dang-nhap');
+  });
+
+  el.prevPage.addEventListener('click', () => {
+    state.offset = Math.max(0, state.offset - 50);
+    loadCurrentTab().catch((err) => showToast(err.message, true));
+  });
+
+  el.nextPage.addEventListener('click', () => {
+    if (!state.hasMore) return;
+    state.offset += 50;
+    loadCurrentTab().catch((err) => showToast(err.message, true));
+  });
+
+  // 2FA TOTP & Email OTP Gate Listeners
+  el.totpVerifyForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    showGateError('');
+    try {
+      await api('/api/platform/session/totp/verify', {
+        method: 'POST',
+        body: { code: el.totpVerifyCode.value.trim() },
+      });
+      await boot();
+    } catch (err) {
+      showGateError(err?.message || 'Mã Google Authenticator không đúng.');
+    }
+  });
+
+  el.totpSetupBtn.addEventListener('click', async () => {
+    showGateError('');
+    try {
+      const setup = await api('/api/platform/session/totp/setup', { method: 'POST', body: {} });
+      mountSafeSvg(el.totpQrWrap, setup.qrSvg);
+      el.totpSecretCode.textContent = setup.secret;
+      el.totpQrPanel.classList.remove('hidden');
+      el.totpEnableForm.classList.remove('hidden');
+      el.totpEnableCode.focus();
+    } catch (err) {
+      showGateError(err?.message || 'Không thể khởi tạo mã QR TOTP.');
+    }
+  });
+
+  el.totpEnableForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    showGateError('');
+    try {
+      await api('/api/platform/session/totp/enable', {
+        method: 'POST',
+        body: { code: el.totpEnableCode.value.trim() },
+      });
+      showToast('Đã kích hoạt Google Authenticator thành công.');
+      await boot();
+    } catch (err) {
+      showGateError(err?.message || 'Không thể kích hoạt TOTP. Kiểm tra mã 6 số.');
+    }
+  });
+
+  el.totpCancelEnrollBtn.addEventListener('click', () => {
+    showWorkspace();
+    loadCurrentTab().catch((err) => showToast(err.message, true));
+  });
+
+  el.otpSendBtn.addEventListener('click', async () => {
+    showGateError('');
+    try {
+      await api('/api/platform/session/request', { method: 'POST', body: {} });
+      el.otpSentHint.classList.remove('hidden');
+      el.otpVerifyForm.classList.remove('hidden');
+      el.otpVerifyCode.focus();
+    } catch (err) {
+      showGateError(err?.message || 'Không thể gửi mã OTP qua email.');
+    }
+  });
+
+  el.otpVerifyForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    showGateError('');
+    try {
+      await api('/api/platform/session/verify', {
+        method: 'POST',
+        body: { code: el.otpVerifyCode.value.trim() },
+      });
+      await boot();
+    } catch (err) {
+      showGateError(err?.message || 'Mã OTP email không hợp lệ.');
+    }
+  });
+
+  // Delegated Listeners for Workspace (#summary-area, #toolbar-area, #list)
+  el.summaryArea.addEventListener('click', async (event) => {
+    const chartBtn = event.target.closest('[data-chart-metric]');
+    if (chartBtn) {
+      state.chartMetric = chartBtn.dataset.chartMetric;
+      renderActiveTab();
+      return;
+    }
+    const jumpBtn = event.target.closest('[data-jump-tab]');
+    if (jumpBtn) {
+      state.tab = jumpBtn.dataset.jumpTab;
+      state.offset = 0;
+      await loadCurrentTab().catch((err) => showToast(err.message, true));
+      return;
+    }
+    const ksBtn = event.target.closest('[data-action="ai-killswitch-reset"]');
+    if (ksBtn) {
+      openConfirm({
+        title: 'Reset AI Global Kill-Switch',
+        summary: 'Xóa trạng thái ngắt AI khẩn cấp trong ngày hôm nay và tùy chọn bật lại các cờ AI.',
+        requireWord: true,
+        extraHtml: '<label class="check-inline"><input type="checkbox" name="reEnableFlags" checked> Tự động bật lại orderAi, purchaseAi, channelAi</label>',
+        onSubmit: async ({ requestId, reason, confirmation, form }) => {
+          const reEnableFlags = Boolean(form.querySelector('[name="reEnableFlags"]')?.checked);
+          await api('/api/platform/ai-killswitch/reset', {
+            method: 'POST',
+            body: { requestId, reason, confirmation, reEnableFlags },
+          });
+          showToast('Đã đặt lại AI Global Kill-Switch.');
+          await loadCurrentTab();
+        },
+      });
+    }
+  });
+
+  el.toolbarArea.addEventListener('click', async (event) => {
+    const filterBtn = event.target.closest('[data-store-filter]');
+    if (filterBtn) {
+      state.storeFilter = filterBtn.dataset.storeFilter || '';
+      state.offset = 0;
+      await loadCurrentTab().catch((err) => showToast(err.message, true));
+    }
+  });
+
+  el.toolbarArea.addEventListener('submit', async (event) => {
+    if (event.target.id === 'payments-export-form') {
+      event.preventDefault();
+      const fd = new FormData(event.target);
+      state.exportFrom = String(fd.get('from') || '');
+      state.exportTo = String(fd.get('to') || '');
+      window.location.href = `/api/platform/payments.csv?from=${encodeURIComponent(state.exportFrom)}&to=${encodeURIComponent(state.exportTo)}`;
+      return;
+    }
+    if (event.target.id === 'events-filter-form') {
+      event.preventDefault();
+      const fd = new FormData(event.target);
+      state.eventFrom = String(fd.get('from') || '');
+      state.eventTo = String(fd.get('to') || '');
+      state.offset = 0;
+      await loadCurrentTab().catch((err) => showToast(err.message, true));
+      return;
+    }
+    if (event.target.id === 'ai-sample-export-form') {
+      event.preventDefault();
+      const task = event.target.querySelector('select[name="task"]')?.value || 'ai-voice';
+      openConfirm({
+        title: `Xuất dữ liệu mẫu AI (${task})`,
+        summary: 'Xuất tối đa lô mẫu đã duyệt theo định dạng JSONL (đã loại bỏ thông tin cá nhân).',
+        requireWord: true,
+        onSubmit: async ({ reason, confirmation }) => {
+          const text = await api('/api/platform/ai-samples/export', {
+            method: 'POST',
+            body: { task, reason, confirmation },
+          });
+          const blob = new Blob([typeof text === 'string' ? text : ''], { type: 'application/x-ndjson;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `slink-mau-${task}.jsonl`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          URL.revokeObjectURL(url);
+          showToast(`Đã tải xuống lô mẫu ${task}.`);
+        },
+      });
+    }
+  });
+
+  el.list.addEventListener('submit', (event) => {
+    const form = event.target.closest('[data-config-key]');
+    if (!form) return;
+    event.preventDefault();
+    const key = form.dataset.configKey;
+    const revision = Number(form.dataset.revision || 0);
+    const fd = new FormData(form);
+    let value;
+
+    try {
+      if (key === 'flags') {
+        value = {
+          orderAi: Boolean(form.querySelector('[name="orderAi"]')?.checked),
+          purchaseAi: Boolean(form.querySelector('[name="purchaseAi"]')?.checked),
+          channelAi: Boolean(form.querySelector('[name="channelAi"]')?.checked),
+          trainingSamples: Boolean(form.querySelector('[name="trainingSamples"]')?.checked),
+        };
+      } else if (key === 'pricing') {
+        const plans = JSON.parse(String(fd.get('plansJson') || '[]'));
+        value = {
+          plans,
+          trialDays: Number(fd.get('trialDays')),
+          enforceAiQuota: Boolean(form.querySelector('[name="enforceAiQuota"]')?.checked),
+          enforceAccountingExport: Boolean(form.querySelector('[name="enforceAccountingExport"]')?.checked),
+          enforceDeviceSyncLimit: Boolean(form.querySelector('[name="enforceDeviceSyncLimit"]')?.checked),
+          enforceGlobalAiKillSwitch: Boolean(form.querySelector('[name="enforceGlobalAiKillSwitch"]')?.checked),
+          trialAi: Number(fd.get('trialAi')),
+          proAi: Number(fd.get('proAi')),
+          freeAi: Number(fd.get('freeAi')),
+          maxFreeDevices: Number(fd.get('maxFreeDevices')),
+          maxProDevices: Number(fd.get('maxProDevices')),
+          aiAnomalyCalls: Number(fd.get('aiAnomalyCalls')),
+          aiAnomalyCostVnd: Number(fd.get('aiAnomalyCostVnd')),
+          globalAiDailyLimit: Number(fd.get('globalAiDailyLimit')),
+        };
+      } else if (key === 'referral') {
+        value = {
+          shops: Number(fd.get('shops')),
+          percent: Number(fd.get('percent')),
+          months: Number(fd.get('months')),
+        };
+      } else if (['ai-voice', 'ai-invoice', 'ai-order'].includes(key)) {
+        const rawTemp = String(fd.get('temperature') || '').trim();
+        const rawIn = String(fd.get('inputPerMillionVnd') || '').trim();
+        const rawOut = String(fd.get('outputPerMillionVnd') || '').trim();
+        value = {
+          enabled: Boolean(form.querySelector('[name="enabled"]')?.checked),
+          prompt: String(fd.get('prompt') || '').trim(),
+          model: String(fd.get('model') || '').trim(),
+          fallback: String(fd.get('fallback') || '').trim(),
+          maxTokens: Number(fd.get('maxTokens')),
+          temperature: rawTemp === '' ? null : Number(rawTemp),
+          inputPerMillionVnd: rawIn === '' ? null : Number(rawIn),
+          outputPerMillionVnd: rawOut === '' ? null : Number(rawOut),
+        };
+      } else if (key === 'maintenance') {
+        value = {
+          enabled: Boolean(form.querySelector('[name="enabled"]')?.checked),
+          message: String(fd.get('message') || '').trim(),
+        };
+      } else if (key === 'banner') {
+        value = {
+          enabled: Boolean(form.querySelector('[name="enabled"]')?.checked),
+          message: String(fd.get('message') || '').trim(),
+          startsAt: String(fd.get('startsAt') || '').trim() || null,
+          endsAt: String(fd.get('endsAt') || '').trim() || null,
+        };
+      } else if (key === 'identity') {
+        value = {
+          legalName: String(fd.get('legalName') || '').trim(),
+          registrationNumber: String(fd.get('registrationNumber') || '').trim(),
+          issuedOn: String(fd.get('issuedOn') || '').trim(),
+          issuedBy: String(fd.get('issuedBy') || '').trim(),
+          email: String(fd.get('email') || '').trim(),
+          phone: String(fd.get('phone') || '').trim(),
+          address: String(fd.get('address') || '').trim(),
+          fanpage: String(fd.get('fanpage') || '').trim(),
+          zalo: String(fd.get('zalo') || '').trim(),
+          ministryUrl: String(fd.get('ministryUrl') || '').trim(),
+          ministryImage: String(fd.get('ministryImage') || '').trim(),
+        };
+      } else {
+        value = { format: 'markdown', body: String(fd.get('body') || '').trim() };
+      }
+    } catch {
+      showToast('JSON hoặc giá trị cấu hình chưa hợp lệ.', true);
+      return;
+    }
+
+    openConfirm({
+      title: `Lưu cấu hình "${key}"`,
+      summary: `Cập nhật cấu hình hệ thống (phiên bản hiện tại: rev ${revision}).`,
+      requireWord: true,
+      onSubmit: async ({ requestId, reason, confirmation }) => {
+        await api('/api/platform/settings', {
+          method: 'POST',
+          body: { requestId, reason, confirmation, key, revision, value },
+        });
+        showToast(`Đã lưu cấu hình "${key}".`);
+        await loadCurrentTab();
+      },
+    });
+  });
+
+  el.list.addEventListener('click', async (event) => {
+    const totpEnrollBtn = event.target.closest('[data-open-totp-enroll="true"]');
+    if (totpEnrollBtn && state.session) {
+      showGate(state.session, true);
+      return;
+    }
+
+    const inspectBtn = event.target.closest('[data-inspect]');
+    if (inspectBtn) {
+      try {
+        await inspectEntity(inspectBtn.dataset.inspect, inspectBtn.dataset.id);
+      } catch (err) {
+        showToast(err?.message || 'Không thể tải chi tiết.', true);
+      }
+      return;
+    }
+
+    const btn = event.target.closest('[data-action]');
+    if (!btn) return;
+    const action = btn.dataset.action;
+    const id = btn.dataset.id;
+
+    if (action === 'demo-reset') {
+      openConfirm({
+        title: 'Đặt lại dữ liệu Cửa hàng Demo Sandbox',
+        summary: 'Thao tác này xóa giao dịch thử nghiệm trong sandbox để chuẩn bị buổi demo mới.',
+        requireWord: true,
+        onSubmit: async ({ requestId, reason, confirmation }) => {
+          await api(`/api/platform/stores/${id}/demo-reset`, { method: 'POST', body: { requestId, reason, confirmation } });
+          showToast('Đã đặt lại cửa hàng Demo Sandbox.');
+          await loadCurrentTab();
+        },
+      });
+    } else if (action === 'trial-extension') {
+      openConfirm({
+        title: 'Gia hạn dùng thử cho cửa hàng',
+        summary: 'Ops Admin tối đa 7 ngày/lần mỗi 30 ngày; Super Admin tối đa 365 ngày.',
+        requireWord: false,
+        extraHtml: '<div class="field"><label for="extra-duration">Số ngày dùng thử thêm</label><input id="extra-duration" name="duration" type="number" min="1" max="365" value="7" required></div>',
+        onSubmit: async ({ requestId, reason, form }) => {
+          const duration = Number(form.querySelector('[name="duration"]').value);
+          await api(`/api/platform/stores/${id}/trial`, { method: 'POST', body: { requestId, reason, duration } });
+          showToast(`Đã gia hạn ${duration} ngày dùng thử.`);
+          await loadCurrentTab();
+        },
+      });
+    } else if (action === 'ai-bonus') {
+      openConfirm({
+        title: 'Tặng lượt AI bổ sung',
+        summary: 'Cộng thêm lượt AI vào quỹ dự phòng (ai_bonus) của cửa hàng.',
+        requireWord: false,
+        extraHtml: '<div class="field"><label for="extra-duration">Số lượt AI tặng thêm</label><input id="extra-duration" name="duration" type="number" min="1" max="10000" value="50" required></div>',
+        onSubmit: async ({ requestId, reason, form }) => {
+          const duration = Number(form.querySelector('[name="duration"]').value);
+          await api(`/api/platform/stores/${id}/ai-bonus`, { method: 'POST', body: { requestId, reason, duration } });
+          showToast(`Đã tặng ${duration} lượt AI.`);
+          await loadCurrentTab();
+        },
+      });
+    } else if (action === 'pro-extension') {
+      openConfirm({
+        title: 'Gia hạn Slink Pro (Tặng/Bù thời gian)',
+        summary: 'Cộng trực tiếp số ngày Pro cho cửa hàng mà không ghi doanh thu kế toán.',
+        requireWord: true,
+        extraHtml: '<div class="field"><label for="extra-duration">Số ngày Pro thêm (1–730)</label><input id="extra-duration" name="duration" type="number" min="1" max="730" value="30" required></div>',
+        onSubmit: async ({ requestId, reason, confirmation, form }) => {
+          const duration = Number(form.querySelector('[name="duration"]').value);
+          await api(`/api/platform/stores/${id}/pro`, { method: 'POST', body: { requestId, reason, confirmation, duration } });
+          showToast(`Đã gia hạn ${duration} ngày Pro.`);
+          await loadCurrentTab();
+        },
+      });
+    } else if (action === 'payment') {
+      openConfirm({
+        title: 'Ghi nhận thu tiền gói Slink Pro thủ công',
+        summary: 'Chỉ thực hiện khi có chứng từ chuyển khoản ngân hàng hợp lệ.',
+        requireWord: true,
+        extraHtml: `
+          <div class="field"><label for="extra-ref">Mã giao dịch ngân hàng</label><input id="extra-ref" name="reference" type="text" required placeholder="BANK-2026-001"></div>
+          <div class="form-grid-3">
+            <label>Số tháng (1, 6, 12)<input name="duration" type="number" min="1" max="12" value="1" required></label>
+            <label>Số tiền VND (nguyên)<input name="amountVnd" type="text" pattern="^[1-9]\\d*$" value="99000" required></label>
+          </div>
+        `,
+        onSubmit: async ({ requestId, reason, confirmation, form }) => {
+          const reference = String(form.querySelector('[name="reference"]').value || '').trim();
+          const duration = Number(form.querySelector('[name="duration"]').value);
+          const amountVnd = String(form.querySelector('[name="amountVnd"]').value || '').trim();
+          await api(`/api/platform/stores/${id}/payment`, { method: 'POST', body: { requestId, reason, confirmation, reference, duration, amountVnd } });
+          showToast('Đã ghi nhận thu tiền gói.');
+          await loadCurrentTab();
+        },
+      });
+    } else if (action === 'referral-link') {
+      openConfirm({
+        title: 'Gán cửa hàng giới thiệu',
+        summary: 'Liên kết cửa hàng giới thiệu (Referrer Store UUID) cho cửa hàng này.',
+        requireWord: true,
+        extraHtml: '<div class="field"><label for="extra-referrer">UUID Cửa hàng giới thiệu</label><input id="extra-referrer" name="referrerId" type="text" required placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></div>',
+        onSubmit: async ({ requestId, reason, confirmation, form }) => {
+          const referrerId = String(form.querySelector('[name="referrerId"]').value || '').trim();
+          await api(`/api/platform/stores/${id}/referral`, { method: 'POST', body: { requestId, reason, confirmation, referrerId } });
+          showToast('Đã liên kết cửa hàng giới thiệu.');
+          await loadCurrentTab();
+        },
+      });
+    } else if (action === 'store-status') {
+      const nextStatus = btn.dataset.status;
+      const expectedStatus = btn.dataset.expected;
+      openConfirm({
+        title: nextStatus === 'suspended' ? 'Tạm khóa cửa hàng' : 'Mở khóa cửa hàng',
+        summary: `Chuyển trạng thái cửa hàng từ "${expectedStatus}" sang "${nextStatus}".`,
+        requireWord: true,
+        onSubmit: async ({ requestId, reason, confirmation }) => {
+          await api(`/api/platform/stores/${id}/status`, { method: 'POST', body: { requestId, reason, confirmation, status: nextStatus, expectedStatus } });
+          showToast('Đã cập nhật trạng thái cửa hàng.');
+          await loadCurrentTab();
+        },
+      });
+    } else if (action === 'revoke-sessions') {
+      openConfirm({
+        title: 'Đăng xuất tài khoản khỏi mọi thiết bị',
+        summary: 'Tăng token_version và thu hồi ngay lập tức toàn bộ phiên đăng nhập hiện hành.',
+        requireWord: true,
+        onSubmit: async ({ requestId, reason, confirmation }) => {
+          await api(`/api/platform/users/${id}/revoke-sessions`, { method: 'POST', body: { requestId, reason, confirmation } });
+          showToast('Đã thu hồi toàn bộ phiên đăng nhập.');
+          await loadCurrentTab();
+        },
+      });
+    } else if (action === 'user-status') {
+      const nextStatus = btn.dataset.status;
+      const expectedStatus = btn.dataset.expected;
+      openConfirm({
+        title: nextStatus === 'disabled' ? 'Khóa tài khoản người dùng' : 'Mở khóa tài khoản người dùng',
+        summary: `Thay đổi trạng thái tài khoản từ "${expectedStatus}" sang "${nextStatus}".`,
+        requireWord: true,
+        onSubmit: async ({ requestId, reason, confirmation }) => {
+          await api(`/api/platform/users/${id}/status`, { method: 'POST', body: { requestId, reason, confirmation, status: nextStatus, expectedStatus } });
+          showToast('Đã cập nhật trạng thái người dùng.');
+          await loadCurrentTab();
+        },
+      });
+    } else if (action === 'admin-role') {
+      const targetRole = btn.dataset.role;
+      openConfirm({
+        title: `Cập nhật quyền quản trị -> ${targetRole}`,
+        summary: 'Thay đổi vai trò trong Cổng Quản trị Nội bộ và buộc xác thực 2FA lại.',
+        requireWord: true,
+        onSubmit: async ({ requestId, reason, confirmation }) => {
+          await api(`/api/platform/users/${id}/admin-role`, { method: 'POST', body: { requestId, reason, confirmation, role: targetRole } });
+          showToast('Đã cập nhật quyền quản trị.');
+          await loadCurrentTab();
+        },
+      });
+    } else if (action === 'subscription-refund') {
+      const max = btn.dataset.max;
+      const mayRevoke = btn.dataset.mayRevoke === 'true';
+      openConfirm({
+        title: 'Ghi nhận hoàn tiền thanh toán gói',
+        summary: `Số tiền hoàn tối đa còn lại: ${formatVnd(max)}.`,
+        requireWord: true,
+        extraHtml: `
+          <div class="form-grid-3">
+            <label>Mã giao dịch hoàn <input name="reference" type="text" required placeholder="REFUND-01"></label>
+            <label>Số tiền hoàn (VND) <input name="amountVnd" type="text" value="${escapeHtml(max)}" required></label>
+          </div>
+          ${mayRevoke ? '<label class="check-inline"><input type="checkbox" name="revokeEntitlement"> Thu hồi thời hạn Pro tương ứng</label>' : ''}
+        `,
+        onSubmit: async ({ requestId, reason, confirmation, form }) => {
+          const reference = String(form.querySelector('[name="reference"]').value || '').trim();
+          const amountVnd = String(form.querySelector('[name="amountVnd"]').value || '').trim();
+          const revokeEntitlement = Boolean(form.querySelector('[name="revokeEntitlement"]')?.checked);
+          await api(`/api/platform/payments/${id}/refund`, {
+            method: 'POST',
+            body: { requestId, reason, confirmation, reference, amountVnd, ...(mayRevoke ? { revokeEntitlement } : {}) },
+          });
+          showToast('Đã ghi nhận hoàn tiền.');
+          await loadCurrentTab();
+        },
+      });
+    } else if (action === 'checkout-refund') {
+      const orderCode = Number(btn.dataset.orderCode);
+      const max = btn.dataset.max;
+      openConfirm({
+        title: `Hoàn tiền thừa lệnh payOS #${orderCode}`,
+        summary: `Số tiền dư tối đa có thể hoàn: ${formatVnd(max)}.`,
+        requireWord: true,
+        extraHtml: `
+          <div class="form-grid-3">
+            <label>Mã giao dịch hoàn <input name="reference" type="text" required placeholder="REFUND-PAYOS-01"></label>
+            <label>Số tiền hoàn (VND) <input name="amountVnd" type="text" value="${escapeHtml(max)}" required></label>
+          </div>
+        `,
+        onSubmit: async ({ requestId, reason, confirmation, form }) => {
+          const reference = String(form.querySelector('[name="reference"]').value || '').trim();
+          const amountVnd = String(form.querySelector('[name="amountVnd"]').value || '').trim();
+          await api('/api/platform/subscription-checkouts/refund', {
+            method: 'POST',
+            body: { requestId, reason, confirmation, orderCode, reference, amountVnd },
+          });
+          showToast('Đã hoàn tiền thừa payOS.');
+          await loadCurrentTab();
+        },
+      });
+    } else if (action === 'referral-proposal') {
+      openConfirm({
+        title: 'Đề xuất duyệt thưởng giới thiệu',
+        summary: 'Gửi đề xuất thưởng giới thiệu để Super Admin xem xét phê duyệt.',
+        requireWord: true,
+        onSubmit: async ({ requestId, reason, confirmation }) => {
+          await api(`/api/platform/referrals/${id}/propose`, { method: 'POST', body: { requestId, reason, confirmation } });
+          showToast('Đã gửi đề xuất duyệt thưởng.');
+          await loadCurrentTab();
+        },
+      });
+    } else if (action === 'referral-review') {
+      const nextStatus = btn.dataset.status;
+      openConfirm({
+        title: nextStatus === 'approved' ? 'Duyệt thưởng giới thiệu' : 'Từ chối thưởng giới thiệu',
+        summary: 'Cập nhật trạng thái phiếu giới thiệu và quyền giảm giá nếu được duyệt.',
+        requireWord: true,
+        onSubmit: async ({ requestId, reason, confirmation }) => {
+          await api(`/api/platform/referrals/${id}/review`, { method: 'POST', body: { requestId, reason, confirmation, status: nextStatus } });
+          showToast('Đã xử lý lượt giới thiệu.');
+          await loadCurrentTab();
+        },
+      });
+    } else if (action === 'ai-sample-review') {
+      const nextStatus = btn.dataset.status;
+      const expectedStatus = btn.dataset.expected;
+      openConfirm({
+        title: nextStatus === 'approved' ? 'Duyệt mẫu huấn luyện AI' : 'Loại mẫu huấn luyện AI',
+        summary: `Chuyển mẫu từ "${expectedStatus}" sang "${nextStatus}".`,
+        requireWord: true,
+        onSubmit: async ({ requestId, reason, confirmation }) => {
+          await api(`/api/platform/ai-samples/${id}/review`, {
+            method: 'POST',
+            body: { requestId, reason, confirmation, status: nextStatus, expectedStatus },
+          });
+          showToast('Đã cập nhật trạng thái mẫu AI.');
+          await loadCurrentTab();
+        },
+      });
+    } else if (action === 'privacy-review' || action === 'privacy-execute-erasure') {
+      const revision = Number(btn.dataset.revision || 0);
+      const isExecute = action === 'privacy-execute-erasure';
+      openConfirm({
+        title: isExecute ? 'Thực thi xóa dữ liệu tài khoản (PDPA)' : 'Cập nhật hồ sơ Quyền riêng tư',
+        summary: isExecute ? 'Cẩn trọng: thao tác này xóa vĩnh viễn PII và thu hồi toàn bộ phiên người dùng.' : `Phiên bản hiện tại: rev ${revision}`,
+        requireWord: true,
+        extraHtml: `
+          ${isExecute ? '' : `
+            <div class="field"><label for="privacy-status">Trạng thái mới</label>
+              <select id="privacy-status" name="status">
+                <option value="reviewing">Đang xem xét (reviewing)</option>
+                <option value="awaiting-user">Chờ xác minh chủ thể (awaiting-user)</option>
+                <option value="approved">Đã duyệt thực thi (approved)</option>
+                <option value="fulfilled">Đã hoàn tất (fulfilled)</option>
+                <option value="declined">Từ chối (declined)</option>
+              </select>
+            </div>
+          `}
+          <div class="field"><label for="privacy-ref">Mã hồ sơ đối chiếu (Evidence Ref)</label><input id="privacy-ref" name="evidenceRef" type="text" required placeholder="PDPA-2026-001"></div>
+          <div class="field"><label for="privacy-reply">Phản hồi gửi chủ thể dữ liệu</label><textarea id="privacy-reply" name="reply" rows="2" required placeholder="Nội dung phản hồi chính thức..."></textarea></div>
+        `,
+        onSubmit: async ({ requestId, reason, confirmation, form }) => {
+          const evidenceRef = String(form.querySelector('[name="evidenceRef"]').value || '').trim();
+          const reply = String(form.querySelector('[name="reply"]').value || '').trim();
+          const body = { requestId, reason, confirmation, revision, evidenceRef, reply };
+          if (!isExecute) {
+            body.status = form.querySelector('[name="status"]').value;
+            await api(`/api/platform/privacy-requests/${id}/review`, { method: 'POST', body });
+          } else {
+            await api(`/api/platform/privacy-requests/${id}/execute-erasure`, { method: 'POST', body });
+          }
+          showToast('Đã cập nhật hồ sơ quyền riêng tư.');
+          await loadCurrentTab();
+        },
+      });
+    }
+  });
+
+  // Modal & Drawer Listeners
+  el.cancelBtn.addEventListener('click', closeConfirm);
+  el.drawerClose.addEventListener('click', closeDrawer);
+  el.drawer.addEventListener('click', (e) => {
+    if (e.target === el.drawer) closeDrawer();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (!el.confirm.classList.contains('hidden')) closeConfirm();
+      else if (!el.drawer.classList.contains('hidden')) closeDrawer();
+    }
+  });
+
+  el.confirmForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!pendingConfirm) return;
+    el.confirmError.classList.add('hidden');
+    const reason = String(el.reasonInput.value || '').trim();
+    const confirmation = String(el.confirmWordInput.value || '').trim();
+
+    if (reason.length < 3) {
+      el.confirmError.textContent = 'Vui lòng nhập lý do thao tác tối thiểu 3 ký tự.';
+      el.confirmError.classList.remove('hidden');
+      return;
+    }
+    if (pendingConfirm.requireWord && confirmation !== 'XAC NHAN') {
+      el.confirmError.textContent = 'Vui lòng gõ chính xác XAC NHAN để xác thực.';
+      el.confirmError.classList.remove('hidden');
+      return;
+    }
+
+    el.submitBtn.disabled = true;
+    try {
+      await pendingConfirm.onSubmit({
+        requestId: uuid(),
+        reason,
+        confirmation: pendingConfirm.requireWord ? confirmation : undefined,
+        form: el.confirmForm,
+      });
+      closeConfirm();
+    } catch (err) {
+      el.confirmError.textContent = err?.message || 'Thao tác thất bại.';
+      el.confirmError.classList.remove('hidden');
+      el.submitBtn.disabled = false;
+    }
+  });
+
+  boot();
+})();

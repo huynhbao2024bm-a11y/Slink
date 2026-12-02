@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Gói Slink</title>
+  <link rel="stylesheet" href="/goi-slink/page.css">
+  <script defer src="/goi-slink/page.js"></script>
+</head>
+<body>
+  <header><a href="/">Về Slink</a></header>
+  <main>
+    <h1>Gói Slink</h1>
+    <p id="billing-notice" role="status" aria-live="polite"></p>
+    <section id="billing-order" hidden>
+      <h2>Yêu cầu thanh toán</h2>
+      <p id="billing-state"></p>
+      <a id="billing-link" hidden rel="noreferrer">Mở trang payOS</a>
+      <button type="button" id="billing-resume" hidden>Lấy lại liên kết</button>
+      <button type="button" id="billing-refresh">Kiểm tra giao dịch</button>
+      <button type="button" id="billing-cancel" hidden>Hủy yêu cầu</button>
+    </section>
+    <section id="billing-plans" aria-label="Chọn gói"></section>
+  </main>
+</body>
+</html>

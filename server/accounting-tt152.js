@@ -320,6 +320,10 @@ function registerAccountingTt152Routes(app, { pool }) {
 
     const buffer = await withStore(pool, auth.userId, storeId, async (client, membership) => {
       requirePermission(membership, 'view_reports', 'Tài khoản này không có quyền xuất sổ kế toán.');
+      const entitlement = await client.query('SELECT public.platform_accounting_export_available($1) AS allowed',[storeId]);
+      if (!entitlement.rows[0]?.allowed) {
+        throw new ApiError(402,'accounting_export_requires_pro','Xuất sổ kế toán theo mẫu cần gói Pro hoặc còn thời gian dùng thử. Bạn vẫn tải được CSV dữ liệu cửa hàng.');
+      }
       const storeRes = await client.query(
         'SELECT name, address, phone, tax_code, timezone FROM stores WHERE id = $1 LIMIT 1',
         [storeId]

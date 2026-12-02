@@ -7,6 +7,8 @@
         "supportEmail": "abc362409@gmail.com",
         "authorizedRedirectUris": [
           "https://slink-ad8be.firebaseapp.com/__/auth/handler",
+          "https://slink.com.vn",
+          "https://www.slink.com.vn",
           "https://slink-xny3.onrender.com",
           "http://localhost"
         ]

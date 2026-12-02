@@ -42,6 +42,23 @@ function storeLoyaltySettings(input) {
 }
 
 function registerStoreSettingsRoutes(app, { pool, env }) {
+  app.post('/api/stores/:storeId/referral-code', async request => {
+    const auth = await authenticate(pool,request);
+    requireCsrf(request,env);
+    const { storeId } = request.params;
+    if (!UUID_PATTERN.test(storeId)) throw new ApiError(400,'validation_error','Cửa hàng không hợp lệ.');
+    return withStore(pool,auth.userId,storeId,async (client,{role}) => {
+      if (role !== 'owner') throw new ApiError(403,'forbidden','Chỉ chủ cửa hàng được lấy mã giới thiệu.');
+      try {
+        const result = await client.query('SELECT public.platform_referral_code_for_owner($1) AS code',[storeId]);
+        return {code:result.rows[0].code};
+      } catch (error) {
+        if (error.code==='42501') throw new ApiError(403,'referral_owner_required','Xác minh email chủ cửa hàng trước khi lấy mã giới thiệu.');
+        throw error;
+      }
+    });
+  });
+
   app.put('/api/stores/:storeId/business-profile', async (request) => {
     const auth = await authenticate(pool, request);
     requireCsrf(request, env);

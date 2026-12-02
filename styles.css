@@ -1871,3 +1871,8 @@ select.input,
     transform: none !important;
   }
 }
+
+.platform-notice { padding: 10px 18px; text-align: center; color: #184333; background: #e6f2eb; overflow-wrap: anywhere; }
+.platform-public-footer { display: grid; gap: 10px; padding: 12px 0; overflow-wrap: anywhere; }
+.platform-public-footer p { margin: 0; }
+.platform-plan-list { display: flex; flex-wrap: wrap; gap: 12px 24px; padding-inline-start: 20px; }

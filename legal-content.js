@@ -76,9 +76,9 @@
 
   function renderStandaloneLegalPage(kind, options) {
     const isPrivacy = kind === 'privacy';
-    const pathSegment = isPrivacy ? '/legal/privacy' : '/legal/terms';
-    const title = isPrivacy ? 'Chính sách bảo mật — Slink' : 'Điều khoản sử dụng — Slink';
-    const heading = isPrivacy ? 'Chính sách bảo mật & Dữ liệu cá nhân' : 'Điều khoản sử dụng Slink';
+    const pathSegment = '/legal/' + kind;
+    const title = options?.published ? options.title + ' — Slink' : isPrivacy ? 'Chính sách bảo mật — Slink' : 'Điều khoản sử dụng — Slink';
+    const heading = options?.published ? options.title : isPrivacy ? 'Chính sách bảo mật & Dữ liệu cá nhân' : 'Điều khoản sử dụng Slink';
     const description = isPrivacy
       ? 'Chính sách bảo mật, cô lập dữ liệu cửa hàng và quyền xuất/xóa dữ liệu cá nhân của Slink theo Nghị định 13/2023/NĐ-CP.'
       : 'Điều khoản sử dụng phần mềm quản lý bán hàng POS, tồn kho, sổ quỹ số nguyên VND và phân quyền cửa hàng Slink.';
@@ -109,7 +109,7 @@
     description,
     url: canonicalUrl,
     inLanguage: 'vi',
-    dateModified: LAST_UPDATED_ISO,
+    dateModified: options?.published?.updatedAt || LAST_UPDATED_ISO,
     isPartOf: { '@type': 'WebSite', name: 'Slink', url: `${rawOrigin}/` },
   }).replace(/</g, '\\u003c')}</script>` : ''}
   <style>
@@ -127,7 +127,7 @@
 <body>
   <main>
     <h1>${esc(heading)}</h1>
-    ${renderLegalSectionsHtml(kind)}
+    ${options?.published ? `<div class="legal-doc"><p>Phiên bản ${esc(options.published.revision)} · ${esc(options.published.updatedAt?.slice(0,10))}</p>${typeof options.publishedMarkup === 'string' ? `<div style="overflow-wrap:anywhere">${options.publishedMarkup}</div>` : `<div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(options.published.value.body)}</div>`}</div>` : renderLegalSectionsHtml(kind)}
     <nav class="nav">
       <a href="/">← Quay lại Slink</a>
       <a href="${otherHref}">${esc(otherLabel)}</a>

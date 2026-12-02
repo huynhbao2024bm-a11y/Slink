@@ -90,10 +90,13 @@ async function run() {
     connectionTimeoutMillis: 5000,
     application_name: 'slink-native-acceptance',
   });
+  let otpCode;
+  const nativeEnv = { NODE_ENV: 'test', PUBLIC_ORIGIN: ORIGIN, SLINK_ADMIN_OTP_SECRET: 'synthetic-native-otp-secret-0123456789' };
   const app = await buildServer({
     pool,
     logger: false,
-    env: { NODE_ENV: 'test', PUBLIC_ORIGIN: ORIGIN },
+    env: nativeEnv,
+    sendAdminOtp: async (_env,_email,_subject,body) => { otpCode=body.match(/\b\d{6}\b/)[0]; return {delivered:true}; },
   });
 
   try {
@@ -1035,6 +1038,20 @@ async function run() {
     requireStatus(untaggedCustomerList, 200, 'Native customer tag filter after removal');
     assert.equal(untaggedCustomerList.json().total, 0);
     process.stdout.write('PASS native CRM tags, idempotent add, filtered customer list, CSV export and removal\n');
+    requireStatus(await app.inject({ url: '/api/platform/overview', headers }), 403, 'Ordinary owner denied platform access');
+    await assert.rejects(pool.query('INSERT INTO platform_admins(user_id) VALUES($1)', [userId]), error => error.code === '42501');
+    const migrationPool = new Pool({ connectionString: process.env.MIGRATION_DATABASE_URL, max: 1 });
+    try { await migrationPool.query("INSERT INTO platform_admins(user_id,role) VALUES($1,'ops')", [userId]); }
+    finally { await migrationPool.end(); }
+    requireStatus(await app.inject({method:'POST',url:'/api/platform/session/request',headers:writeHeaders,payload:{}}),200,'Native OTP send');
+    requireStatus(await app.inject({method:'POST',url:'/api/platform/session/verify',headers:writeHeaders,payload:{code:otpCode}}),200,'Native OTP verify');
+    const adminOperation = { requestId: randomUUID(), duration: 2, reason: 'Native acceptance' };
+    const adminUrl = `/api/platform/stores/${store.id}/trial`;
+    requireStatus(await app.inject({ method: 'POST', url: adminUrl, headers: writeHeaders, payload: adminOperation }), 200, 'Native trial extension');
+    requireStatus(await app.inject({ method: 'POST', url: adminUrl, headers: writeHeaders, payload: adminOperation }), 200, 'Native admin replay');
+    await assert.rejects(pool.query('DELETE FROM platform_admin_events'), error => error.code === '42501');
+    process.stdout.write('PASS native platform admin isolation, restricted grants, atomic audit, trial extension and replay\n');
+
   } finally {
     await app.close();
   }

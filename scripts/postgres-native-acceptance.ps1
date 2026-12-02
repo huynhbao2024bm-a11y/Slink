@@ -1,16 +1,17 @@
 param(
-  [switch]$IncludeBackupRestore
+  [switch]$IncludeBackupRestore,
+  [string]$LocalStateRoot
 )
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$envPath = Join-Path $repoRoot '.env'
-$pgData = Join-Path $repoRoot '.local-data\postgres-native'
+$stateRoot = if ($LocalStateRoot) { (Resolve-Path -LiteralPath $LocalStateRoot).Path } else { $repoRoot }
+$envPath = Join-Path $stateRoot '.env'
+$pgData = Join-Path $stateRoot '.local-data\postgres-native'
 $pgBin = if ($env:SLINK_PG_BIN) { $env:SLINK_PG_BIN } else { 'C:\Program Files\PostgreSQL\18\bin' }
 $pgCtl = Join-Path $pgBin 'pg_ctl.exe'
 $psql = Join-Path $pgBin 'psql.exe'
-$postgresScript = Join-Path $PSScriptRoot 'postgres-local.ps1'
-$adminSecretPath = Join-Path $repoRoot '.local-data\postgres-admin.dpapi'
+$adminSecretPath = Join-Path $stateRoot '.local-data\postgres-admin.dpapi'
 $nodeCandidates = @()
 $pathNode = Get-Command node.exe -ErrorAction SilentlyContinue
 if ($pathNode) { $nodeCandidates += $pathNode.Source }
@@ -32,7 +33,7 @@ foreach ($candidate in ($nodeCandidates | Select-Object -Unique)) {
   }
 }
 
-foreach ($requiredPath in @($envPath, $pgCtl, $psql, (Join-Path $pgData 'PG_VERSION'), $adminSecretPath, $postgresScript)) {
+foreach ($requiredPath in @($envPath, $pgCtl, $psql, (Join-Path $pgData 'PG_VERSION'), $adminSecretPath)) {
   if (-not (Test-Path -LiteralPath $requiredPath -PathType Leaf)) { throw "Missing required local component: $requiredPath" }
 }
 if (-not $node) { throw 'Node.js 24.11 or newer within major version 24 is required. Use the Codex Node 24 runtime or install Node 24.' }
@@ -101,7 +102,7 @@ $restoreDatabaseName = 'slink_restore_' + $acceptanceSuffix
 $databaseCreated = $false
 $restoreDatabaseCreated = $false
 $backupWorkDirCreated = $false
-$backupRoot = Join-Path $repoRoot '.local-data\backups'
+$backupRoot = Join-Path $stateRoot '.local-data\backups'
 $backupWorkDir = Join-Path $backupRoot "native-restore-$acceptanceSuffix"
 $backupManifestPath = $null
 $backupScript = Join-Path $PSScriptRoot 'postgres-backup.js'
@@ -181,7 +182,7 @@ try {
   & $pgCtl status -D $pgData *> $null
   if ($LASTEXITCODE -ne 0) {
     if (Test-TcpPortOccupiedOrUnavailable 5433) { throw 'Port 5433 is occupied or unavailable; no acceptance database was created.' }
-    & $postgresScript -Action start
+    & $pgCtl start -D $pgData -l (Join-Path $stateRoot '.local-data\postgres-acceptance-server.log') -o '-h 127.0.0.1 -p 5433' -w
     if ($LASTEXITCODE -ne 0) { throw 'Could not start the Slink-owned PostgreSQL cluster.' }
   }
 
@@ -307,6 +308,7 @@ try {
     Write-Output 'Applying the release migration check and role checks to the restored database.'
     Invoke-NodeAcceptance (Join-Path $repoRoot 'server\migrate.js') @() 'Migration check against the restored database failed.'
     Invoke-NodeAcceptance (Join-Path $repoRoot 'scripts\postgres-role-check.js') @() 'Role checks against the restored database failed.'
+    $env:MIGRATION_DATABASE_URL = Set-DatabaseInUri $migrationSourceUri $databaseName
     Invoke-NodeAcceptance $restoreAcceptanceScript @() 'Restored data or API readiness did not match the acceptance source.'
   }
 } catch {

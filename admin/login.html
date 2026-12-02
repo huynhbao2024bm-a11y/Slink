@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Đăng nhập Quản trị Nội bộ — Slink</title>
+  <link rel="stylesheet" href="/quan-tri-noi-bo/admin.css">
+</head>
+<body class="login-body">
+  <main class="login-shell">
+    <section class="login-card" aria-labelledby="login-heading">
+      <div class="login-brand">
+        <span class="brand-mark" aria-hidden="true">S</span>
+        <div>
+          <p class="brand-eyebrow">SLINK ENTERPRISE OPS</p>
+          <h1 id="login-heading">Cổng Quản trị Nội bộ</h1>
+        </div>
+      </div>
+
+      <p class="login-subtitle">
+        Đăng nhập bằng tài khoản quản trị viên đã được cấp quyền và kích hoạt 2FA Google Authenticator.
+      </p>
+
+      <div id="login-error" class="alert-box hidden" role="alert"></div>
+
+      <form id="login-form" class="login-form" novalidate>
+        <div class="field">
+          <label for="login-email">Email quản trị viên</label>
+          <input id="login-email" name="email" type="email" autocomplete="username" required placeholder="admin@slink.vn">
+        </div>
+        <div class="field">
+          <label for="login-password">Mật khẩu quản trị</label>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" required placeholder="Nhập mật khẩu dài bảo mật">
+        </div>
+        <button id="login-submit" type="submit" class="btn btn-primary btn-full">
+          Đăng nhập Cổng Quản trị
+        </button>
+      </form>
+
+      <div class="login-security-note">
+        <strong>Chính sách khóa cứng:</strong> Phiên quản trị dùng cookie riêng (<code>SameSite=Strict</code>), tự hết hạn khi nhàn rỗi và <strong>không hỗ trợ Quên mật khẩu trực tuyến</strong> đối với Super Admin. Nếu mất quyền truy cập, vui lòng khôi phục qua CLI máy chủ.
+      </div>
+    </section>
+  </main>
+  <script src="/quan-tri-noi-bo/admin-api.js"></script>
+  <script src="/quan-tri-noi-bo/login.js"></script>
+</body>
+</html>

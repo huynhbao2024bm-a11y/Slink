@@ -2,7 +2,7 @@ plugins {
     id 'com.android.application'
 }
 
-def appOrigin = providers.gradleProperty('slinkOrigin').getOrElse('https://slink-xny3.onrender.com')
+def appOrigin = providers.gradleProperty('slinkOrigin').getOrElse('https://slink.com.vn')
 def originUri = new URI(appOrigin)
 if (originUri.scheme != 'https' || !originUri.host || originUri.rawUserInfo ||
         originUri.rawQuery || originUri.rawFragment || !(originUri.path in ['', '/'])) {

@@ -4,12 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       verified_backup_reference:
-        description: Reference for the verified pre-migration backup
+        description: Successful production-backup workflow run ID from the last 24 hours
         required: true
         type: string
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: slink-production-database-migration
@@ -21,6 +22,7 @@ jobs:
     environment: production
     permissions:
       contents: read
+      actions: read
     env:
       NODE_ENV: production
       PG_SSL: ca-file
@@ -28,13 +30,34 @@ jobs:
       MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
       BACKUP_REFERENCE: ${{ inputs.verified_backup_reference }}
     steps:
-      - name: Require a verified-backup reference
+      - name: Verify the backup run and its encrypted artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ -z "${BACKUP_REFERENCE//[[:space:]]/}" ]]; then
-            echo 'A verified pre-migration backup reference is required.' >&2
+          if [[ ! "$BACKUP_REFERENCE" =~ ^[0-9]+$ ]]; then
+            echo 'Enter the numeric run ID of a successful production encrypted backup.' >&2
             exit 1
           fi
-          echo 'Backup reference recorded for this manually approved migration.'
+          run_json=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${BACKUP_REFERENCE}")
+          if ! jq -e --arg repo "$GITHUB_REPOSITORY" \
+            '.conclusion == "success" and (.path | split("@")[0]) == ".github/workflows/production-backup.yml" and .head_repository.full_name == $repo' \
+            <<< "$run_json" > /dev/null; then
+            echo 'The reference is not a successful backup workflow run in this repository.' >&2
+            exit 1
+          fi
+          completed_at=$(jq -r '.updated_at' <<< "$run_json")
+          completed_epoch=$(date -u -d "$completed_at" +%s)
+          now_epoch=$(date -u +%s)
+          if (( completed_epoch > now_epoch || now_epoch - completed_epoch > 86400 )); then
+            echo 'The verified backup must have completed within the last 24 hours.' >&2
+            exit 1
+          fi
+          artifacts_json=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${BACKUP_REFERENCE}/artifacts?per_page=100")
+          if ! jq -e '.artifacts | any((.name | startswith("slink-encrypted-backup-")) and (.expired == false) and (.size_in_bytes > 0))' <<< "$artifacts_json" > /dev/null; then
+            echo 'The backup run has no encrypted backup artifact.' >&2
+            exit 1
+          fi
+          echo "Verified backup run ${BACKUP_REFERENCE}, completed ${completed_at}." >> "$GITHUB_STEP_SUMMARY"
       - name: Check out migration source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Node.js and pnpm

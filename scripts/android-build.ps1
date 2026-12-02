@@ -1,4 +1,4 @@
-param([string]$Destination = '', [string]$AppOrigin = 'https://slink-xny3.onrender.com')
+param([string]$Destination = '', [string]$AppOrigin = 'https://slink.com.vn')
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 if (-not $Destination) { $Destination = Join-Path $projectRoot 'dist/Slink-0.3.5-preview.apk' }

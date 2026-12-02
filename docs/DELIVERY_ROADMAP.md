@@ -1,5 +1,94 @@
 # Slink — Delivery roadmap and evidence ledger
 
+## 2026-12-01 · Xây dựng lại Trang Quản trị Nội bộ chuẩn Enterprise SaaS & Triển khai Bảo mật Khóa cứng (Đợt 1 + Đợt 2)
+
+- **Kiểm tra chéo 2 đặc tả & Vận hành trên PostgreSQL 18 cục bộ thật:**
+  - Hoàn thiện 100% các thẻ cấu hình động trong tab `Cấu hình` (`ai-voice`, `ai-invoice`, `ai-order`, `referral`, `identity` đầy đủ trường Bộ Công Thương, `banner` hẹn giờ `startsAt`/`endsAt`, `pricing` gồm `enforceAccountingExport`/`enforceDeviceSyncLimit`/`maxFreeDevices`/`maxProDevices`/`aiAnomalyCostVnd`), chạy lại `SLINK_ADMIN_BROWSER_TEST=true` trên `security-hardening-v2`, `platform-admin`, `platform-admin-completion` đạt **5/5 PASS**.
+  - Chuyển máy chủ cục bộ (`http://127.0.0.1:3000`) nối trực tiếp database PostgreSQL 18 thật (`slink`, `127.0.0.1:5433`), tạo backup mã hóa trước nâng cấp, chạy đủ 27 migration tới `20261201160000_security_hardening_totp_killswitch.sql`, kiểm tra quyền `slink_migrator`/`slink_app` đạt 100%, và bootstrap Super Admin `huynhbao2024.bm@gmail.com` với mật khẩu 64 ký tự.
+  - Đối chiếu bản Render công khai hiện tại (`https://slink-xny3.onrender.com`): `/api/ready` trả `200 ready` nhưng vẫn đang chạy commit `64fc74b` (`origin/main`), chưa có cụm `/quan-tri-noi-bo`, `/api/platform-public`, hay bảo mật Đợt 1–2.
+
+- **Trang Quản trị Nội bộ `/quan-tri-noi-bo` (Enterprise SaaS Ops Console):**
+  - Dựng lại toàn bộ `admin/` (`login.html`, `login.js`, `admin.html`, `admin.css`, `admin-api.js`, `admin-charts.js`, `admin-views.js`, `admin.js`) với **0 CDN ngoài**, tuân thủ chặt Helmet CSP (không script/event inline), tông Calm Emerald + sidebar thu gọn 7 nhóm phân hệ, thanh tab cuộn ngang tương thích màn hình `390×844` và `1440×900`, KPI Strip, biểu đồ xu hướng 14 ngày & cơ cấu gói thuần SVG, slide-over Detail Drawer, JSON diff viewer cho Audit Trail, và trung tâm Bảo mật & Kill-Switch.
+- **Khóa cứng Xác thực & Chống lạm dụng (Đợt 1 + Đợt 2):**
+  - **Admin Gate & TOTP 2FA:** Cổng đăng nhập riêng (`/quan-tri-noi-bo/dang-nhap`), cookie riêng `slink_admin_session` + `slink_admin_csrf` (`SameSite=Strict`, idle timeout), TOTP RFC 6238 (AES-256-GCM + QR SVG nội bộ, chống replay qua `totp_last_step`), tự động khóa Email OTP khi admin đã bật TOTP (`403 totp_required`).
+  - **Super Admin Recovery & Token Version:** Chặn "Quên mật khẩu" web cho Super Admin (`platform_is_super_admin`), cung cấp `--generate-password` & `--reset-super-password` trên CLI bootstrap; bổ sung `users.token_version` & `sessions.token_version` tự tăng khi đổi/đặt lại mật khẩu, khóa user hoặc thu hồi mọi phiên.
+  - **Anti-Mass-Assignment & Validation:** Cài `zod@4.6.7`, chuẩn hóa `.strict()` schemas cho auth, admin writes, subscription checkouts/cancel và 3 AI endpoints; kiểm tra magic bytes nhị phân JPEG/PNG/WebP trên upload AI; tách `systemInstruction` + `responseSchema` cho Gemini (`parse-order`, `parse-invoice`, `parse-channel-order`).
+  - **DoS, AI Kill-Switch & Giám sát:** Semaphore giới hạn đồng thời `scrypt` (`MAX_CONCURRENT_SCRYPT = 3`), `sharp.concurrency(1)`, DB statement/query timeouts (`10s` / `15s`), **Global AI Kill-Switch** (`platform_ai_global_usage` + tự động tắt flag + hoàn quota `platform_ai_release` khi Gemini lỗi 5xx/429 + API `ai-killswitch/reset`), Cloudflare Origin Secret (`SLINK_ORIGIN_SECRET` qua `timingSafeEqual`, miễn trừ `/health`, `/api/health`, `/api/ready`), Strict CORS theo `PUBLIC_ORIGIN`, logger redact headers/PII/TOTP, cảnh báo Telegram (`5xx` spike, lỗi đăng nhập quản trị, kill-switch), và bước backup R2 off-site tùy chọn trong `production-backup.yml`.
+- **Bằng chứng xác minh cục bộ (sau lần sửa mã cuối cùng):**
+  - `npm test`: **145/145 PASS** (0 fail, 0 skipped).
+  - `SLINK_ADMIN_BROWSER_TEST=true` trên 7 suite (`security-hardening-v2.test.js`, `platform-admin.test.js`, `platform-admin-completion.test.js`, `platform-subscriptions.test.js`, `platform-referral-entitlement.test.js`, `platform-privacy.test.js`, `platform-ai-samples.test.js`): **10/10 PASS** (Playwright desktop `1440×900` & mobile `390×844` không tràn ngang, 0 lỗi trang/console).
+  - `node e2e/commercial-responsive.js`: **PASS** (`390×844` & `1440×900`).
+  - `scripts/postgres-native-acceptance.ps1 -IncludeBackupRestore -LocalStateRoot D:\Slink`: **PASS** trên PostgreSQL 18 (migration `20261201160000_security_hardening_totp_killswitch.sql`, quyền `slink_migrator`/`slink_app`, sao lưu mã hóa và khôi phục đối chiếu từng dòng **77/77 bảng public**).
+  - `corepack pnpm audit --prod`: **0 high / 0 critical**; `git diff --check`: sạch.
+  - Toàn bộ thay đổi chỉ commit cục bộ trên nhánh `codex/production-release-gate-20261129`, chưa push/merge/deploy.
+
+## 2026-12-01 · Hoàn thiện toàn bộ phần còn lại của Đặc tả Quản trị & Kho mẫu AI
+
+- **Kho mẫu AI (`/mau-cai-thien-ai` & `/quan-tri-noi-bo`):** Đã kiểm chứng nộp/duyệt/rút/xuất JSONL 12 mẫu mỗi phần, tự xóa chọn ảnh xấu ngay khi chọn nhầm tệp không phải ảnh (`admin/ai-samples.js`), chặn rút mẫu nếu không còn quyền chủ sở hữu và bỏ qua mẫu rút giữa các phần xuất phân trang.
+- **RAM Config Cache & Xóa Cache:** `readPublicConfig` dùng RAM cache 15 giây theo `pool` + `scope`, tự xóa khi Super Admin lưu `settings`, và bổ sung nút **Xóa Cache** (`POST /api/platform/cache/clear`, Super Admin + OTP + `XAC NHAN` + nhật ký).
+- **Cảnh báo AI bất thường & Reset Demo 1-chạm:** Tab `Lượt AI` đánh dấu `is_anomalous` và tô đỏ (`Bất thường`) khi vượt ngưỡng lượt/chi phí ngày. Thêm cờ `stores.is_demo_sandbox` được trigger bảo vệ không cho `slink_app` sửa, cùng nút `Reset Demo` (`stores/:id/demo-reset`, Ops & Super Admin) chỉ dọn dữ liệu phát sinh trên cửa hàng demo sandbox mà giữ nguyên tuyệt đối cửa hàng thật.
+- **Thực thi xóa PII & Hạ bậc mềm theo thiết bị:** Thêm `privacy-requests/:id/execute-erasure` (Super Admin, từ trạng thái `approved` sang `fulfilled`) ẩn danh thông tin cá nhân trên `users`, `customers`, `suppliers`, `stores`, thu hồi phiên/mời/AI sample mà giữ nguyên `orders`, `payments`, `cash_movements` phục vụ sổ kế toán. Thêm `platform_store_devices` và `platform_record_store_device` giới hạn thiết bị đồng bộ sau khi hết gói Pro/Trial, đồng thời giữ dung sai cho chứng từ ngoại tuyến phát sinh trước thời điểm hết hạn.
+- **Tự động áp dụng ưu đãi giới thiệu payOS, hủy checkout & chống trùng thiết bị (`same_device`):** `platform_referral_progress()` phát hiện trùng `device_id` giữa hai cửa hàng; `platform_subscription_owner` tự tính giảm giá theo `platform_referral_rewards`, cho phép hủy checkout đang chờ (`POST /api/stores/:storeId/subscription-checkout/cancel`), và chỉ trừ `months_left` khi `platform_subscription_receive` đối soát thanh toán `paid`.
+- **Bằng chứng xác minh cục bộ:**
+  - `npm test`: **144/144 pass** (0 fail) trên toàn bộ suite máy chủ (`server/test/platform-admin-completion.test.js`, `server/test/platform-ai-samples.test.js` cùng toàn bộ test hiện hành).
+  - `scripts/postgres-native-acceptance.ps1 -IncludeBackupRestore -LocalStateRoot D:\Slink`: **PASS** trên PostgreSQL 18 (chạy toàn bộ migration tới `20261201150000_platform_admin_completion.sql`, kiểm tra quyền `slink_migrator`/`slink_app`, sao lưu mã hóa, khôi phục vào DB rỗng và đối chiếu **76/76 bảng public từng dòng**).
+  - Playwright Chromium (`390x844` mobile & `1440x900` desktop): `SLINK_ADMIN_BROWSER_TEST=true` trên `platform-admin-completion.test.js` (3/3) & `platform-admin.test.js` và `node e2e/commercial-responsive.js` **PASS** (0 overflow, 0 console/page/5xx error).
+  - Toàn bộ thay đổi đang giữ trên nhánh cục bộ `codex/production-release-gate-20261129`, chưa push/merge/deploy lên production.
+
+## 2026-11-30 · Nguồn giới thiệu và giới hạn xuất sổ kế toán
+
+- Chủ cửa hàng đã xác minh có thể lấy liên kết giới thiệu. Khi người nhận tạo cửa hàng bằng email hoặc Google, nguồn được lưu cùng giao dịch tạo cửa hàng. Mã sai để người dùng sửa hoặc bỏ trống và thử lại. Các lượt ghi tay vẫn có nguồn riêng trong trang quản trị. Kiểm thử API cục bộ kiểm tra mã ổn định, quyền chủ, cách xử lý mã sai và nguồn từ cả hai cách đăng ký.
+- Super Admin có thể giới hạn mẫu sổ kế toán Excel theo thời gian thử hoặc gói Pro. Công tắc mặc định tắt. Kiểm thử xác nhận cửa hàng hết hạn vẫn xuất CSV, cửa hàng đang thử hoặc có Pro tiếp tục tải Excel. Còn thiếu giới hạn đồng bộ theo thiết bị.
+- Bộ máy chủ 139/139 đạt. Trình duyệt 390×844 mở đúng biểu mẫu đăng ký với mã giới thiệu điền sẵn. PostgreSQL 18 cục bộ áp dụng migration và diễn tập khôi phục, đối chiếu từng dòng của 74 bảng trong database thử. Giữ trạng thái chờ duyệt trước khi đẩy lên GitHub. Còn thiếu reset demo, kho mẫu AI có đồng ý, quy trình thực hiện xóa dữ liệu và ưu đãi giới thiệu trên kênh thu tự động.
+
+## 2026-11-30 · Hoàn tiền, yêu cầu dữ liệu và trình soạn chính sách
+
+- Đã thêm sổ ghi khoản hoàn có đối chiếu, luồng trả khoản thừa/thiếu payOS và báo cáo tiền gói sau hoàn. Kiểm thử cục bộ xác nhận số tiền không vượt hạn mức, cùng mã không ghi lặp và chỉ đảo hạn gói trong trường hợp hoàn đủ có cùng mốc hạn. Báo cáo CSV giữ dòng tiền hoàn và loại giao dịch.
+- Có yêu cầu dữ liệu theo tài khoản và cửa hàng, chặn truy cập chéo và Ops, kiểm tra quyền khi duyệt, lưu nhật ký và mã hồ sơ. Hồ sơ tài khoản tải riêng theo yêu cầu truy cập đã duyệt. Việc thực hiện xóa dữ liệu cần luồng xử lý theo phạm vi lưu giữ và nhà cung cấp, không tự xóa chỉ vì duyệt hồ sơ.
+- Chính sách nhận Markdown giới hạn, không cho HTML thô hoặc ảnh qua Markdown. Hộp thoại ứng dụng đọc bản công bố qua cùng đường dẫn máy chủ khi có mạng. Kiểm thử cục bộ xác nhận định dạng và bộ lọc liên kết.
+- Bộ kiểm thử máy chủ 138/138 đạt trong đợt. Bài tích hợp và trình duyệt thử lại thành công sau khi bổ sung tải hồ sơ tài khoản. PostgreSQL 18 local diễn tập và đối chiếu 73 bảng dữ liệu thử.
+- Các mục kế tiếp vẫn là reset demo cô lập, hạ cấp ngoài AI, ghi nguồn giới thiệu lúc đăng ký và kho mẫu huấn luyện có đồng ý từ cửa hàng. Chưa gửi lên GitHub hoặc kích hoạt trên Render.
+
+## 2026-11-30 · Hoàn thiện quản trị và thu tiền gói
+
+- Nối quyền cấp/đổi/thu hồi Super Admin từ danh sách email được phê duyệt. Tài khoản nhận quyền phải hoạt động và xác minh email. Thao tác vô hiệu OTP quản trị cũ, ghi lý do và trạng thái trước/sau.
+- Tách kênh payOS cho phí sử dụng Slink. Có lưu yêu cầu trước khi tạo liên kết, phục hồi theo mã khi rớt phản hồi, xác thực webhook, đối soát đủ/thiếu/thừa và chống ghi nhận lặp. Có mục Đối soát payOS trong quản trị. Tạo liên kết mặc định tắt. Chưa sử dụng credential hay giao dịch thật.
+- Kiểm thử API và trình duyệt cục bộ đã chạy, gồm mã OTP, nâng vai trò, quyền chéo cửa hàng, mất phản hồi, nhận từng phần và nhận thừa. Diễn tập PostgreSQL 18 khôi phục 71 bảng dữ liệu thử, gồm schema thanh toán mới. Bộ máy chủ trong đợt đạt 137/137; các sửa cuối của luồng yêu cầu thanh toán được xác minh lại bằng bài tích hợp riêng. Toàn bộ thay đổi vẫn ở máy.
+- Còn phải tiếp tục hoàn thiện xử lý hoàn/gia hạn, hạ cấp ngoài AI, demo có reset, xử lý quyền dữ liệu, nguồn giới thiệu ban đầu, trình soạn chính sách và quản lý mẫu AI có đồng ý. Báo cáo duyệt trước khi push chỉ lập khi nghiệm thu hết phần được yêu cầu; không coi mốc này là hoàn thành toàn bộ.
+
+## 2026-11-30 · Quyết định và thứ tự chuẩn bị production
+
+- Kết luận hiện tại: demo có kiểm soát, chưa mở bán công khai. Kế hoạch từ chốt môi trường thử đến pilot và mở bán, cùng bảng nghiệp vụ và các cổng còn thiếu, nằm trong [Đánh giá production ngày 30/11](PRODUCTION_ASSESSMENT_20261130.md). Các mục lịch sử bên dưới giữ mốc kiểm tra theo ngày.
+- GitHub main và Render đang ở `64fc74b`. Render Auto-Deploy tắt và `/api/ready` trả 200. GitHub main có hai kiểm tra bắt buộc. Backup [46332815156](https://github.com/huynhbao2024bm-a11y/Slink/actions/runs/46332815156) thành công, chưa diễn tập khôi phục chính archive production này.
+- Commit quản trị cục bộ `25708d7` đạt 134/134 kiểm thử máy chủ và E2E theo phạm vi đã ghi. PostgreSQL 18 thử khôi phục 69 bảng. Mục đích kế tiếp là có staging tương đương production, khôi phục backup thật trong vùng cô lập và khóa trình tự phát hành. Sau đó nghiệm thu kho, thu chi và đồng bộ hai máy trước khi pilot.
+- Giữ tài khoản Super Admin đã chốt trong cấu hình triển khai, không đưa email hoặc khóa bí mật vào hồ sơ công khai. Nhánh pháp lý local `ca35c7d` là bản dự thảo, chờ hoàn thiện chủ thể, dữ liệu và quy trình xử lý.
+
+## 2026-11-30 · Quản trị theo đặc tả hai cấp
+
+- Máy chủ có Super Admin và Ops, email Super Admin phải có trong danh sách triển khai. OTP chỉ cấp cho phiên đang đăng nhập. Thao tác nhạy cảm nhập mã xác nhận. Phân quyền, chống gửi trùng và nhật ký trước/sau được kiểm tra tại máy chủ và PostgreSQL.
+- Đã nối cấu hình công khai, dẫn trang chính sách, banner hẹn giờ, bảo trì, AI, giá và hạn mức, quản lý cửa hàng, ghi tiền gói thủ công và giới thiệu có đối soát. Trang số liệu đọc dữ liệu nghiệp vụ thật từ cùng cơ sở dữ liệu. Xem [bảng đối chiếu phạm vi](PLATFORM_ADMIN.md).
+- Đã thử trình duyệt 390×844/1440×900. PostgreSQL 18 local chạy nghiệp vụ với quyền thử, diễn tập sao lưu/khôi phục và đối chiếu 69 bảng từ dữ liệu thử. Không yêu cầu thiết bị vật lý trong đợt này.
+- Chưa phát hành mã, chưa kích hoạt email quản trị trên production và chưa nghiệm thu gửi OTP thật. Việc cần bổ sung gồm webhook payOS dành riêng cho tiền gói, xử lý demo/xóa dữ liệu, thu thập dữ liệu huấn luyện có đồng ý và các giới hạn hạ cấp ngoài AI. Không coi các cổng này đã đạt chỉ vì có phần quản trị.
+
+## 2026-11-30 · Diễn tập PostgreSQL và khôi phục độc lập
+
+- **Evidence passed, phạm vi dữ liệu thử:** chạy `scripts/postgres-native-acceptance.ps1 -IncludeBackupRestore -LocalStateRoot D:\Slink` bằng mã nhánh phát hành, PostgreSQL 18 tại máy và hai database tạm riêng. Toàn bộ migration và kiểm tra quyền đạt; đăng ký, nhập hàng, bán/hoàn, công nợ khách/nhà cung cấp, chốt ca, kiểm kê, CSV, gửi lại, bán đồng thời và cô lập hai cửa hàng đạt.
+- Tạo bản sao mã hóa, kiểm tra rồi khôi phục vào database rỗng: đối chiếu **61 bảng public từng dòng**, sequence, sổ nghiệp vụ và nhật ký đạt. Database khôi phục qua readiness, đăng nhập tài khoản thử và đọc danh mục bằng vai trò ứng dụng. Database tạm và archive thử đã được dọn; không ghi vào database cửa hàng thật. Log ở `D:\Slink\.local-data\release-native-restore-20261130.log`.
+- Sửa công cụ nghiệm thu để dùng cấu hình local được bảo vệ từ workspace chính khi chạy mã trong worktree sạch; log PostgreSQL nằm ngoài thư mục dữ liệu; bước so sánh giữ đúng kết nối nguồn thay vì dùng nhầm kết nối đích.
+- **Chưa đóng cổng khôi phục production:** kết quả trên chứng minh cơ chế với chứng từ tổng hợp, chưa chứng minh phục hồi archive Supabase thật. Thiết bị Android/iOS thật, đồng bộ hai thiết bị và thử sự cố ngoài môi trường local vẫn cần bằng chứng riêng.
+- Đọc lại Render ngày 30/11 xác nhận tự triển khai vẫn `off`, health check `/api/ready`. Workflow phát hành chưa được đẩy/chạy; thiếu `RENDER_API_KEY` trong GitHub environment `production` để hoàn thành triển khai tự động đã kiểm soát.
+- **Trình duyệt:** `node e2e/commercial-responsive.js` đạt trên 390×844 và 1440×900, không tràn ngang, không lỗi console/page/HTTP 5xx trong bộ luồng đã chạy. Dữ liệu thử PGlite riêng; không thay thế nghiệm thu điện thoại vật lý. Log `D:\Slink\.local-data\release-ui-20261130.log`.
+
+## 2026-11-29 · Khóa thứ tự phát hành và các cổng production còn mở
+
+- **Mục đích:** ngăn mã ứng dụng lên Render trước schema như sự cố 28/11. Đã xác minh qua Render connector rằng dịch vụ `Slink` thực tế từng để `autoDeployTrigger: commit` và không có health check, dù `render.yaml` ghi `off` và `/api/ready`. Ngày 29/11 đã chỉnh trực tiếp dịch vụ thành `off` và `/api/ready`; đọc lại connector xác nhận cả hai giá trị. Người dùng cho biết dịch vụ được gọi mỗi 5 phút để luôn thức; cơ chế đó không thay thế health check, quy trình phát hành hay diễn tập khôi phục.
+- **Phạm vi mã đang chuẩn bị:** workflow phát hành thủ công trên `main` phải qua kiểm thử API/container → sao lưu mã hóa và tải artifact → migration và kiểm tra quyền → triển khai đúng commit → chờ Render live và `/api/ready`. Workflow migration riêng không còn chấp nhận chuỗi tham chiếu tùy ý: yêu cầu run sao lưu thành công, có artifact và hoàn tất trong 24 giờ. Mã workflow mới chỉ nằm trên nhánh làm việc, chưa ở `main`, chưa có lần chạy production; cần secret `RENDER_API_KEY` trong GitHub Environment `production` trước khi dùng workflow phát hành một lần.
+- **Khôi phục dữ liệu:** có bài diễn tập bằng cơ sở PostgreSQL độc lập và chứng từ tổng hợp trong `scripts/postgres-backup-restore-acceptance.js`, nhưng **chưa chứng minh khôi phục bản sao của Supabase production vào một cơ sở độc lập** rồi đối chiếu bảng, chuỗi, chứng từ và đăng nhập chỉ đọc. Đây là cổng bắt buộc trước khi nhận khách hàng thật; tuyệt đối không thử restore trên database đang phục vụ.
+- **Luồng tương đương production:** cần chạy một bộ nghiệp vụ có dữ liệu thử riêng trên PostgreSQL tương đương production: tạo cửa hàng → nhập hàng → bán/thanh toán → tồn/công nợ/quỹ/báo cáo → trả hàng/hoàn → đồng bộ giữa hai thiết bị, gồm mất mạng, gửi lại, xung đột và quyền các vai trò. Ghi số trước/sau và log lỗi. Kiểm thử PGlite, CI hoặc `/api/ready` riêng lẻ chưa đóng cổng này.
+- **Thiết bị và bảo mật:** cần nghiệm thu Android 10+ và iOS trên thiết bị thật cho cài đặt, cập nhật, bán/nhập/thu chi, ngoại tuyến và khôi phục phiên; rà soát quyền theo vai trò/cửa hàng, dữ liệu cục bộ khi đăng xuất, quản lý bí mật, nhật ký sự cố và quy trình đáp ứng. Chỉ đánh dấu đạt khi có bằng chứng runtime và người kiểm tra, không dựa trên build hoặc mã có sẵn.
+- **Kiểm tra cục bộ:** `pnpm test` đạt 133/133; hai workflow mới/sửa parse YAML và 13 bước shell kiểm tra cú pháp đạt; `git diff --check` đạt. Đối chiếu run backup có thật `46145631218` với GitHub API: workflow đúng, kết luận success, còn artifact mã hóa. Không chạy workflow phát hành trên GitHub trong đợt này.
+- **Trạng thái:** cấu hình Render đã sửa và đọc lại; `GET https://slink-xny3.onrender.com/api/ready` trả `status: ready` sau khi đổi cấu hình. Các workflow mới cần vào `main` và chạy thật trước khi có hiệu lực. Chưa chạy migration, restore production, deploy mới hoặc thao tác vào dữ liệu cửa hàng trong đợt này. Các cổng khôi phục, nghiệp vụ, thiết bị và bảo mật vẫn mở.
+
 ## 2026-11-28 · Tối ưu mở ứng dụng, bộ nhớ đệm và truy cập Supabase
 
 - Mục tiêu là giảm chờ khi mở app/web, giảm số lượt đọc nền và giữ tính đúng của đồng bộ. Phạm vi gồm phông chữ đóng gói cùng ứng dụng, đường đọc cache online, tái sử dụng cache chuẩn bị trong 5 phút khi còn hợp lệ, tải lại POS khi giá/tồn thay đổi và gộp thiết lập ngữ cảnh giao dịch máy chủ.
@@ -373,7 +462,7 @@ This is the work order for continuing Slink. At each step, finish the work possi
 
 **Required cadence:** inspect current runtime and records before business-data work; choose the highest-priority open item; preserve user-approved design; implement server-side validation and transactional writes for business changes; use existing project policy for checks; update roadmap status and evidence immediately; carry exact external dependencies forward. If only static checks were possible, label them static and leave the relevant gate open.
 
-## Current next action
+## Historical next actions — snapshot 2026-10-15
 
 **Item 1 remains in progress.** The server supports product CSV import and customer/supplier opening balances; disposable PGlite acceptance covered VND/inventory precision, idempotency, validation, rollback, permission checks and ledger writes. Static review found and closed gaps around required sale price, conflict diagnostics, full-batch preview, stale file reads, and accurate physical CSV source lines (including blank lines and quoted multiline fields). A concurrent unique conflict is now re-read within the authenticated store scope so the operator receives the conflicting row when available. These latest changes have not been runtime-verified. The transfer of 25 tables and 146 rows from a copied PGlite snapshot into native PostgreSQL is a local store-migration result, not acceptance of the CSV onboarding screen. Browser file selection, preview-to-submit behavior, native CSV import, and a representative store setup remain open.
 

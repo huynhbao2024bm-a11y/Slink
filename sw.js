@@ -23,7 +23,7 @@ self.addEventListener('fetch', function (event) {
     }).catch(async function () { return await caches.match(event.request) || new Response('', { status: 503 }); }));
     return;
   }
-  if (event.request.method !== 'GET' || requestUrl.origin !== self.location.origin || requestUrl.pathname.startsWith('/api/') || requestUrl.pathname.startsWith('/download/') || requestUrl.pathname.startsWith('/legal/') || requestUrl.pathname === '/verify' || requestUrl.pathname === '/robots.txt' || requestUrl.pathname === '/sitemap.xml' || /^\/google[A-Za-z0-9_-]{8,64}\.html$/i.test(requestUrl.pathname) || requestUrl.searchParams.has('token')) return;
+  if (event.request.method !== 'GET' || requestUrl.origin !== self.location.origin || requestUrl.pathname.startsWith('/api/') || requestUrl.pathname === '/yeu-cau-du-lieu' || requestUrl.pathname.startsWith('/yeu-cau-du-lieu/') || requestUrl.pathname === '/goi-slink' || requestUrl.pathname.startsWith('/goi-slink/') || requestUrl.pathname === '/quan-tri-noi-bo' || requestUrl.pathname.startsWith('/quan-tri-noi-bo/') || requestUrl.pathname.startsWith('/download/') || requestUrl.pathname.startsWith('/legal/') || requestUrl.pathname === '/verify' || requestUrl.pathname === '/robots.txt' || requestUrl.pathname === '/sitemap.xml' || /^\/google[A-Za-z0-9_-]{8,64}\.html$/i.test(requestUrl.pathname) || requestUrl.searchParams.has('token')) return;
   if (event.request.mode === 'navigate' && requestUrl.origin === self.location.origin) {
     event.respondWith(fetch(event.request).then(function (response) {
       if (response && response.ok) {

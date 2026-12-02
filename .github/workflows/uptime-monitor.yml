@@ -23,7 +23,7 @@ jobs:
         env:
           TARGET_URL: ${{ vars.SLINK_PRODUCTION_URL }}
         run: |
-          BASE="${TARGET_URL:-https://slink-xny3.onrender.com}"
+          BASE="${TARGET_URL:-https://slink.com.vn}"
           ENDPOINT="${BASE%/}/api/ready"
           START_MS=$(date +%s%3N)
           HTTP_CODE=$(curl -sS -o /tmp/ready.json -w '%{http_code}' --max-time 20 "$ENDPOINT" || echo "000")

@@ -6,6 +6,42 @@
   let landingIndustry = 'fashion';
   let landingStageView = 'pos';
   let quickStoreName = '';
+  let platformPublic = null;
+
+  function publicFooter() {
+    if (!platformPublic) return '';
+    const { identity = {}, documents = [], pricing } = platformPublic;
+    const detail = [identity.legalName, identity.registrationNumber ? 'Mã đăng ký: ' + identity.registrationNumber : '', identity.issuedOn,
+      identity.issuedBy, identity.address, identity.phone, identity.email].filter(Boolean).map(esc).join(' · ');
+    const links = [
+      [identity.fanpage,'Fanpage'], [identity.zalo,'Zalo'], [identity.ministryUrl,'Xác thực thông báo Bộ Công Thương'],
+      ...(documents.includes('payment-policy') ? [['/legal/payment-policy','Thanh toán và hoàn tiền']] : []),
+      ...(documents.includes('service-policy') ? [['/legal/service-policy','Chính sách cung cấp dịch vụ']] : []),
+    ].filter(([href]) => href).map(([href,label]) => `<a href="${esc(href)}">${esc(label)}</a>`).join(' · ');
+    const plans = pricing?.plans?.map(plan => `<li>${esc(plan.months)} tháng · ${esc(Number(plan.promoVnd ?? plan.priceVnd).toLocaleString('vi-VN') + ' đ')}${plan.description ? ' · ' + esc(plan.description) : ''}</li>`).join('') || '';
+    return `<div class="platform-public-footer">${detail ? '<p>' + detail + '</p>' : ''}${links ? '<p>' + links + '</p>' : ''}
+      ${identity.ministryUrl && identity.ministryImage?.startsWith('data:image/png;base64,') ? `<a href="${esc(identity.ministryUrl)}"><img width="140" alt="Xác thực thông báo Bộ Công Thương" src="${esc(identity.ministryImage)}"></a>` : ''}
+      ${plans ? '<details><summary>Giá gói Pro</summary><ul class="platform-plan-list">' + plans + '</ul></details>' : ''}</div>`;
+  }
+
+  async function loadPlatformPublic() {
+    try {
+      const response = await fetch('/api/platform-public', { cache: 'no-store' });
+      if (!response.ok) return;
+      platformPublic = await response.json();
+      const notice = document.getElementById('platform-notice');
+      const maintenance = platformPublic.maintenance;
+      if (notice) {
+        notice.textContent = maintenance?.enabled ? maintenance.message || 'Slink đang bảo trì.' : platformPublic.banner || '';
+        notice.hidden = !notice.textContent;
+      }
+      const footer = document.getElementById('platform-public-footer');
+      if (footer) footer.innerHTML = publicFooter();
+    } catch { /* Keep checkout, login and the offline shell available when disconnected. */ }
+  }
+  document.addEventListener('DOMContentLoaded', loadPlatformPublic, { once: true });
+  window.addEventListener('online', loadPlatformPublic);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadPlatformPublic(); });
 
   S.fn.isAndroidApp = function isAndroidApp() {
     const params = new URLSearchParams(window.location.search);
@@ -466,6 +502,7 @@
               </div>
             </div>
           </div>
+          <div id='platform-public-footer'>${publicFooter()}</div>
           <div class='lp-footer-bottom'>
             <span>© Slink · Quản lý bán hàng số nguyên VND &amp; tồn kho thời gian thực</span>
             <span>Không chèn dữ liệu mẫu vào cửa hàng thật</span>
