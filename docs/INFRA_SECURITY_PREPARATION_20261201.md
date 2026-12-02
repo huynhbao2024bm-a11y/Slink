@@ -38,16 +38,21 @@ Khi đăng ký xong tên miền `.com.vn` (ví dụ `slink.com.vn`), cần xử 
   2. **Nếu mở port `443` qua Nginx/Caddy:** Bắt buộc giới hạn Firewall Oracle Security List/UFW chỉ nhận dải IP của Cloudflare + chèn Header bí mật `X-SLINK-Origin-Secret` từ Cloudflare Transform Rule (miễn trừ nội bộ `127.0.0.1` cho `GET /api/health` và `GET /api/ready`).
 - Trên máy chủ Node/Fastify: bật `trustProxy` đúng phạm vi (chỉ tin Cloudflare / Nginx loopback, không tin bừa `X-Forwarded-For` giả từ bên ngoài để bảo vệ `rateLimit` và log IP).
 
-### 2.3. Lộ trình chuyển đổi 0 gián đoạn (Blue-Green Cutover)
-1. **Chuẩn bị trước trên Oracle VM (chưa trỏ domain chính):**
-   - Cài Node.js `24.22.0` (theo `.nvmrc`), `pnpm 11.25.0`, dịch vụ `systemd` cho Slink, kiểm tra backup/restore PostgreSQL trên môi trường tạm.
-   - Chạy thử trên domain phụ (ví dụ `oracle-stage.slink.com.vn`), nghiệm thu `/api/ready`, luồng POS, ảnh, AI, payOS sandbox, Android test APK.
-2. **Quyết định điểm đặt Database:**
-   - *Phương án ít rủi ro nhất khi chuyển máy:* Bước 1 giữ **Supabase PostgreSQL** làm DB chung để **không phải cắt ghi (write freeze)** trong lúc đổi compute từ Render sang Oracle.
-   - *Phương án tự chủ toàn bộ chi phí 0đ sau đó:* Khi ổn định, diễn tập dump mã hóa + restore sang PostgreSQL 18 trên Oracle (với 2 vai trò `slink_migrator` / `slink_app` và backup AES-256 đẩy Cloudflare R2 hằng đêm) trong khung giờ thấp điểm 02:00 sáng (~5 phút bảo trì thông báo qua banner `platform_config.maintenance`).
-3. **Cutover & Rollback:**
-   - Giảm TTL DNS về `Auto/60s` trên Cloudflare → chuyển target sang Oracle Tunnel/IP → theo dõi `5xx` và `/api/ready`.
-   - Giữ dịch vụ Render ở trạng thái standby tối thiểu **7 ngày** (tắt auto-deploy) để đổi DNS về lại trong dưới 2 phút nếu phát sinh sự cố.
+### 2.3. Kiến trúc Tách biệt Tuyệt đối Production (Oracle) vs Staging/Đi thi (Render) — Đã chốt 2026-12-02
+
+1. **Tách tuyệt đối Cơ sở dữ liệu & Biến môi trường:**
+   - **Production (`https://slink.com.vn` trên Oracle Cloud VM):** Tự chạy **PostgreSQL 18 trực tiếp trên Oracle VM** (khởi tạo DB trắng sạch từ 50 migrations + bootstrap Super Admin `huynhbao2024.bm@gmail.com` với TOTP 2FA, tuyệt đối không chép dữ liệu demo/test). Dùng `SLINK_ADMIN_OTP_SECRET`, `SLINK_BACKUP_ENCRYPTION_KEY`, `payOS`, `Gemini` và R2 backup riêng.
+   - **Staging / Đi thi (`https://slink-xny3.onrender.com` trên Render):** Giữ nguyên **Supabase PostgreSQL hiện tại** làm DB riêng biệt hoàn toàn; dùng `PUBLIC_ORIGIN=https://slink-xny3.onrender.com` và bộ khóa riêng. Render **tuyệt đối không** dùng chung `DATABASE_URL` với Oracle Production.
+2. **Nhánh Git & Luồng phát hành:**
+   - Nhánh `staging` (hoặc `codex/production-release-gate-20261129`) triển khai lên **Render** để kiểm thử thực tế & duy trì bản đi thi.
+   - Nhánh `main` khóa cứng dành riêng cho **Oracle Production**; chỉ merge & deploy lên Oracle sau khi đã kiểm chứng trên Render.
+3. **Dự phòng & Sao lưu:**
+   - Oracle Production chạy backup mã hóa AES-256 hằng đêm đẩy lên Cloudflare R2.
+   - Cơ chế đồng bộ 1 chiều từ Oracle → Supabase dự phòng chỉ thực hiện có kiểm soát sau khi hoàn tất nhu cầu đi thi/demo trên Render để không làm mất dữ liệu thi.
+
+### 2.4. Trạng thái Cloudflare & Oracle Cloud (2026-12-02)
+- **Cloudflare:** Đã thêm `slink.com.vn` (Free), cấp NS `boyd.ns.cloudflare.com` / `zariyah.ns.cloudflare.com`, tạo Tunnel `slink-oracle-prod` (`0f56d4ab-00da-4e96-8bd8-2cbfb5d9e16f`) trỏ `slink.com.vn` & `www.slink.com.vn` → `http://127.0.0.1:3000`, bật **Always Use HTTPS**.
+- **Oracle Cloud (`ap-singapore-1`, `seread335`):** Đã tạo VCN `slink-vcn` (`public subnet-slink-vcn`), đang cấu hình OCI API Key để chạy script tự động thử tạo `VM.Standard.A1.Flex` (Always Free) mỗi 60 giây đến khi có slot trống.
 
 ---
 
