@@ -18,12 +18,14 @@
     errorBox.classList.add('hidden');
   }
 
-  // If already signed into admin session, go straight to console
-  api('/api/platform/session', { silentAuth: true })
-    .then(() => {
-      window.location.replace('/quan-tri-noi-bo');
-    })
-    .catch(() => {});
+  // Only probe /api/platform/session when an admin CSRF cookie is present to avoid 401 console noise
+  if (document.cookie && /(?:^|;\s*)slink_admin_csrf=/.test(document.cookie)) {
+    api('/api/platform/session', { silentAuth: true })
+      .then(() => {
+        window.location.replace('/quan-tri-noi-bo');
+      })
+      .catch(() => {});
+  }
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();

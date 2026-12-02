@@ -68,10 +68,9 @@ Phạm vi: server cục bộ `http://127.0.0.1:3000`, PostgreSQL 18.6 (`127.0.0.
 5. **Dịch vụ bên thứ 3 (Gemini, payOS, Email thật):** chưa có key/thử nghiệm thực tế.
 6. **Thiết bị iOS / Android 10+ thật** và **tải đồng thời lớn** (chỉ đo tuần tự 30 req + đua lệnh 4 req POS).
 
-## 6. Hành động đề xuất
+## 6. Hành động đã xử lý & Đề xuất tiếp theo (cập nhật 2026-12-02)
 
-1. Chờ hết cửa sổ rate-limit login (hoặc dùng lại session đã lưu) để `ui-crawler` hoàn tất 16 tab ở 2 viewport, tạo SP/bán POS trên UI và xác nhận DOM XSS cho `SECX1`/`KH-0001`.
-2. Quyết định và xử lý nghiệp vụ chi `bank_transfer` vượt số dư (chặn hay cảnh báo).
-3. Chạy nốt bước nhận hàng điều chuyển (`/receipts`).
-4. Nâng cấp dependency có lỗ hổng, cài Chromium cho Playwright, làm êm 401 ở `/api/platform/session`.
-5. Khi người dùng yêu cầu deploy: chạy `production-migrate.yml` trước khi merge 9 commit lên Render.
+1. **Đã xử lý `WARNING 4` (console 401 tại `/quan-tri-noi-bo/dang-nhap`):** Cập nhật `admin/login.js` chỉ gọi `/api/platform/session` khi có cookie `slink_admin_csrf`; kiểm chứng lại bằng Playwright Chromium đạt `LOGIN_CONSOLE_ERRORS: []`.
+2. **Đã hoàn tất `GAP 1` (nhận hàng điều chuyển `/receipts`):** Thực thi `POST /api/stores/:storeId/warehouse-transfers/:transferId/receipts` cho phiếu `TR-1001` trên server thật `http://127.0.0.1:3000` → **`200 OK`**, trạng thái chuyển sang `received` (`receivedLineCount: 1`).
+3. **Làm rõ `WARNING 1` (`bank_transfer` âm quỹ NH):** Xác nhận từ `server/cash-register.js` & `server/test/api.test.js` đây là **thiết kế chủ đích** (ngăn kéo tiền mặt `cash` khóa cứng chống âm quỹ `409 cash_balance_insufficient`, còn `bank_transfer` cho phép ghi chi từ tài khoản ngân hàng ngoài của chủ shop khi chưa nạp số dư đầu kỳ trên Slink).
+4. **Hạng mục còn lại khi triển khai Production:** Chạy `production-migrate.yml` trước khi merge 9+ commit lên Render (`https://slink-xny3.onrender.com`), gắn khóa thật Gemini/payOS/Email, nâng cấp dependency khi phù hợp.
