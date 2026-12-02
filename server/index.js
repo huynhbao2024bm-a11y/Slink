@@ -50,6 +50,7 @@ const { registerPrivacyRoutes } = require('./platform-privacy');
 const { registerAiSampleRoutes } = require('./platform-ai-samples');
 const { registerSubscriptionRoutes } = require('./platform-subscriptions');
 const { registerPlatformAdminRoutes } = require('./platform-admin');
+const { registerControlPlaneRoutes } = require('./control-plane');
 const { DOCUMENTS, readPublicConfig, publicBanner, renderPublishedPolicy } = require('./platform-config');
 const { createAnomalyTracker } = require('./security-alerts');
 const legalContent = require('../legal-content');
@@ -527,11 +528,14 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
   });
   for (const [key, title] of DOCUMENTS) {
     app.get('/legal/' + key, async (request, reply) => {
-      const config = await readPublicConfig(pool, key);
+      const config = await readPublicConfig(pool);
       const published = config[key];
-      if (!published && !['terms','privacy'].includes(key)) return reply.callNotFound();
       return reply.header('cache-control', 'no-cache').type('text/html; charset=utf-8').send(legalContent.renderStandaloneLegalPage(key, {
-        origin: resolvePublicOrigin(request, env), title, published, publishedMarkup: renderPublishedPolicy(published),
+        origin: resolvePublicOrigin(request, env),
+        title,
+        published,
+        publishedMarkup: renderPublishedPolicy(published),
+        identity: config.identity?.value || {},
       }));
     });
   }
@@ -572,6 +576,7 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
   if (pool) {
     registerAuthRoutes(app, { pool, env, firebaseVerifier });
     registerPlatformAdminRoutes(app, { pool, env, sendOtp: sendAdminOtp, anomalyTracker });
+    registerControlPlaneRoutes(app, { pool, env });
     registerPrivacyRoutes(app,{pool,env});
     registerAiSampleRoutes(app,{pool,env});
     registerSubscriptionRoutes(app, { pool, env, payos:subscriptionPayos });

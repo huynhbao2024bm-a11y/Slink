@@ -525,7 +525,7 @@
         <div class="row-actions">
           ${role === 'super' && !['fulfilled', 'declined'].includes(p.state) ? `
             <button type="button" class="btn btn-outline btn-sm" data-action="privacy-review" data-id="${escapeHtml(p.id)}" data-revision="${escapeHtml(p.revision)}">Cập nhật xử lý</button>
-            ${p.state === 'approved' && p.kind === 'erasure' ? `
+            ${p.state === 'approved' && ['erasure', 'erase-account', 'erase-store'].includes(p.kind) ? `
               <button type="button" class="btn btn-danger btn-sm" data-action="privacy-execute-erasure" data-id="${escapeHtml(p.id)}" data-revision="${escapeHtml(p.revision)}">Thực thi xóa dữ liệu</button>
             ` : ''}
           ` : ''}

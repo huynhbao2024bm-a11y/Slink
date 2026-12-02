@@ -205,7 +205,7 @@
     const act = d.actionItems || d.actions || {};
     const lowStockTotal = Number(act.lowStockCount || 0) + Number(act.outOfStockCount || 0);
     const pendingOrdersCount = act.pendingOrdersCount != null ? Number(act.pendingOrdersCount) : S.state.store.orders.filter(o => Number(o.due || 0) > 0).length;
-    const openShiftsCount = act.openShift ? 1 : Number(act.openCashShiftCount || 0);
+    const openShiftsCount = act.openShift ? (act.openShift.isOpen ? 1 : 0) : Number(act.openCashShiftCount || 0);
     const expiringBatchesCount = Number(act.expiringBatchesCount || 0);
     const actionItems = [
       { action: 'dashboard-open-low-stock', label: 'Hàng sắp hết / hết hàng', count: lowStockTotal, tone: lowStockTotal > 0 ? 'is-warn' : '' },

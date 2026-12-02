@@ -23,35 +23,35 @@
 
       <nav class="sidebar-nav" id="sidebar-nav">
         <div class="nav-group">
-          <span class="nav-group-label">Điều hành</span>
+          <span class="nav-group-label">Kinh doanh</span>
           <button type="button" class="nav-item active" data-tab="overview">Tổng quan</button>
           <button type="button" class="nav-item" data-tab="traction">Tăng trưởng</button>
-        </div>
-        <div class="nav-group">
-          <span class="nav-group-label">Khách hàng</span>
-          <button type="button" class="nav-item" data-tab="stores">Cửa hàng</button>
-          <button type="button" class="nav-item" data-tab="users" data-super-only="true">Người dùng</button>
-        </div>
-        <div class="nav-group">
-          <span class="nav-group-label">Tài chính &amp; Gói</span>
+          <button type="button" class="nav-item" data-tab="stores">Cửa hàng CRM</button>
           <button type="button" class="nav-item" data-tab="payments">Thanh toán</button>
+          <button type="button" class="nav-item" data-tab="vietqr-orders">Duyệt VietQR</button>
           <button type="button" class="nav-item" data-tab="subscription-checkouts">Đối soát payOS</button>
+          <button type="button" class="nav-item" data-tab="promos">Mã khuyến mãi</button>
           <button type="button" class="nav-item" data-tab="referrals">Giới thiệu</button>
         </div>
         <div class="nav-group">
-          <span class="nav-group-label">AI Operations</span>
-          <button type="button" class="nav-item" data-tab="ai-usage">Hạn mức &amp; AI</button>
+          <span class="nav-group-label">Sản phẩm &amp; AI</span>
+          <button type="button" class="nav-item" data-tab="feature-flags" data-super-only="true">Feature Flags 3 cấp</button>
+          <button type="button" class="nav-item" data-tab="ai-usage">AI Studio &amp; Hạn mức</button>
           <button type="button" class="nav-item" data-tab="ai-samples" data-super-only="true">Mẫu AI</button>
         </div>
         <div class="nav-group">
-          <span class="nav-group-label">Tuân thủ &amp; Hệ thống</span>
+          <span class="nav-group-label">Nội dung &amp; Thuế</span>
+          <button type="button" class="nav-item" data-tab="cms" data-super-only="true">CMS &amp; Hướng dẫn</button>
+          <button type="button" class="nav-item" data-tab="tax-compliance" data-super-only="true">Thuế suất &amp; HĐĐT</button>
           <button type="button" class="nav-item" data-tab="privacy-requests" data-super-only="true">Quyền riêng tư</button>
-          <button type="button" class="nav-item" data-tab="settings">Cấu hình</button>
         </div>
         <div class="nav-group">
-          <span class="nav-group-label">An toàn &amp; Kiểm toán</span>
+          <span class="nav-group-label">Hệ thống &amp; Bảo mật</span>
+          <button type="button" class="nav-item" data-tab="settings">Cấu hình động</button>
           <button type="button" class="nav-item" data-tab="security" data-super-only="true">Bảo mật &amp; Kill-Switch</button>
-          <button type="button" class="nav-item" data-tab="events">Nhật ký</button>
+          <button type="button" class="nav-item" data-tab="ops-inspector" data-super-only="true">Data &amp; Webhook</button>
+          <button type="button" class="nav-item" data-tab="events">Nhật ký &amp; Rollback</button>
+          <button type="button" class="nav-item" data-tab="users" data-super-only="true">Người dùng</button>
         </div>
       </nav>
 
@@ -68,8 +68,9 @@
         </div>
 
         <div class="topbar-controls">
+          <button id="cmdk-trigger" type="button" class="btn btn-outline btn-sm" title="Tìm nhanh toàn cục (Ctrl/Cmd + K)">Tìm nhanh <kbd>Ctrl+K</kbd></button>
           <form id="search-form" class="search-form">
-            <input id="search" type="search" placeholder="Tìm cửa hàng, email, mã giao dịch..." aria-label="Tìm kiếm">
+            <input id="search" type="search" placeholder="Lọc danh sách..." aria-label="Tìm kiếm">
             <button id="search-btn" type="submit" class="btn btn-outline btn-sm">Tìm</button>
           </form>
           <button id="refresh-btn" type="button" class="btn btn-ghost btn-sm">Làm mới</button>
@@ -185,9 +186,20 @@
     </form>
   </div>
 
+  <div id="cmdk-modal" class="cmdk-backdrop hidden" role="dialog" aria-modal="true" aria-label="Tìm nhanh Control Plane">
+    <div class="cmdk-panel">
+      <div class="cmdk-head">
+        <input id="cmdk-input" type="search" placeholder="Gõ tên cửa hàng, email, mã khuyến mãi hoặc chuyển phân hệ..." autocomplete="off" />
+        <button id="cmdk-close" type="button" class="icon-btn" aria-label="Đóng">&times;</button>
+      </div>
+      <div id="cmdk-results" class="cmdk-results"></div>
+    </div>
+  </div>
+
   <script src="/quan-tri-noi-bo/admin-api.js"></script>
   <script src="/quan-tri-noi-bo/admin-charts.js"></script>
   <script src="/quan-tri-noi-bo/admin-views.js"></script>
+  <script src="/quan-tri-noi-bo/control-plane-ui.js"></script>
   <script src="/quan-tri-noi-bo/admin.js"></script>
 </body>
 </html>

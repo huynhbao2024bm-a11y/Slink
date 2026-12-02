@@ -140,6 +140,7 @@
       <div class='conflict-actions'>
         <button type='button' class='btn btn-secondary' data-conflict-action='retry-sync' data-id='${escapeHtml(operationId)}'>Thử đồng bộ lại</button>
         <button type='button' class='btn btn-secondary' data-conflict-action='export-slip' data-id='${escapeHtml(operationId)}'>Tải phiếu đối chiếu</button>
+        <button type='button' class='btn btn-danger' data-conflict-action='discard-non-sale' data-id='${escapeHtml(operationId)}'>Bỏ qua &amp; mở khóa hàng đợi</button>
       </div>
     </div>`;
   }

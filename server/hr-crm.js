@@ -1289,7 +1289,7 @@ function registerHrCrmRoutes(app, { pool, env }) {
           settled: r.settled,
           discrepancyNote: r.discrepancy_note || '',
           closedAt: r.closed_at,
-          description: `Ca của ${r.actor_name} đóng két thiếu ${Number(r.shortage_vnd).toLocaleString('vi-VN')} ₫${r.discrepancyNote ? ` (${r.discrepancyNote})` : ''}`,
+          description: `Ca của ${r.actor_name} đóng két thiếu ${Number(r.shortage_vnd).toLocaleString('vi-VN')} ₫${r.discrepancy_note ? ` (${r.discrepancy_note})` : ''}`,
         })),
       };
     });

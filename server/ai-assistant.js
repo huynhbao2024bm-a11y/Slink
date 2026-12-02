@@ -369,6 +369,19 @@ function tryFastLocalOrderParse(transcript, products, customers) {
       .replace(/\s+(?:cho khach hang|cho khach|cho minh|giup minh|cho)$/, '')
       .trim();
     if (!normSeg) continue;
+    const fullHit = products.find((p) => normalizeViText(p.name) === normSeg || normalizeViText(p.sku) === normSeg);
+    if (fullHit) {
+      parsedItems.push({
+        product_id: fullHit.id,
+        sku: fullHit.sku,
+        name: fullHit.name,
+        quantity: 1,
+        unit: fullHit.unit || 'cái',
+        unitPriceVnd: Number(fullHit.sale_price_vnd || 0),
+        confidence: 0.9,
+      });
+      continue;
+    }
     const words = normSeg.split(' ').filter(Boolean);
     let qty = 1;
     let idx = 0;
@@ -810,6 +823,7 @@ function registerAiAssistantRoutes(app, { pool, env, aiClient = null, securityAl
       localCandidate = tryFastLocalOrderParse(transcript, products, customers);
     }
     if (localCandidate) {
+      await taskEnv.platformAi.release?.().catch(() => {});
       return {
         transcript,
         source: 'local_fast',
