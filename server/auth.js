@@ -239,9 +239,19 @@ async function authenticateAdmin(pool, request, env = {}) {
 }
 
 function assertSameOrigin(request, env) {
-  const expectedOrigin = env.PUBLIC_ORIGIN ? new URL(env.PUBLIC_ORIGIN).origin : null;
+  const allowed = new Set();
+  if (env.PUBLIC_ORIGIN) {
+    try { allowed.add(new URL(env.PUBLIC_ORIGIN).origin); } catch {}
+  }
+  if (env.SLINK_ALLOWED_ORIGINS) {
+    for (const raw of String(env.SLINK_ALLOWED_ORIGINS).split(',')) {
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      try { allowed.add(new URL(trimmed).origin); } catch {}
+    }
+  }
   const origin = request.headers.origin;
-  if (expectedOrigin && origin !== expectedOrigin) {
+  if (allowed.size > 0 && !allowed.has(origin)) {
     throw new ApiError(403, 'origin_rejected', 'Nguồn yêu cầu không được chấp nhận.');
   }
 }
