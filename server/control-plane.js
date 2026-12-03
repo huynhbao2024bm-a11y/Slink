@@ -571,6 +571,44 @@ function registerControlPlaneRoutes(app, { pool, env }) {
     return { item };
   });
 
+  // 9. SaaS Finance & Infrastructure Cost Ledger
+  app.get('/api/platform/saas-finance', async (request) => {
+    const { auth } = await identifyAdmin(request, ['super', 'auditor']);
+    return withVerifiedAdmin(auth, async (client) => {
+      const res = await client.query('SELECT public.platform_admin_finance_rpc($1, $2::jsonb) AS value', ['summary', '{}']);
+      return res.rows[0].value;
+    });
+  });
+
+  app.post('/api/platform/saas-finance/costs', async (request) => {
+    const { auth } = await identifyAdmin(request, ['super']);
+    const vendor = String(request.body?.vendor || '').trim();
+    if (!vendor) throw new ApiError(400, 'invalid_vendor', 'Nhập tên nhà cung cấp hạ tầng.');
+    return withVerifiedAdmin(auth, async (client) => {
+      const res = await client.query('SELECT public.platform_admin_finance_rpc($1, $2::jsonb) AS value', ['upsert-cost', JSON.stringify({
+        id: request.body?.id || null,
+        vendor,
+        category: request.body?.category || 'hosting',
+        cycle: request.body?.cycle || 'monthly',
+        amountVnd: Number(request.body?.amountVnd || 0),
+        billingDay: request.body?.billingDay ? Number(request.body.billingDay) : null,
+        ownerEmail: String(request.body?.ownerEmail || '').trim(),
+        note: String(request.body?.note || '').trim(),
+      })]);
+      return res.rows[0].value;
+    });
+  });
+
+  app.post('/api/platform/saas-finance/costs/:id/delete', async (request) => {
+    const { auth } = await identifyAdmin(request, ['super']);
+    const { id } = request.params;
+    if (!UUID.test(id)) throw new ApiError(400, 'invalid_id', 'Mã chi phí không hợp lệ.');
+    return withVerifiedAdmin(auth, async (client) => {
+      const res = await client.query('SELECT public.platform_admin_finance_rpc($1, $2::jsonb) AS value', ['delete-cost', JSON.stringify({ id })]);
+      return res.rows[0].value;
+    });
+  });
+
 }
 
 module.exports = { registerControlPlaneRoutes, renderGuidesHtml };
