@@ -1,5 +1,13 @@
 # Slink — Delivery roadmap and evidence ledger
 
+## 2026-12-03 · Giới hạn quyền theo kho, dữ liệu offline và phát hành
+
+- Phạm vi: quyền đọc, nhập và xóa lô theo kho; kiểm quyền giá vốn; tách cấu hình tích hợp; ghim địa chỉ kết nối đã kiểm tra; thu hẹp quyền Control Plane và Data API; duyệt VietQR và ghi nhật ký trong cùng giao dịch; giới hạn dữ liệu offline; bảo vệ quy trình ký APK.
+- Nghiệm thu cục bộ: 149/149 bài kiểm tra đạt, áp dụng 52 migration trên PostgreSQL thật cô lập. Kiểm quyền kho và giá vốn, vai trò DB của ứng dụng, xác thực 2FA, lượt ưu đãi cuối và hoàn tác khi ghi nhật ký thất bại. Chromium kiểm tra mở lại khi máy chủ thử bị ngắt, khóa phiên hết hạn, xóa bộ nhớ đệm của hai cửa hàng và giữ chứng từ đang chờ.
+- Rà soát trước khi gộp: ảnh lưu ngoại tuyến được máy chủ xác nhận đúng tài khoản. Chromium kiểm chứng ứng dụng bỏ phản hồi đến muộn sau khi đổi cửa hàng hoặc đăng xuất.
+- Phát hành: GitHub đã bảo vệ thẻ phát hành Android và giới hạn môi trường ký vào `main`, yêu cầu phê duyệt với cấm tự duyệt. Khóa ký tự động chưa được nạp. APK đang phát hành khớp SHA-256 trong manifest và có chữ ký Android hợp lệ.
+- Cổng còn mở: chạy cổng CI trên đúng commit staging, xác minh cấu hình kết nối của nhà cung cấp và quyền hiệu lực trên Supabase sau migration, triển khai bằng quy trình có sao lưu và kiểm tra. Bổ sung người duyệt thứ hai trước khi bật ký tự động.
+
 ## 2026-12-01 · Xây dựng lại Trang Quản trị Nội bộ chuẩn Enterprise SaaS & Triển khai Bảo mật Khóa cứng (Đợt 1 + Đợt 2)
 
 - **Kiểm tra chéo 2 đặc tả & Vận hành trên PostgreSQL 18 cục bộ thật:**

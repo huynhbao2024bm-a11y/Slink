@@ -79,7 +79,7 @@ async function withStore(pool, userId, storeId, operation) {
 async function listStores(pool, userId) {
   return withUser(pool, userId, async (client) => {
     const memberships = await client.query(
-      `SELECT store_id, role, COALESCE(permissions, '{}'::jsonb) AS permissions
+      `SELECT store_id, role, COALESCE(permissions, '{}'::jsonb) AS permissions, warehouse_scope_mode
        FROM memberships WHERE user_id = $1 AND status = 'active' ORDER BY joined_at, created_at`,
       [userId]
     );
@@ -100,7 +100,11 @@ async function listStores(pool, userId) {
       if (store.rowCount) {
         const permissions = normalizeStoredPermissions(member.permissions);
         const effectivePermissions = resolveEffectivePermissions(member.role, permissions);
-        stores.push({ ...store.rows[0], role: member.role, permissions, effectivePermissions });
+        const warehouses = member.warehouse_scope_mode === 'selected'
+          ? await client.query('SELECT warehouse_id FROM membership_warehouse_scopes WHERE store_id = $1 AND user_id = $2 ORDER BY warehouse_id', [member.store_id, userId])
+          : { rows: [] };
+        stores.push({ ...store.rows[0], role: member.role, permissions, effectivePermissions,
+          warehouse_scope_mode: member.warehouse_scope_mode, allowed_warehouse_ids: warehouses.rows.map(row => row.warehouse_id) });
       }
     }
     return stores;

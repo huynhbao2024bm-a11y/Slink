@@ -19,6 +19,18 @@ jobs:
     name: API and schema acceptance
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,6 +75,24 @@ jobs:
 
       - name: Run acceptance suite
         run: pnpm test
+
+      - name: Verify Control Plane on native PostgreSQL with the application role
+        env:
+          NODE_ENV: test
+          PG_SSL: 'false'
+          PGPASSWORD: postgres
+          APP_DATABASE_URL: postgresql://slink_app:test@127.0.0.1:5432/slink_control_plane_ci
+          MIGRATION_DATABASE_URL: postgresql://slink_migrator:test@127.0.0.1:5432/slink_control_plane_ci
+          SLINK_ACCEPTANCE_DATABASE: slink_control_plane_ci
+          SLINK_NATIVE_CONTROL_TEST: 'true'
+        run: |
+          psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE slink_migrator LOGIN NOSUPERUSER BYPASSRLS PASSWORD 'test';
+          CREATE ROLE slink_app LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'test';
+          CREATE DATABASE slink_control_plane_ci OWNER slink_migrator;
+          SQL
+          node server/migrate.js
+          node --test server/test/control-plane-v2.test.js
 
   container:
     name: Production container build

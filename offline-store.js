@@ -78,6 +78,90 @@
     return transaction(['meta'], 'readwrite', tx => tx.objectStore('meta').delete(key));
   }
 
+
+  function responseTtl(url) {
+    const path = new URL(url, 'https://offline.invalid');
+    const route = path.pathname.replace(/^\/api\/stores\/[^/]+\//, '');
+    if (/^(settings|products|inventory|warehouses|warehouse-transfers)$/.test(route)) return 24 * 3600000;
+    if (/^(finance|cash-register|orders|analytics)$/.test(route) || /^orders\/[0-9a-f-]{36}$/i.test(route)
+      || (route === 'customers' && path.searchParams.get('view') === 'picker')) return 4 * 3600000;
+    return 0;
+  }
+
+  function freshResponse(row, now = Date.now()) {
+    const age = now - Date.parse(row?.fetchedAt);
+    return age >= 0 && age < responseTtl(row.url);
+  }
+
+  function freshSession(session, now = Date.now()) {
+    const age = now - Date.parse(session?.verifiedAt);
+    return session?.cachePolicy === 2 && age >= 0 && age < 24 * 3600000;
+  }
+
+  function samePermissions(previous, next) {
+    if (!next || previous.role !== next.role || previous.warehouse_scope_mode !== next.warehouse_scope_mode) return false;
+    const entries = profile => Object.entries(profile.effectivePermissions || profile.permissions || {}).sort(([a], [b]) => a.localeCompare(b));
+    const warehouses = profile => (profile.allowed_warehouse_ids || []).slice().sort();
+    return JSON.stringify(entries(previous)) === JSON.stringify(entries(next))
+      && JSON.stringify(warehouses(previous)) === JSON.stringify(warehouses(next));
+  }
+
+  function clearUserCache(userId) {
+    return transaction(['cache', 'meta'], 'readwrite', tx => {
+      const meta = tx.objectStore('meta');
+      const active = meta.get('active-user');
+      const removeActive = () => { if (!userId || active.result?.value === userId) meta.delete('active-user'); };
+      active.onsuccess = () => {
+        const account = userId || active.result?.value;
+        if (!account) return;
+        removeActive();
+        const prefix = encodeURIComponent(account) + '|';
+        meta.delete('session|' + account);
+        const savedKeys = meta.getAllKeys();
+        savedKeys.onsuccess = () => {
+          for (const key of savedKeys.result) {
+            if (key.startsWith('epoch|' + prefix)) meta.put({ key, value: 'clear:' + Date.now() });
+            if (key.startsWith('prepared|' + prefix) || key.startsWith('cache-stale|' + prefix)) meta.delete(key);
+          }
+        };
+        const cache = tx.objectStore('cache');
+        const cursor = cache.openCursor();
+        cursor.onsuccess = () => {
+          const row = cursor.result;
+          if (!row) return;
+          if (row.value.scope.startsWith(prefix)) row.delete();
+          row.continue();
+        };
+      };
+    });
+  }
+
+  function pruneResponses(now = Date.now()) {
+    return transaction(['cache'], 'readwrite', tx => {
+      const cursor = tx.objectStore('cache').openCursor();
+      cursor.onsuccess = () => {
+        const row = cursor.result;
+        if (!row) return;
+        if (!freshResponse(row.value, now)) row.delete();
+        row.continue();
+      };
+    });
+  }
+
+  function storeSession(session) {
+    return transaction(['meta'], 'readwrite', tx => {
+      const meta = tx.objectStore('meta');
+      meta.put({ key: 'session|' + session.user.id, value: copy(session) });
+      meta.put({ key: 'active-user', value: session.user.id });
+    });
+  }
+
+  function responseValueForDisk(url, value) {
+    if (!/\/customers\?/.test(url) || new URL(url, 'https://offline.invalid').searchParams.get('view') !== 'picker') return value;
+    return { customers: (value.customers || []).map(({ id, name, phone, customer_code, customer_type, discount_rate_bps }) =>
+      ({ id, name, phone: phone ? '•••• ' + String(phone).slice(-4) : '', customer_code, customer_type, discount_rate_bps })) };
+  }
+
   function cacheResponse(scope, url, value, fetchedAt, expectedEpoch) {
     if (!scope || !url.startsWith('/api/')) return Promise.reject(new Error('Nguồn dữ liệu lưu trên máy không hợp lệ.'));
     return transaction(['cache', 'meta', 'outbox'], 'readwrite', (tx, done) => {
@@ -87,7 +171,7 @@
         const pending = tx.objectStore('outbox').index('scope').getAll(scope);
         pending.onsuccess = () => {
           if (pending.result.some(row => row.state !== 'acknowledged')) { done(false); return; }
-          tx.objectStore('cache').put({ key: scope + '|' + url, scope, url, fetchedAt: fetchedAt || new Date().toISOString(), value: copy(value) }); done(true);
+          tx.objectStore('cache').put({ key: scope + '|' + url, scope, url, fetchedAt: fetchedAt || new Date().toISOString(), value: copy(responseValueForDisk(url, value)) }); done(true);
         };
       };
     });
@@ -345,7 +429,7 @@
           const known = cache.index('scope').getAll(scope);
           known.onsuccess = () => {
             known.result.forEach(row => { if (paths.has(new URL(row.url, 'https://offline.invalid').pathname)) cache.delete(row.key); });
-            for (const row of freshResponses) cache.put({ key: scope + '|' + row.url, scope, url: row.url, fetchedAt: row.fetchedAt || new Date().toISOString(), value: copy(row.value) });
+            for (const row of freshResponses) cache.put({ key: scope + '|' + row.url, scope, url: row.url, fetchedAt: row.fetchedAt || new Date().toISOString(), value: copy(responseValueForDisk(row.url, row.value)) });
             const record = { ...saved, state: 'acknowledged', result: copy(result), issue: null, acknowledgedAt: new Date().toISOString() };
             box.put(record); meta.put({ key: 'epoch|' + scope, value: 'ack:' + id }); meta.delete('lease|' + scope); done(record);
           };
@@ -375,7 +459,7 @@
           const paths = new Set(responsesList.map(row => new URL(row.url, 'https://offline.invalid').pathname)), known = cache.index('scope').getAll(scope);
           known.onsuccess = () => {
             known.result.forEach(row => { if (paths.has(new URL(row.url, 'https://offline.invalid').pathname)) cache.delete(row.key); });
-            responsesList.forEach(row => cache.put({ key: scope + '|' + row.url, scope, url: row.url, fetchedAt: row.fetchedAt || new Date().toISOString(), value: copy(row.value) }));
+            responsesList.forEach(row => cache.put({ key: scope + '|' + row.url, scope, url: row.url, fetchedAt: row.fetchedAt || new Date().toISOString(), value: copy(responseValueForDisk(row.url, row.value)) }));
             completeAck();
           };
         };
@@ -395,7 +479,7 @@
           const paths = new Set(freshResponses.map(row => new URL(row.url, 'https://offline.invalid').pathname)), known = cache.index('scope').getAll(scope);
           known.onsuccess = () => {
             known.result.forEach(row => { if (paths.has(new URL(row.url, 'https://offline.invalid').pathname)) cache.delete(row.key); });
-            freshResponses.forEach(row => cache.put({ key: scope + '|' + row.url, scope, url: row.url, fetchedAt: row.fetchedAt || new Date().toISOString(), value: copy(row.value) }));
+            freshResponses.forEach(row => cache.put({ key: scope + '|' + row.url, scope, url: row.url, fetchedAt: row.fetchedAt || new Date().toISOString(), value: copy(responseValueForDisk(row.url, row.value)) }));
             const time = new Date().toISOString(); meta.put({ key: 'prepared|' + scope, value: time }); meta.put({ key: 'epoch|' + scope, value: 'warm:' + time }); done(true);
           };
         };
@@ -463,7 +547,7 @@
           const known = cache.index('scope').getAll(scope);
           known.onsuccess = () => {
             known.result.forEach(row => { if (paths.has(new URL(row.url, 'https://offline.invalid').pathname)) cache.delete(row.key); });
-            details.freshResponses.forEach(row => cache.put({ key: scope + '|' + row.url, scope, url: row.url, fetchedAt: row.fetchedAt || new Date().toISOString(), value: copy(row.value) }));
+            details.freshResponses.forEach(row => cache.put({ key: scope + '|' + row.url, scope, url: row.url, fetchedAt: row.fetchedAt || new Date().toISOString(), value: copy(responseValueForDisk(row.url, row.value)) }));
             finish();
           };
           return;
@@ -519,5 +603,5 @@
   }
 
   async function close() { const db = await open(); db.close(); databasePromise = null; }
-  return { open, close, scopeKey, getMeta, putMeta, removeMeta, cacheResponse, cachedResponse, responses, clearResponses, lookup, operations, enqueue, claim, claimConfirmedOnly, settle, confirm, renew, prepareDelivery, acknowledge, acknowledgeConfirmed, replaceResponses, snapshot, release, retry, resolveConflict, requeueConflict, requestPersistence };
+  return { open, close, scopeKey, responseTtl, freshResponse, freshSession, samePermissions, storeSession, responseValueForDisk, clearUserCache, pruneResponses, getMeta, putMeta, removeMeta, cacheResponse, cachedResponse, responses, clearResponses, lookup, operations, enqueue, claim, claimConfirmedOnly, settle, confirm, renew, prepareDelivery, acknowledge, acknowledgeConfirmed, replaceResponses, snapshot, release, retry, resolveConflict, requeueConflict, requestPersistence };
 });

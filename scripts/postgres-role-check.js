@@ -226,7 +226,36 @@ async function main() {
         EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'channel_order_events' AND policyname = 'tenant_scope' AND cmd = 'ALL' AND position('app.store_id' IN coalesce(qual, '')) > 0 AND position('app.store_id' IN coalesce(with_check, '')) > 0) AS order_events_tenant_policy
     `);
     const channel = channelTables.rows[0];
+    const control = (await pool.query(`
+      SELECT (
+          SELECT count(*) = 4 AND bool_and(relrowsecurity AND relforcerowsecurity)
+            AND NOT bool_or(has_table_privilege('slink_app', c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'))
+          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = 'public' AND c.relname IN ('platform_promo_codes','platform_vietqr_orders','platform_announcements','platform_store_overrides')
+        ) AS control_tables,
+        NOT EXISTS (
+          SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          CROSS JOIN pg_roles r WHERE n.nspname = 'public'
+            AND c.relname IN ('platform_promo_codes','platform_vietqr_orders','platform_announcements','platform_store_overrides')
+            AND r.rolname IN ('anon','authenticated','service_role')
+            AND has_table_privilege(r.oid, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+        ) AS data_api_tables,
+        NOT EXISTS (
+          SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace CROSS JOIN pg_roles r
+          WHERE n.nspname = 'public' AND p.proname LIKE 'platform_control_plane_%'
+            AND r.rolname IN ('anon','authenticated','service_role') AND has_function_privilege(r.oid,p.oid,'EXECUTE')
+        ) AS data_api_functions,
+        NOT has_function_privilege('slink_app','public.platform_control_plane_log(text,uuid,text,jsonb)','EXECUTE')
+          AND NOT has_function_privilege('slink_app','public.platform_control_plane_save_config_unchecked(text,integer,jsonb,text)','EXECUTE')
+          AND has_function_privilege('slink_app','public.platform_control_plane_admin(text,jsonb)','EXECUTE') AS control_functions,
+        EXISTS (SELECT 1 FROM pg_policies WHERE schemaname='public' AND tablename='product_batches'
+          AND policyname='batch_member_warehouse_scope' AND permissive='RESTRICTIVE') AS batch_scope
+    `)).rows[0];
     const checks = [
+      ['Control Plane tables require restricted functions', control.control_tables],
+      ['Control Plane tables are not available to Data API roles', control.data_api_tables && control.data_api_functions],
+      ['Control Plane exposes only guarded admin entry points', control.control_functions],
+      ['batch policy checks assigned warehouses', control.batch_scope],
       ['connected as slink_migrator', migration.role_name === 'slink_migrator'],
       ['migration role is not a superuser', !migration.rolsuper],
       ['migration role can bypass forced tenant RLS for backfills', migration.rolbypassrls],

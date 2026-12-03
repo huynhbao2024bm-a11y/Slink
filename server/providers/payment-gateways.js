@@ -1,7 +1,7 @@
 'use strict';
 
 const { createHmac, randomUUID, timingSafeEqual } = require('node:crypto');
-const { assertSafeOutboundUrl, assertSafeOutboundUrlResolved } = require('./safe-url');
+const { providerUrl, requestProvider } = require('./safe-url');
 
 function signMomoCreateRequest({ orderId, requestId, amountVnd, orderInfo, redirectUrl, ipnUrl, extraData = '', requestType = 'captureWallet' }, env = process.env) {
   const { MOMO_PARTNER_CODE, MOMO_ACCESS_KEY, MOMO_SECRET_KEY } = env;
@@ -73,7 +73,13 @@ function buildVnpayPaymentUrl({ txnRef, amountVnd, orderInfo, ipAddr = '127.0.0.
   const query = sortedKeys.map((k) => `${k}=${encodeURIComponent(params[k]).replace(/%20/g, '+')}`).join('&');
   const secureHash = createHmac('sha512', VNPAY_HASH_SECRET).update(Buffer.from(query, 'utf8')).digest('hex');
   const baseUrl = env.VNPAY_ENDPOINT || env.VNPAY_API_URL || 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html';
-  return { configured: true, url: `${baseUrl}?${query}&vnp_SecureHash=${secureHash}` };
+  try {
+    const url = providerUrl(baseUrl, 'VNPAY_ENDPOINT', env.NODE_ENV === 'test');
+    if (url.search) return { configured: false };
+    return { configured: true, url: url.href + '?' + query + '&vnp_SecureHash=' + secureHash };
+  } catch {
+    return { configured: false };
+  }
 }
 
 function verifyVnpayIpn(queryObj, env = process.env) {
@@ -114,19 +120,19 @@ async function createMomoPaymentSession({ storeId, orderId, orderNumber, amountV
   }
   let url;
   try {
-    url = await assertSafeOutboundUrlResolved(signed.endpoint, { allowLocalInTest: env.NODE_ENV === 'test', label: 'MoMo' });
+    url = providerUrl(signed.endpoint, 'MOMO_ENDPOINT', env.NODE_ENV === 'test');
   } catch (err) {
     return { ok: false, statusCode: 503, code: 'integration_not_configured', message: err.message || 'Địa chỉ kết nối MoMo không hợp lệ.' };
   }
   let res;
   try {
-    res = await fetch(url, {
+    res = await requestProvider(url, {
       method: 'POST',
       redirect: 'error',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(signed.payload),
       signal: AbortSignal.timeout(10000),
-    });
+    }, 'MOMO_ENDPOINT', env);
   } catch {
     return { ok: false, statusCode: 502, code: 'provider_unreachable', message: 'Không kết nối được tới cổng thanh toán MoMo.' };
   }
@@ -141,7 +147,7 @@ async function createMomoPaymentSession({ storeId, orderId, orderNumber, amountV
   }
   const sanitizeMomoUri = (val) => {
     const s = String(val || '').trim();
-    return /^(https?:\/\/|momo:\/\/)/i.test(s) ? s : '';
+    return /^(https:\/\/|momo:\/\/)/i.test(s) ? s : '';
   };
   return {
     ok: true,

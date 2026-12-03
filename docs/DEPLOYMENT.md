@@ -80,6 +80,14 @@ Nền tảng cần gửi traffic tới cổng `PORT`, dùng `/api/ready` làm re
 - Nếu ứng dụng lỗi, chuyển lại ảnh ứng dụng đã biết tốt. Không tự động khôi phục database hoặc xóa migration đã chạy; thực hiện restore theo runbook đã được diễn tập và chỉ khi đã xác định phạm vi mất dữ liệu.
 - Ghi lại người trực vận hành, cách xem log/monitoring, thời gian phản hồi, quy trình thông báo khách hàng và kênh hỗ trợ trước khi mở cho cửa hàng.
 
+### Phát hành thay đổi quyền và khóa tích hợp
+
+- Khi phát hành migration thu quyền Control Plane, chuẩn bị bản sao lưu đã xác minh và nghiệm thu staging. Dùng cửa sổ bảo trì và triển khai mã ngay sau khi migration cùng kiểm tra quyền đạt. Mã cũ đọc trực tiếp các bảng vừa bị thu quyền. Giữ sẵn bản đã tương thích với quyền mới để phục hồi dịch vụ mà vẫn giữ các quyền hạn chế.
+- Giữ `ALLOW_SHARED_HOST_INTEGRATIONS=false` theo mặc định. Nếu triển khai đơn cửa hàng cần bộ khóa dùng chung, đặt `SHARED_HOST_INTEGRATION_STORE_ID` trong môi trường máy chủ. Cấu hình từng nhà cung cấp phải đến từ cùng một nguồn. Quản lý khóa mã hóa riêng bằng `INTEGRATION_ENCRYPTION_KEY` và mã phiên bản. Nếu cơ sở dữ liệu còn bản mã cũ, nhập khóa giải mã cũ bằng biến `INTEGRATION_LEGACY_ENCRYPTION_KEY` hoặc cặp biến `INTEGRATION_PREVIOUS_ENCRYPTION_KEY_ID` và `INTEGRATION_PREVIOUS_ENCRYPTION_KEY`, tùy phiên bản. Lưu lại cài đặt tích hợp cho từng cửa hàng để mã hóa lại. Chỉ thu hồi khóa giải mã cũ khi đã xác minh dữ liệu đang dùng và khả năng khôi phục bản sao lưu.
+- Khi gặp phiếu VietQR đã chuyển tiền nhưng mã ưu đãi hết lượt hoặc hết hiệu lực, giữ phiếu ở trạng thái chờ, đối chiếu số tiền thực nhận và ghi quyết định xử lý. Nếu cần, hoàn khoản đã chuyển hoặc thống nhất số tiền mới với khách trước khi đóng phiếu. Slink giữ nguyên tình trạng gói khi từ chối duyệt.
+- Xác minh kết nối từng nhà cung cấp trong môi trường thử trước khi bật. Ứng dụng ràng buộc tên miền và IP đã kiểm tra. Khi dùng hạ tầng tự quản lý, bổ sung giới hạn đích mạng từ máy chủ hoặc qua cổng kết nối ra ngoài.
+- Chỉ bật ký APK tự động sau khi môi trường `android-signing` có người duyệt độc lập, hạn chế quyền tự duyệt, đã kiểm chứng dấu vân tay chứng thư và đã nạp khóa ký riêng tư vào môi trường đó. Ký tại máy bằng khóa hiện có là đường phát hành trong thời gian chờ.
+
 ## Trạng thái hiện tại
 
 Ảnh container và bước build CI đã được thêm vào repo, nhưng chưa thể nghiệm thu build Docker tại workspace này vì Docker engine chưa được cài/khả dụng. Chưa có hosting, registry, miền HTTPS, PostgreSQL production, email provider, monitoring hoặc backup/restore được cấp và cấu hình. Không đưa dữ liệu cửa hàng thật vào môi trường này cho tới khi các mục đó và cổng trong [`DELIVERY_ROADMAP.md`](DELIVERY_ROADMAP.md) có bằng chứng.

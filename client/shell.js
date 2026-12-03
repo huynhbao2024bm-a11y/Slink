@@ -778,14 +778,20 @@
   }
 
 
-  S.fn.showSignedOut = function showSignedOut(message, tone) {
-    const prevScope = S.fn.activeOfflineScope ? S.fn.activeOfflineScope() : '';
+  S.fn.showSignedOut = function showSignedOut(message, tone, notifyTabs = true) {
     const prevUserId = S.state.authSession?.user?.id || '';
     S.state.offlineSender?.close(); S.state.offlineSender = null; S.state.offlineSenderScope = ''; S.state.offlineState.pending = 0; S.state.offlineState.conflicts = 0; S.state.offlineState.issue = ''; S.state.cartDraftReady = '';
+    if (prevUserId && notifyTabs) S.state.offlineChannel?.postMessage({ reason: 'signed-out', userId: prevUserId });
+    S.state.offlineAuthGeneration += 1;
+    S.state.verifiedOfflineSession = null;
+    S.state.offlinePreparation += 1;
+    S.state.cachedBootSnapshot = null;
     if (S.state.offlineDisk) {
-      if (prevScope) S.state.offlineDisk.clearResponses(prevScope).catch(function () {});
-      if (prevUserId) S.state.offlineDisk.removeMeta('session|' + prevUserId).catch(function () {});
-      S.state.offlineDisk.removeMeta('active-user').catch(function () {});
+      const readAccount = prevUserId ? Promise.resolve(prevUserId) : S.state.offlineDisk.getMeta('active-user');
+      readAccount.then(userId => Promise.all([
+        S.state.offlineDisk.clearUserCache(userId),
+        S.fn.removeOfflineImages(userId),
+      ])).catch(() => {});
     }
     S.fn.closeModal();
     S.state.taskFocusRoute = '';
@@ -1125,22 +1131,28 @@
     try {
       const userId = await S.state.offlineDisk.getMeta('active-user');
       const session = userId ? await S.state.offlineDisk.getMeta('session|' + userId) : null;
-      if (!session?.user?.id || !session.stores?.length) return false;
+      await S.state.offlineDisk.pruneResponses();
+      if (!S.fn.validOfflineSession(session) || !session?.user?.id || !session.stores?.length) return false;
+      if (navigator.onLine) {
+        const current = await S.fn.apiRequest('/api/auth/me', { preferFresh: true });
+        if (S.state.offlineState.mode === 'online') {
+          await S.fn.enterStore(current);
+          return true;
+        }
+      }
       let selected = '';
       try { selected = sessionStorage.getItem('slink-current-store:' + userId) || ''; } catch (_) { /* Use the first authorized store. */ }
       const activeStore = session.stores.find(item => item.id === selected) || session.stores[0];
       const scope = S.state.offlineDisk.scopeKey(userId, activeStore.id);
       const snapshot = await S.state.offlineDisk.snapshot(scope);
       if (!snapshot.responses.length) return false;
+      S.state.verifiedOfflineSession = session;
       S.state.cachedBootScope = scope;
       S.state.cachedBootSnapshot = snapshot;
-      S.state.offlineState.mode = navigator.onLine ? 'cached' : 'offline';
+      S.state.offlineState.mode = 'offline';
       S.state.offlineState.cachedAt = session.verifiedAt;
       try { await S.fn.enterStore(session); }
       finally { S.state.cachedBootScope = ''; S.state.cachedBootSnapshot = null; }
-      S.fn.verifySavedWorkspace(S.state.authSession).catch(function (error) {
-        if (S.state.authSession) { S.state.offlineState.issue = error.message; S.fn.updateOfflineStatus(); }
-      });
       return true;
     } catch (error) {
       S.state.cachedBootScope = ''; S.state.cachedBootSnapshot = null;
@@ -1159,13 +1171,24 @@
         S.fn.showSignedOut('Quyền hoặc tài khoản đã thay đổi. Đăng nhập lại để tiếp tục.', 'error');
         return;
       }
+      const previous = session.stores?.find(item => item.id === membership.id);
+      const changed = !previous || !S.state.offlineDisk?.samePermissions(previous, membership);
+      const wasOffline = S.state.offlineState.mode !== 'online';
       S.state.store.permissions = membership.permissions || {};
       S.state.store.effectivePermissions = S.fn.resolveEffectivePermissions(membership.role, membership.permissions, membership.effectivePermissions);
       S.fn.scrubRestrictedState();
       if (!S.fn.canAccessRoute(S.state.page)) S.state.page = S.fn.defaultHomeRouteForRole();
       await S.fn.rememberOfflineSession(current);
       if (S.state.authSession !== session) return;
-      S.state.offlineState.mode = 'online'; S.fn.updateOfflineStatus();
+      S.state.offlineState.mode = 'online';
+      S.fn.updateOfflineStatus();
+      if (changed) {
+        S.fn.closeModal();
+        await S.fn.enterStore(current, membership.id);
+        return;
+      }
+      S.state.authSession.stores = current.stores;
+      if (!wasOffline) return;
       await S.fn.startOfflineSync();
       if (S.state.authSession !== session) return;
       S.state.offlineRefreshDue = true;

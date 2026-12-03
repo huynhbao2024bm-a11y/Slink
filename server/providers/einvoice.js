@@ -1,11 +1,11 @@
 'use strict';
 
-const { assertSafeOutboundUrl, assertSafeOutboundUrlResolved } = require('./safe-url');
+const { providerUrl, requestProvider } = require('./safe-url');
 
-async function parseHttpsProviderUrl(raw, env, label) {
+function parseHttpsProviderUrl(raw, env, label) {
   try {
     return {
-      url: await assertSafeOutboundUrlResolved(raw, { allowLocalInTest: env.NODE_ENV === 'test', label }),
+      url: providerUrl(raw, label, env.NODE_ENV === 'test'),
     };
   } catch (err) {
     return {
@@ -46,17 +46,17 @@ async function issueEinvoice(provider, order, storeConfig, env = process.env) {
     if (!env.MISA_EINVOICE_URL || !env.MISA_APP_ID || !env.MISA_SECRET) {
       return { ok: false, statusCode: 503, code: 'integration_not_configured', message: 'Chưa gắn tài khoản MISA meInvoice (MISA_EINVOICE_URL, MISA_APP_ID, MISA_SECRET).' };
     }
-    const parsed = await parseHttpsProviderUrl(env.MISA_EINVOICE_URL, env, 'MISA meInvoice');
+    const parsed = parseHttpsProviderUrl(env.MISA_EINVOICE_URL, env, 'MISA_EINVOICE_URL');
     if (parsed.error) return parsed.error;
     let res;
     try {
-      res = await fetch(parsed.url, {
+      res = await requestProvider(parsed.url, {
         method: 'POST',
         redirect: 'error',
         headers: { 'content-type': 'application/json', 'x-app-id': env.MISA_APP_ID, authorization: `Bearer ${env.MISA_SECRET}` },
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(10000),
-      });
+      }, 'MISA_EINVOICE_URL', env);
     } catch {
       return { ok: false, statusCode: 502, code: 'provider_unreachable', message: 'Không kết nối được tới máy chủ MISA meInvoice.' };
     }
@@ -70,18 +70,18 @@ async function issueEinvoice(provider, order, storeConfig, env = process.env) {
     if (!env.VIETTEL_EINVOICE_URL || !env.VIETTEL_EINVOICE_USER || !env.VIETTEL_EINVOICE_PASS) {
       return { ok: false, statusCode: 503, code: 'integration_not_configured', message: 'Chưa gắn tài khoản Viettel S-Invoice (VIETTEL_EINVOICE_URL, VIETTEL_EINVOICE_USER, VIETTEL_EINVOICE_PASS).' };
     }
-    const parsed = await parseHttpsProviderUrl(env.VIETTEL_EINVOICE_URL, env, 'Viettel S-Invoice');
+    const parsed = parseHttpsProviderUrl(env.VIETTEL_EINVOICE_URL, env, 'VIETTEL_EINVOICE_URL');
     if (parsed.error) return parsed.error;
     const authHdr = 'Basic ' + Buffer.from(`${env.VIETTEL_EINVOICE_USER}:${env.VIETTEL_EINVOICE_PASS}`).toString('base64');
     let res;
     try {
-      res = await fetch(parsed.url, {
+      res = await requestProvider(parsed.url, {
         method: 'POST',
         redirect: 'error',
         headers: { 'content-type': 'application/json', authorization: authHdr },
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(10000),
-      });
+      }, 'VIETTEL_EINVOICE_URL', env);
     } catch {
       return { ok: false, statusCode: 502, code: 'provider_unreachable', message: 'Không kết nối được tới máy chủ Viettel S-Invoice.' };
     }

@@ -1,12 +1,12 @@
 'use strict';
 
-const { assertSafeOutboundUrl } = require('./safe-url');
+const { providerUrl, requestProvider } = require('./safe-url');
 const shopCache = new Map();
 
 function parseHttpsEndpoint(raw, env, label) {
   try {
     return {
-      url: assertSafeOutboundUrl(raw, { allowLocalInTest: env.NODE_ENV === 'test', label }),
+      url: providerUrl(raw, label, env.NODE_ENV === 'test'),
     };
   } catch (err) {
     return { error: { ok: false, statusCode: 503, code: 'integration_not_configured', message: err.message || `Địa chỉ kết nối ${label} không hợp lệ.` } };
@@ -35,7 +35,7 @@ function parseVietnameseAddressParts(rawAddress, explicit = {}, fallbackDefaults
 function resolveGhnEndpoints(env = process.env) {
   const custom = env.GHN_ENDPOINT || env.GHN_API_URL || '';
   if (custom) {
-    const parsed = parseHttpsEndpoint(custom, env, 'GHN');
+    const parsed = parseHttpsEndpoint(custom, env, 'GHN_ENDPOINT');
     if (parsed.error) return parsed;
     const origin = parsed.url.origin;
     const createUrl = parsed.url.pathname && parsed.url.pathname !== '/'
@@ -69,13 +69,13 @@ async function verifyGhnConnection(env = process.env) {
 
   let res;
   try {
-    res = await fetch(endpoints.shopListUrl, {
+    res = await requestProvider(endpoints.shopListUrl, {
       method: 'POST',
       redirect: 'error',
       headers: { 'content-type': 'application/json', Token: token },
       body: JSON.stringify({ offset: 0, limit: 20, client_phone: '' }),
       signal: AbortSignal.timeout(10000),
-    });
+    }, 'GHN_ENDPOINT', env);
   } catch {
     return { ok: false, statusCode: 502, code: 'provider_unreachable', message: 'Không kết nối được tới cổng Giao Hàng Nhanh.' };
   }
@@ -206,7 +206,7 @@ async function previewShippingOrder(provider, order, shippingInput = {}, env = p
   const payload = buildGhnPayload(order, validated, shippingInput, storeProfile, shopInfo);
   let res;
   try {
-    res = await fetch(endpoints.previewUrl, {
+    res = await requestProvider(endpoints.previewUrl, {
       method: 'POST',
       redirect: 'error',
       headers: {
@@ -216,7 +216,7 @@ async function previewShippingOrder(provider, order, shippingInput = {}, env = p
       },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(10000),
-    });
+    }, 'GHN_ENDPOINT', env);
   } catch {
     return { ok: false, statusCode: 502, code: 'provider_unreachable', message: 'Không kết nối được tới Giao Hàng Nhanh.' };
   }
@@ -261,7 +261,7 @@ async function createShippingOrder(provider, order, shippingInput = {}, env = pr
     const payload = buildGhnPayload(order, validated, shippingInput, storeProfile, shopInfo);
     let res;
     try {
-      res = await fetch(endpoints.createUrl, {
+      res = await requestProvider(endpoints.createUrl, {
         method: 'POST',
         redirect: 'error',
         headers: {
@@ -271,7 +271,7 @@ async function createShippingOrder(provider, order, shippingInput = {}, env = pr
         },
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(10000),
-      });
+      }, 'GHN_ENDPOINT', env);
     } catch {
       return { ok: false, statusCode: 502, code: 'provider_unreachable', message: 'Không kết nối được tới Giao Hàng Nhanh.' };
     }
@@ -297,7 +297,7 @@ async function createShippingOrder(provider, order, shippingInput = {}, env = pr
   });
   if (provider === 'viettelpost') {
     const vtpOrigin = String(env.VTP_ENDPOINT || env.VTP_API_URL || 'https://partner.viettelpost.vn').replace(/\/+$/, '');
-    const parsedCreate = parseHttpsEndpoint(`${vtpOrigin}/v2/order/createOrder`, env, 'Viettel Post');
+    const parsedCreate = parseHttpsEndpoint(`${vtpOrigin}/v2/order/createOrder`, env, 'VTP_ENDPOINT');
     if (parsedCreate.error) return parsedCreate.error;
     const token = String(env.VTP_TOKEN).trim();
     let groupAddressId = Number(shippingInput.groupAddressId || env.VTP_GROUPADDRESS_ID || 0);
@@ -306,12 +306,12 @@ async function createShippingOrder(provider, order, shippingInput = {}, env = pr
     let senderPhone = String(storeProfile.phone || '').trim();
     let senderAddress = String(storeProfile.address || '').trim();
     if (!groupAddressId || !cusId) {
-      const invRes = await fetch(`${vtpOrigin}/v2/user/listInventory`, {
+      const invRes = await requestProvider(`${vtpOrigin}/v2/user/listInventory`, {
         method: 'GET',
         redirect: 'error',
         headers: { 'content-type': 'application/json', Token: token },
         signal: AbortSignal.timeout(10000),
-      }).catch(() => null);
+      }, 'VTP_ENDPOINT', env).catch(() => null);
       const invJson = invRes ? await invRes.json().catch(() => ({})) : {};
       const firstInv = Array.isArray(invJson?.data) ? invJson.data[0] : null;
       if (firstInv) {
@@ -325,7 +325,7 @@ async function createShippingOrder(provider, order, shippingInput = {}, env = pr
     const itemsList = (order.lines || []).map((l) => `${l.product_name_snapshot} x${Number(l.quantity)}`).join(', ').slice(0, 250) || 'Hàng hóa';
     let vtpRes;
     try {
-      vtpRes = await fetch(parsedCreate.url, {
+      vtpRes = await requestProvider(parsedCreate.url, {
         method: 'POST',
         redirect: 'error',
         headers: { 'content-type': 'application/json', Token: token },
@@ -349,7 +349,7 @@ async function createShippingOrder(provider, order, shippingInput = {}, env = pr
           ORDER_NOTE: String(shippingInput.note || 'Cho xem hàng').slice(0, 200),
         }),
         signal: AbortSignal.timeout(10000),
-      });
+      }, 'VTP_ENDPOINT', env);
     } catch {
       return { ok: false, statusCode: 502, code: 'provider_unreachable', message: 'Không kết nối được tới Viettel Post.' };
     }
@@ -366,11 +366,11 @@ async function createShippingOrder(provider, order, shippingInput = {}, env = pr
     };
   }
 
-  const parsed = parseHttpsEndpoint(env.GHTK_ENDPOINT || env.GHTK_API_URL || 'https://services.giaohangtietkiem.vn/services/shipment/order', env, 'GHTK');
+  const parsed = parseHttpsEndpoint(env.GHTK_ENDPOINT || env.GHTK_API_URL || 'https://services.giaohangtietkiem.vn/services/shipment/order', env, 'GHTK_ENDPOINT');
   if (parsed.error) return parsed.error;
   let res;
   try {
-    res = await fetch(parsed.url, {
+    res = await requestProvider(parsed.url, {
       method: 'POST',
       redirect: 'error',
       headers: { 'content-type': 'application/json', Token: env.GHTK_TOKEN },
@@ -390,7 +390,7 @@ async function createShippingOrder(provider, order, shippingInput = {}, env = pr
         products: (order.lines || []).map((l) => ({ name: l.product_name_snapshot, weight: 0.3, quantity: Number(l.quantity) })),
       }),
       signal: AbortSignal.timeout(10000),
-    });
+    }, 'GHTK_ENDPOINT', env);
   } catch {
     return { ok: false, statusCode: 502, code: 'provider_unreachable', message: 'Không kết nối được tới Giao Hàng Tiết Kiệm.' };
   }
