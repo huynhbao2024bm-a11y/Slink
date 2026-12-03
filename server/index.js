@@ -456,7 +456,11 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
     }
     if (pathName.startsWith('/api/') && !reply.getHeader('cache-control')) {
       reply.header('cache-control', 'no-store');
+      reply.header('pragma', 'no-cache');
     }
+    if (!reply.getHeader('x-content-type-options')) reply.header('x-content-type-options', 'nosniff');
+    if (!reply.getHeader('x-frame-options')) reply.header('x-frame-options', 'DENY');
+    if (!reply.getHeader('referrer-policy')) reply.header('referrer-policy', 'strict-origin-when-cross-origin');
     if (ASSETS.has(pathName)) {
       reply.header('cache-control', pathName === '/sw.js'
         ? 'no-store'
@@ -505,6 +509,9 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
       `  <url>\n    <loc>${origin}/</loc>\n    <lastmod>${SITEMAP_HOME_LASTMOD}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>1.0</priority>${homeImages}\n  </url>`,
       `  <url>\n    <loc>${origin}/legal/privacy</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.5</priority>\n  </url>`,
       `  <url>\n    <loc>${origin}/legal/terms</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.5</priority>\n  </url>`,
+      `  <url>\n    <loc>${origin}/legal/dpa</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.4</priority>\n  </url>`,
+      `  <url>\n    <loc>${origin}/huong-dan</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.7</priority>\n  </url>`,
+      `  <url>\n    <loc>${origin}/lien-he</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.6</priority>\n  </url>`,
     ].join('\n');
     return reply
       .header('cache-control', 'public, max-age=3600')
@@ -523,9 +530,17 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
   app.get('/api/platform-public', async () => {
     const config = await readPublicConfig(pool);
     return { identity: config.identity?.value || {}, banner: publicBanner(config),
-      maintenance: config.maintenance?.value || {}, pricing: config.pricing?.value || null,
+      maintenance: config.maintenance?.value || {}, pricing: require('./platform-config').sanitizePublicPricing(config.pricing?.value),
       documents: Array.from(DOCUMENTS.keys()).filter(key => config[key]?.value?.body) };
   });
+  app.get('/lien-he', async (request, reply) => {
+    const config = pool ? await readPublicConfig(pool, 'public') : {};
+    return reply.header('cache-control', 'no-cache').type('text/html; charset=utf-8').send(legalContent.renderStandaloneContactPage({
+      origin: resolvePublicOrigin(request, env),
+      identity: config.identity?.value || {},
+    }));
+  });
+
   for (const [key, title] of DOCUMENTS) {
     app.get('/legal/' + key, async (request, reply) => {
       const config = await readPublicConfig(pool);
@@ -662,7 +677,17 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
     });
   });
 
-  if (pool) app.addHook('onClose', async () => pool.end());
+  if (pool) {
+    const { runDueExpiryEmailSweep } = require('./lifecycle-emails');
+    const expiryTimer = setInterval(() => {
+      runDueExpiryEmailSweep(pool, env).catch(() => {});
+    }, 6 * 3600 * 1000);
+    expiryTimer.unref();
+    app.addHook('onClose', async () => {
+      clearInterval(expiryTimer);
+      await pool.end();
+    });
+  }
   return app;
 }
 

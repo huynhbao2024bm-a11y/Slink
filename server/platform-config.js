@@ -3,8 +3,9 @@ const MarkdownIt = require('markdown-it');
 const { ApiError } = require('./auth');
 
 const DOCUMENTS = new Map([
-  ['terms','Điều khoản sử dụng'], ['privacy','Chính sách bảo vệ thông tin cá nhân'],
+  ['terms','Điều khoản sử dụng'], ['privacy','Chính sách bảo vệ dữ liệu cá nhân'],
   ['payment-policy','Thanh toán, gia hạn và hoàn tiền'], ['service-policy','Chính sách cung cấp dịch vụ'],
+  ['dpa','Thỏa thuận xử lý dữ liệu (DPA)'],
 ]);
 const FEATURES = ['orderAi', 'purchaseAi', 'channelAi'];
 const markdown = new MarkdownIt({ html:false,linkify:false,typographer:false,maxNesting:12 });
@@ -341,6 +342,33 @@ function publicBanner(config, now = new Date().toISOString()) {
   return banner?.enabled && (!banner.startsAt || banner.startsAt <= now) && (!banner.endsAt || now < banner.endsAt) ? banner.message : '';
 }
 
+function sanitizePublicPricing(pricing) {
+  if (!pricing || typeof pricing !== 'object') return null;
+  return {
+    plans: Array.isArray(pricing.plans) ? pricing.plans : [],
+    trialDays: pricing.trialDays,
+    enforceAiQuota: Boolean(pricing.enforceAiQuota),
+    enforceAccountingExport: Boolean(pricing.enforceAccountingExport),
+    enforceDeviceSyncLimit: Boolean(pricing.enforceDeviceSyncLimit),
+    trialAi: pricing.trialAi,
+    proAi: pricing.proAi,
+    freeAi: pricing.freeAi,
+    maxFreeDevices: pricing.maxFreeDevices,
+    maxProDevices: pricing.maxProDevices,
+  };
+}
+
+function sanitizePublicFeatureFlags(flags) {
+  const src = flags && typeof flags === 'object' ? flags : DEFAULT_CONFIG_ENTRIES['feature-flags'];
+  const out = {};
+  for (const [k, v] of Object.entries(src)) {
+    if (v && typeof v === 'object') {
+      out[k] = { enabled: Boolean(v.enabled && !v.killSwitch) };
+    }
+  }
+  return out;
+}
+
 module.exports = {
   DOCUMENTS,
   DEFAULT_CONFIG_ENTRIES,
@@ -348,6 +376,8 @@ module.exports = {
   readPublicConfig,
   clearPublicConfigCache,
   publicBanner,
+  sanitizePublicPricing,
+  sanitizePublicFeatureFlags,
   renderPublishedPolicy,
   isFeatureEnabled,
   computeConfigRevision,

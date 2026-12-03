@@ -1652,7 +1652,7 @@
     }
     else if (S.state.page === 'finance') S.fn.loadFinancePage();
     else if (S.state.page === 'reports') S.fn.loadAnalytics();
-    else if (S.state.page === 'settings') { if (S.state.store.id) { S.fn.loadStoreProfile(); S.fn.loadIntegrationStatus(true); } S.fn.loadAccountSecurity(); }
+    else if (S.state.page === 'settings') { if (S.state.store.id) { S.fn.loadStoreProfile(); S.fn.loadIntegrationStatus(true); S.fn.loadSupportTickets?.(); } S.fn.loadAccountSecurity(); }
     else if (S.state.page === 'affiliate') S.fn.loadAffiliateLinks(0);
     else if (S.state.page === 'staff') S.fn.loadStaffPage();
     else if (S.state.page === 'channels') { S.fn.loadChannelCatalog(); if (S.state.channelState.view === 'orders') S.fn.loadChannelOrders(0); }

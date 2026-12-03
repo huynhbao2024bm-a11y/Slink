@@ -191,7 +191,32 @@ async function refresh() {
       plans.append(card);
     }
     if (vietqrCfg.enabled) await refreshVietqrHistory();
+    await refreshSubscriptionStatus();
   } catch (error) { $('billing-notice').textContent = error.message; }
+}
+
+async function refreshSubscriptionStatus() {
+  const box = $('billing-history');
+  const sum = $('billing-plan-summary');
+  const list = $('billing-tx-list');
+  if (!box || !sum || !list || !storeId) return;
+  try {
+    const res = await fetch('/api/stores/' + encodeURIComponent(storeId) + '/subscription-status', { credentials: 'same-origin', cache: 'no-store' });
+    if (!res.ok) return;
+    const st = await res.json();
+    box.hidden = false;
+    const planLabels = {
+      pro: `Đang dùng gói Pro (còn ${st.daysLeft} ngày)`,
+      trial: `Đang dùng thử miễn phí (còn ${st.daysLeft} ngày)`,
+      grace: `Gói vừa hết hạn — đang trong 3 ngày ân hạn (còn ${st.daysLeft} ngày trước khi chuyển về gói Miễn phí, dữ liệu vẫn được giữ nguyên)`,
+      free: 'Đang dùng gói Miễn phí (dữ liệu được giữ nguyên; nâng cấp Pro để mở khóa tính năng nâng cao)',
+    };
+    sum.textContent = planLabels[st.plan] || '';
+    const txs = st.transactions || [];
+    list.innerHTML = txs.length
+      ? txs.map((t) => `<div class="drawer-kv"><span><code>${esc(t.reference)}</code> · ${esc(t.channel.toUpperCase())} · ${esc(t.months)} tháng · ${esc(new Date(t.created_at).toLocaleDateString('vi-VN'))}</span><strong>${esc(money(Number(t.amount_vnd)))} (${esc(t.status)})</strong></div>`).join('')
+      : '<p class="muted-small" style="margin:0">Chưa có giao dịch thanh toán nào.</p>';
+  } catch {}
 }
 
 $('promo-apply-btn')?.addEventListener('click', async () => {

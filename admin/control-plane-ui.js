@@ -4,7 +4,9 @@
   const { api, escapeHtml, formatDateTime, formatVnd } = window.SlinkAdminApi;
 
   const TAB_META = {
+    'saas-finance': 'Tài chính SaaS (MRR/ARR/Churn) & Chi phí Hạ tầng',
     'vietqr-orders': 'Duyệt Chuyển khoản VietQR',
+    'support-tickets': 'Hỗ trợ Khách hàng (Tickets & SLA)',
     promos: 'Mã Khuyến mãi & Ưu đãi',
     'feature-flags': 'Feature Flags 3 Cấp & Kill-Switch',
     cms: 'CMS Trang chủ, Hướng dẫn & Thông báo',
@@ -17,7 +19,9 @@
   }
 
   async function loadTabData(tab) {
+    if (tab === 'saas-finance') return api('/api/platform/saas-finance');
     if (tab === 'vietqr-orders') return api('/api/platform/vietqr-orders');
+    if (tab === 'support-tickets') return api('/api/platform/support-tickets');
     if (tab === 'promos') return api('/api/platform/promos');
     if (tab === 'ops-inspector') return api('/api/platform/ops/inspector');
     if (['feature-flags', 'cms', 'tax-compliance'].includes(tab)) {
@@ -31,6 +35,86 @@
   }
 
   function renderTab(tab, data, role) {
+    if (tab === 'saas-finance') {
+      const f = data || {};
+      const costs = f.costs || [];
+      const catLabels = { domain: 'Tên miền', cloud: 'Cloud', database: 'Database', hosting: 'Hosting', email: 'Email', tools: 'Công cụ', marketing: 'Marketing', other: 'Khác' };
+      const cycleLabels = { monthly: 'Hàng tháng', yearly: 'Hàng năm', one_time: 'Một lần' };
+      return {
+        toolbarHtml: '<div class="toolbar-card"><div class="toolbar-title">Bảng chỉ số Tài chính SaaS &amp; Chi phí Hạ tầng định kỳ</div></div>',
+        listHtml: `
+          <div style="display:grid;gap:14px">
+            <div class="kpi-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px">
+              <div class="card"><div class="muted-small">MRR (Định kỳ/tháng)</div><strong style="font-size:20px">${escapeHtml(formatVnd(f.mrrVnd || 0))}</strong><div class="muted-small">${escapeHtml(f.activeProStores || 0)} shop Pro</div></div>
+              <div class="card"><div class="muted-small">ARR (Quy đổi năm)</div><strong style="font-size:20px">${escapeHtml(formatVnd(f.arrVnd || 0))}</strong><div class="muted-small">${escapeHtml(f.trialStores || 0)} dùng thử · ${escapeHtml(f.graceStores || 0)} ân hạn</div></div>
+              <div class="card"><div class="muted-small">ARPU / LTV</div><strong style="font-size:18px">${escapeHtml(formatVnd(f.arpuVnd || 0))}</strong><div class="muted-small">LTV: ${escapeHtml(formatVnd(f.ltvVnd || 0))}</div></div>
+              <div class="card"><div class="muted-small">Churn (30 ngày)</div><strong style="font-size:20px">${escapeHtml(f.churnPct ?? 0)}%</strong><div class="muted-small">${escapeHtml(f.churned30d || 0)} shop hết hạn</div></div>
+              <div class="card"><div class="muted-small">Thực thu tháng này</div><strong style="font-size:20px">${escapeHtml(formatVnd(f.revenueThisMonthVnd || 0))}</strong><div class="muted-small">Hoàn tiền: ${escapeHtml(formatVnd(f.refundedThisMonthVnd || 0))}</div></div>
+              <div class="card"><div class="muted-small">Chi phí hạ tầng/tháng</div><strong style="font-size:20px">${escapeHtml(formatVnd(f.monthlyInfraCostVnd || 0))}</strong><div class="muted-small">Chờ VietQR: ${escapeHtml(f.pendingVietqrCount || 0)} (${escapeHtml(formatVnd(f.pendingVietqrVnd || 0))})</div></div>
+              <div class="card"><div class="muted-small">Lợi nhuận ròng tháng</div><strong style="font-size:20px;color:${Number(f.netProfitThisMonthVnd || 0) >= 0 ? 'var(--success,#0F6B4E)' : 'var(--danger,#b3261e)'}">${escapeHtml(formatVnd(f.netProfitThisMonthVnd || 0))}</strong><div class="muted-small">Thu - Hoàn - Hạ tầng</div></div>
+            </div>
+            ${role === 'super' ? `
+              <form class="card cp-form" data-cp-form="infra-cost-add">
+                <h3>Thêm khoản chi hạ tầng định kỳ</h3>
+                <div class="form-grid-3">
+                  <div class="field"><label>Nhà cung cấp *</label><input name="vendor" required placeholder="Supabase / Render / Resend..." /></div>
+                  <div class="field"><label>Nhóm chi</label><select name="category"><option value="database">Database</option><option value="hosting">Hosting</option><option value="cloud">Cloud</option><option value="email">Email</option><option value="domain">Tên miền</option><option value="tools">Công cụ</option><option value="marketing">Marketing</option><option value="other">Khác</option></select></div>
+                  <div class="field"><label>Chu kỳ</label><select name="cycle"><option value="monthly">Hàng tháng</option><option value="yearly">Hàng năm</option><option value="one_time">Một lần</option></select></div>
+                  <div class="field"><label>Số tiền (VND) *</label><input name="amountVnd" type="number" min="0" required value="0" /></div>
+                  <div class="field"><label>Ngày gia hạn (1-31)</label><input name="billingDay" type="number" min="1" max="31" /></div>
+                  <div class="field"><label>Email quản trị TK</label><input name="ownerEmail" type="email" placeholder="huynhbao2024.bm@gmail.com" /></div>
+                </div>
+                <div class="field"><label>Ghi chú</label><input name="note" placeholder="Gói Pro / Thẻ thanh toán / Phương án bàn giao..." /></div>
+                <button type="submit" class="btn btn-primary btn-sm" style="margin-top:8px">Lưu khoản chi</button>
+              </form>` : ''}
+            <div class="card">
+              <h3>Danh mục nhà cung cấp &amp; chi phí định kỳ (${costs.length})</h3>
+              ${costs.length ? costs.map((c) => `
+                <div class="drawer-kv" style="align-items:center">
+                  <span><strong>${escapeHtml(c.vendor)}</strong> (${escapeHtml(catLabels[c.category] || c.category)}) · ${escapeHtml(cycleLabels[c.cycle] || c.cycle)}${c.billing_day ? ' · Ngày ' + escapeHtml(c.billing_day) : ''}${c.owner_email ? ' · ' + escapeHtml(c.owner_email) : ''}${c.note ? ' — ' + escapeHtml(c.note) : ''}</span>
+                  <span style="display:flex;gap:8px;align-items:center"><strong>${escapeHtml(formatVnd(c.amount_vnd))}</strong>${role === 'super' ? `<button type="button" class="btn btn-danger btn-sm" data-cp-action="infra-cost-delete" data-id="${escapeHtml(c.id)}">Xóa</button>` : ''}</span>
+                </div>`).join('') : '<p class="muted-small">Chưa có khoản chi hạ tầng nào được ghi nhận.</p>'}
+            </div>
+          </div>`,
+      };
+    }
+
+    if (tab === 'support-tickets') {
+      const items = data.items || [];
+      const stLabels = { open: 'Mới', in_progress: 'Đang xử lý', waiting_user: 'Chờ khách', closed: 'Đã đóng' };
+      const stBadge = { open: 'badge-warn', in_progress: 'badge-info', waiting_user: 'badge-neutral', closed: 'badge-success' };
+      return {
+        toolbarHtml: '<div class="toolbar-card"><div class="toolbar-title">Hàng chờ Ticket Hỗ trợ (SLA: phản hồi ≤ 4h · thanh toán/hệ thống ≤ 1h)</div></div>',
+        listHtml: items.length ? items.map((t) => {
+          const msgsHtml = (t.messages || []).map((m) => `<div style="padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:13px"><strong>${escapeHtml(m.sender_name)}</strong> <small class="muted-small">(${escapeHtml(m.sender_type)} · ${escapeHtml(formatDateTime(m.created_at))})</small><div>${escapeHtml(m.body)}</div></div>`).join('');
+          const canAct = ['super', 'ops'].includes(role);
+          return `
+            <article class="row" style="display:grid;gap:8px">
+              <div class="row-head">
+                <strong class="row-title"><code>${escapeHtml(t.ticket_code)}</code> · ${escapeHtml(t.subject)}</strong>
+                <span class="badge ${stBadge[t.status] || 'badge-neutral'}">${escapeHtml(stLabels[t.status] || t.status)}</span>
+              </div>
+              <div class="row-meta">
+                <span>Cửa hàng: <strong>${escapeHtml(t.store_name)}</strong></span>
+                <span>Email: <strong>${escapeHtml(t.user_email)}</strong></span>
+                <span>Loại: <strong>${escapeHtml(t.category)}</strong></span>
+                <span>Phụ trách: <strong>${escapeHtml(t.assigned_to || 'Chưa gán')}</strong></span>
+                <span>Cập nhật: <strong>${escapeHtml(formatDateTime(t.updated_at))}</strong></span>
+              </div>
+              <div style="display:grid;gap:6px">${msgsHtml}</div>
+              ${canAct ? `
+                <form data-cp-form="ticket-reply" data-id="${escapeHtml(t.id)}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                  <input name="assignedTo" class="input-sm" value="${escapeHtml(t.assigned_to || '')}" placeholder="Phụ trách (CEO/COO/Ops)" style="width:160px" />
+                  <input name="body" class="input-sm" required placeholder="Nhập câu trả lời cho khách..." style="flex:1;min-width:220px" />
+                  <select name="nextStatus" class="input-sm"><option value="waiting_user">Chờ khách phản hồi</option><option value="in_progress">Đang xử lý</option><option value="closed">Trả lời &amp; Đóng</option></select>
+                  <button type="submit" class="btn btn-primary btn-sm">Gửi phản hồi</button>
+                  ${t.status !== 'closed' ? `<button type="button" class="btn btn-outline btn-sm" data-cp-action="ticket-close" data-id="${escapeHtml(t.id)}">Đóng Ticket</button>` : ''}
+                </form>` : ''}
+            </article>`;
+        }).join('') : '<div class="row">Chưa có yêu cầu hỗ trợ nào.</div>',
+      };
+    }
+
     if (tab === 'vietqr-orders') {
       const items = data.items || [];
       return {

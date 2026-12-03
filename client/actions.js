@@ -2538,6 +2538,8 @@
     else if (type === 'settings') S.fn.saveSettings(form);
     else if (type === 'loyalty-settings') S.fn.saveLoyaltySettings(form);
     else if (type === 'integration-settings') S.fn.saveIntegrationSettings(form);
+    else if (type === 'support-ticket-create') S.fn.submitSupportTicket(form);
+    else if (type === 'support-ticket-reply') S.fn.submitSupportTicketReply(form);
     else if (type === 'order-shipping') S.fn.saveOrderShipping(form);
     else if (type === 'staff-invite') S.fn.saveStaffInvitation(form);
     else if (type === 'staff-direct-create') S.fn.saveStaffDirectCreate(form);

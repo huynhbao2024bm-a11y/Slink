@@ -1160,6 +1160,12 @@
       } else if (act === 'rollback-config') {
         await api('/api/platform/config/rollback', { method: 'POST', body: { eventId: id } });
         showToast('Đã khôi phục cấu hình về phiên bản trước.');
+      } else if (act === 'ticket-close') {
+        await api(`/api/platform/support-tickets/${id}/status`, { method: 'POST', body: { status: 'closed' } });
+        showToast('Đã đóng Ticket hỗ trợ.');
+      } else if (act === 'infra-cost-delete') {
+        await api(`/api/platform/saas-finance/costs/${id}/delete`, { method: 'POST', body: {} });
+        showToast('Đã xóa khoản chi hạ tầng.');
       }
       await loadCurrentTab();
     } catch (err) {
@@ -1301,6 +1307,31 @@
         };
         await api('/api/platform/config/extended', { method: 'POST', body: { key: 'remote-config', revision: Number(cpForm.dataset.revision || 0), reason: cpForm.elements.reason.value, value } });
         showToast('Đã lưu Remote Config.');
+      } else if (kind === 'infra-cost-add') {
+        await api('/api/platform/saas-finance/costs', {
+          method: 'POST',
+          body: {
+            vendor: cpForm.elements.vendor.value,
+            category: cpForm.elements.category.value,
+            cycle: cpForm.elements.cycle.value,
+            amountVnd: Number(cpForm.elements.amountVnd.value || 0),
+            billingDay: cpForm.elements.billingDay.value ? Number(cpForm.elements.billingDay.value) : null,
+            ownerEmail: cpForm.elements.ownerEmail.value,
+            note: cpForm.elements.note.value,
+          },
+        });
+        showToast('Đã lưu khoản chi hạ tầng.');
+      } else if (kind === 'ticket-reply') {
+        const tid = cpForm.dataset.id;
+        await api(`/api/platform/support-tickets/${tid}/reply`, {
+          method: 'POST',
+          body: {
+            body: cpForm.elements.body.value,
+            nextStatus: cpForm.elements.nextStatus.value,
+            assignedTo: cpForm.elements.assignedTo.value.trim(),
+          },
+        });
+        showToast('Đã gửi phản hồi Ticket.');
       } else if (kind === 'config-extended') {
         const parsed = JSON.parse(cpForm.elements.jsonValue.value);
         await api('/api/platform/config/extended', {

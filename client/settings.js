@@ -374,7 +374,71 @@
       `<section class='settings-panel settings-group' data-label='Cửa hàng'>${storeInfoBlock}${subscriptionBlock}${loyaltyBlock}${S.fn.renderBusinessProfileSettings(canEdit)}</section>` +
       `<section class='settings-panel settings-group' data-label='Bán hàng & Thiết bị'>${S.fn.renderPosPrefsSettings()}${printerBlock}</section>` +
       (integrationsBlock ? `<section class='settings-panel settings-group' data-label='Ngân hàng & Đối tác'>${integrationsBlock}</section>` : '') +
-      `<section class='settings-panel settings-group' data-label='Tài khoản & Hệ thống'>${S.fn.renderAccountSummary()}${S.fn.renderChangePasswordForm()}${S.fn.renderAccountSecurity()}${S.fn.renderDeviceSettings()}</section>`;
+      `<section class='settings-panel settings-group' data-label='Tài khoản & Hệ thống'>${S.fn.renderAccountSummary()}${S.fn.renderChangePasswordForm()}${S.fn.renderAccountSecurity()}${S.fn.renderSupportTicketsSection()}${S.fn.renderDeviceSettings()}</section>`;
+  }
+
+  S.fn.loadSupportTickets = async function loadSupportTickets() {
+    if (!S.state.authSession || !S.state.store.id) return;
+    S.state.supportTicketsState = S.state.supportTicketsState || { items: [], loading: false, error: '' };
+    S.state.supportTicketsState.loading = true;
+    try {
+      const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/support-tickets`);
+      S.state.supportTicketsState = { items: res.items || [], loading: false, error: '' };
+    } catch (err) {
+      S.state.supportTicketsState = { items: S.state.supportTicketsState?.items || [], loading: false, error: err.message || '' };
+    }
+    if (S.state.page === 'settings') S.fn.render();
+  }
+
+  S.fn.renderSupportTicketsSection = function renderSupportTicketsSection() {
+    if (!S.state.store.id) return '';
+    const st = S.state.supportTicketsState || { items: [], loading: false, error: '' };
+    const statusLabels = { open: 'Mới tiếp nhận', in_progress: 'Đang xử lý', waiting_user: 'Chờ bạn phản hồi', closed: 'Đã đóng' };
+    const catLabels = { technical: 'Kỹ thuật', billing: 'Thanh toán / Gói', account: 'Tài khoản', operations: 'Nghiệp vụ' };
+    const listHtml = (st.items || []).map((t) => {
+      const msgs = (t.messages || []).map((m) => `<div style='padding:6px 8px;border-radius:8px;background:${m.sender_type === 'admin' ? 'var(--surface-subtle)' : 'transparent'};border:1px solid var(--border);font-size:13px'><strong>${S.fn.esc(m.sender_name || (m.sender_type === 'admin' ? 'Hỗ trợ Slink' : 'Bạn'))}</strong> <small class='muted'>${S.fn.humanDate(m.created_at, true)}</small><div>${S.fn.esc(m.body)}</div></div>`).join('');
+      const replyForm = t.status !== 'closed'
+        ? `<form data-form='support-ticket-reply' data-id='${S.fn.esc(t.id)}' style='display:flex;gap:8px;margin-top:8px'><input class='input' name='body' maxlength='2000' required placeholder='Phản hồi thêm...'/><button class='btn btn-secondary' type='submit'>Gửi</button></form>`
+        : '';
+      return `<details class='work-details' style='margin-top:8px'><summary><code>${S.fn.esc(t.ticket_code)}</code> · <strong>${S.fn.esc(t.subject)}</strong> · <span class='muted'>${S.fn.esc(statusLabels[t.status] || t.status)}</span></summary><div style='display:grid;gap:6px;margin-top:8px'><small class='muted'>Danh mục: ${S.fn.esc(catLabels[t.category] || t.category)}</small>${msgs}${replyForm}</div></details>`;
+    }).join('');
+    return `<section class='panel settings-panel settings-card'><div class='settings-card-head'><h2>Hỗ trợ kỹ thuật &amp; CSKH (SLA ≤ 4h)</h2></div><form data-form='support-ticket-create'><div class='form-grid'><div class='form-field'><label class='input-label' for='ticket-category'>Danh mục</label><select class='input' id='ticket-category' name='category'><option value='technical'>Kỹ thuật</option><option value='billing'>Thanh toán / Gói</option><option value='account'>Tài khoản &amp; Phân quyền</option><option value='operations'>Nghiệp vụ bán hàng</option></select></div><div class='form-field'><label class='input-label' for='ticket-subject'>Tiêu đề *</label><input class='input' id='ticket-subject' name='subject' required minlength='3' maxlength='160' placeholder='Mô tả ngắn vấn đề...'/></div><div class='form-field full'><label class='input-label' for='ticket-body'>Chi tiết *</label><textarea class='input' id='ticket-body' name='body' rows='2' required maxlength='2000' placeholder='Nhập nội dung cần hỗ trợ...'></textarea></div></div><div class='modal-footer settings-form-footer'><a class='btn btn-secondary' href='/lien-he'>Kênh liên hệ &amp; SLA</a><button class='btn btn-primary' type='submit'>Gửi yêu cầu hỗ trợ</button></div></form>${listHtml ? `<div style='margin-top:12px'><strong>Yêu cầu gần đây</strong>${listHtml}</div>` : (st.loading ? `<p class='muted'>Đang tải yêu cầu hỗ trợ…</p>` : '')}</section>`;
+  }
+
+  S.fn.submitSupportTicket = async function submitSupportTicket(form) {
+    const fd = new FormData(form);
+    const submitBtn = form.querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/support-tickets`, {
+        method: 'POST',
+        body: { category: String(fd.get('category') || 'technical'), subject: String(fd.get('subject') || '').trim(), body: String(fd.get('body') || '').trim() },
+      });
+      form.reset();
+      S.fn.toast('Đã gửi yêu cầu hỗ trợ', `Mã theo dõi: ${res.item?.ticket_code || ''}`);
+      await S.fn.loadSupportTickets();
+    } catch (err) {
+      S.fn.toast('Chưa gửi được yêu cầu', err.message, 'error');
+    } finally {
+      if (submitBtn && submitBtn.isConnected) submitBtn.disabled = false;
+    }
+  }
+
+  S.fn.submitSupportTicketReply = async function submitSupportTicketReply(form) {
+    const ticketId = form.dataset.id;
+    const fd = new FormData(form);
+    const body = String(fd.get('body') || '').trim();
+    if (!ticketId || !body) return;
+    try {
+      await S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/support-tickets/${encodeURIComponent(ticketId)}/reply`, {
+        method: 'POST',
+        body: { body },
+      });
+      S.fn.toast('Đã gửi phản hồi');
+      await S.fn.loadSupportTickets();
+    } catch (err) {
+      S.fn.toast('Chưa gửi được phản hồi', err.message, 'error');
+    }
   }
 
 
