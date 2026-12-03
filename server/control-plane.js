@@ -87,7 +87,7 @@ function renderGuidesHtml(guides, identity, origin) {
     <div id="guide-list">${sectionsHtml}</div>
     <nav class="nav">
       <a href="/">← Quay lại Slink POS</a>
-      <a href="/#pricing">Bảng giá gói Slink</a>
+      <a href="/goi-slink">Bảng giá gói Slink</a>
       <a href="/lien-he">Liên hệ &amp; Hỗ trợ</a>
       <a href="/legal/terms">Điều khoản</a>
       <a href="/legal/privacy">Bảo mật</a>
@@ -400,7 +400,7 @@ function registerControlPlaneRoutes(app, { pool, env }) {
     const body = String(request.body?.body || '').trim().slice(0, 2000);
     const channel = ['in_app', 'banner', 'email'].includes(request.body?.channel) ? request.body.channel : 'in_app';
     const targetSegment = ['all', 'trial', 'pro', 'expiring_soon', 'store'].includes(request.body?.targetSegment) ? request.body.targetSegment : 'all';
-    const storeId = targetSegment === 'store' ? String(request.body?.targetStoreId || '') : null;
+    const storeId = targetSegment === 'store' ? String(request.body?.storeId || request.body?.targetStoreId || '') : null;
     if (!title || !body || (targetSegment === 'store' && !UUID.test(storeId))) {
       throw new ApiError(400, 'invalid_announcement', 'Nhập tiêu đề, nội dung và cửa hàng nhận nếu áp dụng.');
     }

@@ -35,7 +35,9 @@ function registerSubscriptionRoutes(app, { pool, env, payos = makePayosSubscript
 
   const assetFolder = path.join(__dirname,'..','admin');
   app.get(PAGE, async (request, reply) => {
-    await owner(request,'latest',{},request.query.store);
+    if (request.query?.store) {
+      await owner(request, 'latest', {}, request.query.store);
+    }
     return reply.header('cache-control','no-store').header('x-robots-tag','noindex, nofollow').sendFile('subscription.html',assetFolder);
   });
   app.get(PAGE + '/page.js', async (_request, reply) => reply.sendFile('subscription.js',assetFolder));
