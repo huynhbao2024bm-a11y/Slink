@@ -607,7 +607,7 @@
                 <div class="form-grid-3" data-pricing-plan-row style="align-items:end;padding:8px;border:1px solid var(--border);border-radius:8px">
                   <label>Số tháng <input type="number" data-plan-field="months" min="1" max="60" required value="${escapeHtml(plan.months ?? 1)}"></label>
                   <label>Giá gốc (VND) <input type="number" data-plan-field="priceVnd" min="0" required value="${escapeHtml(plan.priceVnd ?? 0)}"></label>
-                  <label>Giá KM (tùy chọn) <input type="number" data-plan-field="promoVnd" min="0" value="${plan.promoVnd != null ? escapeHtml(plan.promoVnd) : ''}"></label>
+                  <label>Giá KM (tùy chọn) <input type="number" data-plan-field="promoVnd" min="1" value="${plan.promoVnd != null ? escapeHtml(plan.promoVnd) : ''}"></label>
                   <label style="grid-column:1 / span 2">Mô tả ngắn <input type="text" data-plan-field="description" maxlength="120" value="${escapeHtml(plan.description || '')}"></label>
                   <button type="button" class="btn btn-danger btn-sm" data-remove-row>Xóa gói</button>
                 </div>

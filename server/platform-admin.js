@@ -102,7 +102,7 @@ function registerPlatformAdminRoutes(app, { pool, env, sendOtp = deliverEmail, a
     }
     return reply.header('cache-control', 'no-store').header('x-robots-tag', 'noindex, nofollow').sendFile('admin.html', path.join(__dirname, '..', 'admin'));
   });
-  for (const file of ['admin.css', 'admin.js', 'admin-api.js', 'admin-charts.js', 'admin-views.js', 'login.js']) {
+  for (const file of ['admin.css', 'admin.js', 'admin-api.js', 'admin-charts.js', 'admin-views.js', 'control-plane-ui.js', 'login.js']) {
     app.get(ADMIN_PATH + '/' + file, async (_request, reply) => reply.header('cache-control', 'no-store').sendFile(file, path.join(__dirname, '..', 'admin')));
   }
 

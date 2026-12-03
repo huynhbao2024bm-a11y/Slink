@@ -374,8 +374,38 @@
     const debtVnd = Math.max(0, Math.trunc(Number(customer.debt || customer.balanceVnd || 0)));
     const message = `Chào ${customer.name}, ${S.state.store.settings.storeName} xin nhắc khoản còn phải thanh toán là ${S.fn.moneyVndText(debtVnd)}. Nếu bạn đã thanh toán, vui lòng phản hồi để cửa hàng kiểm tra. Cảm ơn bạn!`;
     S.state.activeDebtQrPreview = { dataUrl: '', blob: null, filename: '', text: message };
-    const body = `<label class='form-field'><span class='input-label'>Lời nhắc${customer.phone ? ' · ' + S.fn.esc(customer.phone) : ''}</span><textarea class='input finance-reminder-text' rows='4' data-finance-reminder>${S.fn.esc(message)}</textarea></label>`;
-    const share = window.SlinkAndroid || typeof navigator.share === 'function' ? `<button class='btn btn-primary' type='button' data-action='share-finance-reminder'>Chia sẻ</button>` : '';
+
+    if (!S.state.integrationState.data && typeof S.fn.loadIntegrationStatus === 'function') {
+      try { await S.fn.loadIntegrationStatus(); } catch (_) {}
+    }
+    const intSettings = S.state.integrationState.data?.settings || {};
+    let qrSection = `<p class='muted' style='margin:8px 0 0;font-size:13px'>Cấu hình tài khoản ngân hàng VietQR trong Cài đặt để tạo ảnh mã QR nhắc nợ.</p>`;
+    if (intSettings.bankBin && intSettings.bankAccountNumber && debtVnd > 0 && window.SlinkReceiptImage?.renderDebtVietQrCardPng) {
+      try {
+        const rendered = await window.SlinkReceiptImage.renderDebtVietQrCardPng({
+          storeName: S.state.store.settings.storeName,
+          customerName: customer.name,
+          customerPhone: customer.phone || '',
+          bankBin: intSettings.bankBin,
+          accountNumber: intSettings.bankAccountNumber,
+          accountName: intSettings.bankAccountName || '',
+          amountVnd: debtVnd,
+          description: `TT NO ${customer.phone || customer.name}`.slice(0, 50),
+        });
+        if (rendered?.dataUrl) {
+          S.state.activeDebtQrPreview = {
+            dataUrl: rendered.dataUrl,
+            blob: rendered.blob || null,
+            filename: `nhac-no-${(customer.phone || customer.name || 'khach').replace(/[^a-z0-9_-]+/gi, '-')}.png`,
+            text: message,
+          };
+          qrSection = `<div style='text-align:center;margin-top:12px'><img src='${rendered.dataUrl}' alt='Mã VietQR nhắc nợ' style='max-width:260px;width:100%;border-radius:10px;border:1px solid var(--border)'/><div class='heading-actions' style='justify-content:center;margin-top:8px'><button class='btn btn-secondary' type='button' data-action='download-debt-qr-png'>Tải ảnh QR</button><button class='btn btn-secondary' type='button' data-action='share-debt-qr-png'>Chia sẻ ảnh QR</button></div></div>`;
+        }
+      } catch (_) {}
+    }
+
+    const body = `<label class='form-field'><span class='input-label'>Lời nhắc${customer.phone ? ' · ' + S.fn.esc(customer.phone) : ''}</span><textarea class='input finance-reminder-text' rows='4' data-finance-reminder>${S.fn.esc(message)}</textarea></label>${qrSection}`;
+    const share = window.SlinkAndroid || typeof navigator.share === 'function' ? `<button class='btn btn-primary' type='button' data-action='share-finance-reminder'>Chia sẻ lời nhắc</button>` : '';
     S.fn.showModal('Nhắc nợ khách hàng', '', body, `<button class='btn btn-secondary' type='button' data-action='copy-finance-reminder'>Sao chép</button>${share}`);
   }
 

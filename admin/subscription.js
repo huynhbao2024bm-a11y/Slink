@@ -13,13 +13,13 @@ let activePromoCode = '';
 let activePromoInfo = null;
 let lastPlans = [];
 
-function discountedAmount(plan) {
+function discountedAmount(plan, includePromo = true) {
   let base = plan.promoVnd ?? plan.priceVnd;
   if (currentReward && currentReward.monthsLeft) {
     const applied = Math.min(plan.months, currentReward.monthsLeft);
     base = Math.max(1, base - Math.round(base * currentReward.percent * applied / (100 * plan.months)));
   }
-  if (activePromoInfo) {
+  if (includePromo && activePromoInfo) {
     if (activePromoInfo.discountType === 'percent') {
       base = Math.max(0, base - Math.round(base * Number(activePromoInfo.discountValue || 0) / 100));
     } else if (activePromoInfo.discountType === 'fixed') {
@@ -100,7 +100,7 @@ async function create(plan, existingRequestId = null, fixedAmount = null) {
   $('billing-notice').textContent = '';
   for (const button of $('billing-plans').querySelectorAll('button')) button.disabled = true;
   try {
-    const amount = fixedAmount ?? discountedAmount(plan);
+    const amount = fixedAmount ?? discountedAmount(plan, false);
     const pending = JSON.parse(sessionStorage.getItem(pendingKey) || 'null');
     if (pending && !existingRequestId && (pending.months !== plan.months || pending.expectedAmount !== amount)) {
       throw new Error('Còn một yêu cầu đang chờ. Kiểm tra giao dịch trước khi đổi gói.');
