@@ -274,7 +274,7 @@ function requireCsrf(request, env, { adminCookie = false } = {}) {
   }
 }
 
-async function deliverEmail(env, email, subject, text, developmentUrl) {
+async function deliverEmail(env, email, subject, text, developmentUrl, options = {}) {
   const effectiveUrl = env.EMAIL_DELIVERY_URL || (env.RESEND_API_KEY?.trim() ? 'https://api.resend.com/emails' : '');
   const effectiveToken = env.EMAIL_DELIVERY_TOKEN || env.RESEND_API_KEY || '';
   if (!effectiveUrl) {
@@ -304,9 +304,11 @@ async function deliverEmail(env, email, subject, text, developmentUrl) {
       },
       body: JSON.stringify({
         ...(typeof env.EMAIL_FROM === 'string' && env.EMAIL_FROM.trim() ? { from: env.EMAIL_FROM.trim() } : {}),
+        ...(typeof options.replyTo === 'string' && options.replyTo.trim() ? { reply_to: options.replyTo.trim() } : {}),
         to: email,
         subject,
         text,
+        ...(typeof options.html === 'string' && options.html ? { html: options.html } : {}),
       }),
       signal: AbortSignal.timeout(8000),
     });

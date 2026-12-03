@@ -6,8 +6,10 @@ const {
 const { withStore, withUser } = require('./db');
 const {
   DOCUMENTS, DEFAULT_CONFIG_ENTRIES, validateConfig, readPublicConfig,
-  clearPublicConfigCache, publicBanner, computeConfigRevision,
+  clearPublicConfigCache, publicBanner, sanitizePublicPricing, sanitizePublicFeatureFlags,
+  computeConfigRevision,
 } = require('./platform-config');
+const { sendLifecycleEmail } = require('./lifecycle-emails');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -86,8 +88,10 @@ function renderGuidesHtml(guides, identity, origin) {
     <nav class="nav">
       <a href="/">← Quay lại Slink POS</a>
       <a href="/#pricing">Bảng giá gói Slink</a>
+      <a href="/lien-he">Liên hệ &amp; Hỗ trợ</a>
       <a href="/legal/terms">Điều khoản</a>
       <a href="/legal/privacy">Bảo mật</a>
+      <a href="/legal/dpa">DPA</a>
       <span style="color:#666">Hỗ trợ: ${esc(email)}</span>
     </nav>
   </main>
@@ -190,6 +194,8 @@ function registerControlPlaneRoutes(app, { pool, env }) {
       return reply.code(304).header('etag', etag).send();
     }
     const vietqrCfg = config.vietqr?.value || DEFAULT_CONFIG_ENTRIES.vietqr;
+    const rawTax = config['tax-rules']?.value || DEFAULT_CONFIG_ENTRIES['tax-rules'];
+    const rawRemote = config['remote-config']?.value || DEFAULT_CONFIG_ENTRIES['remote-config'];
     return reply
       .header('etag', etag)
       .header('cache-control', 'no-cache')
@@ -198,14 +204,20 @@ function registerControlPlaneRoutes(app, { pool, env }) {
         maintenance: config.maintenance?.value || { enabled: false, message: '' },
         banner: publicBanner(config),
         identity: config.identity?.value || {},
-        pricing: config.pricing?.value || null,
+        pricing: sanitizePublicPricing(config.pricing?.value),
         flags: config.flags?.value || DEFAULT_CONFIG_ENTRIES.flags,
-        featureFlags: config['feature-flags']?.value || DEFAULT_CONFIG_ENTRIES['feature-flags'],
+        featureFlags: sanitizePublicFeatureFlags(config['feature-flags']?.value),
         vietqrPublic: vietqrCfg.enabled ? vietqrCfg : { enabled: false },
         cmsHome: config['cms-home']?.value || DEFAULT_CONFIG_ENTRIES['cms-home'],
-        guides: config.guides?.value || DEFAULT_CONFIG_ENTRIES.guides,
-        taxRules: config['tax-rules']?.value || DEFAULT_CONFIG_ENTRIES['tax-rules'],
-        remoteConfig: config['remote-config']?.value || DEFAULT_CONFIG_ENTRIES['remote-config'],
+        taxRules: {
+          rules: Array.isArray(rawTax.rules) ? rawTax.rules : [],
+          reportHeaderNote: rawTax.reportHeaderNote || '',
+        },
+        remoteConfig: {
+          maxImageUploadMb: rawRemote.maxImageUploadMb ?? 5,
+          defaultTrialDays: rawRemote.defaultTrialDays ?? 14,
+          pwaVersionNote: rawRemote.pwaVersionNote || '',
+        },
         documents: Array.from(DOCUMENTS.keys()),
       });
   });
@@ -350,10 +362,22 @@ function registerControlPlaneRoutes(app, { pool, env }) {
     if (!decision) throw new ApiError(400, 'invalid_status', 'Chọn duyệt hoặc từ chối.');
 
     try {
-      return await withVerifiedAdmin(auth, async (client) => {
+      const reviewed = await withVerifiedAdmin(auth, async (client) => {
         const res = await client.query('SELECT public.platform_control_plane_review_vietqr($1, $2, $3) AS value', [id, decision, reviewNote]);
         return res.rows[0].value;
       });
+      if (reviewed?.storeId) {
+        sendLifecycleEmail(pool, env, decision === 'approved' ? 'payment_success' : 'payment_failed', {
+          storeId: reviewed.storeId,
+          reference: reviewed.transferRef || id,
+          amountVnd: reviewed.amountVnd,
+          months: reviewed.planMonths,
+          channel: 'vietqr',
+          reason: reviewNote || undefined,
+          eventKey: `vietqr:${id}:${decision}`,
+        }).catch(() => {});
+      }
+      return reviewed;
     } catch (error) {
       if (error.code === 'P0002') throw new ApiError(404, 'not_found', 'Không tìm thấy giao dịch VietQR.');
       if (error.code === '42501') throw new ApiError(403, 'admin_role_forbidden', 'Xác thực lại quyền quản trị.');
