@@ -485,6 +485,129 @@ function registerControlPlaneRoutes(app, { pool, env }) {
     return callAdmin(auth, 'inspector');
   });
 
+  // 8. Support Tickets (Store & Admin)
+  async function callStoreTicket(userId, operation, storeId, args = {}) {
+    try {
+      return await withUser(pool, userId, async (client) => {
+        const res = await client.query('SELECT public.platform_store_tickets_rpc($1, $2, $3::jsonb) AS value', [operation, storeId, JSON.stringify(args)]);
+        return res.rows[0].value;
+      });
+    } catch (error) {
+      if (error.code === '42501') throw new ApiError(403, 'forbidden', 'Bạn không có quyền truy cập hỗ trợ của cửa hàng này.');
+      if (error.code === 'P0002') throw new ApiError(404, 'not_found', 'Không tìm thấy yêu cầu hỗ trợ.');
+      if (error.code === '22023') throw new ApiError(400, error.message || 'invalid_input', 'Thông tin yêu cầu hỗ trợ chưa hợp lệ hoặc đã đóng.');
+      throw error;
+    }
+  }
+
+  app.get('/api/stores/:storeId/support-tickets', async (request) => {
+    const auth = await authenticate(pool, request, env);
+    const { storeId } = request.params;
+    if (!UUID.test(storeId)) throw new ApiError(400, 'invalid_store', 'Cửa hàng không hợp lệ.');
+    return { items: await callStoreTicket(auth.userId, 'list', storeId) };
+  });
+
+  app.post('/api/stores/:storeId/support-tickets', async (request) => {
+    const auth = await authenticate(pool, request, env);
+    requireCsrf(request, env);
+    const { storeId } = request.params;
+    if (!UUID.test(storeId)) throw new ApiError(400, 'invalid_store', 'Cửa hàng không hợp lệ.');
+    const item = await callStoreTicket(auth.userId, 'create', storeId, {
+      category: request.body?.category,
+      subject: request.body?.subject,
+      body: request.body?.body,
+      priority: request.body?.priority,
+    });
+    return { item };
+  });
+
+  app.post('/api/stores/:storeId/support-tickets/:ticketId/reply', async (request) => {
+    const auth = await authenticate(pool, request, env);
+    requireCsrf(request, env);
+    const { storeId, ticketId } = request.params;
+    if (!UUID.test(storeId) || !UUID.test(ticketId)) throw new ApiError(400, 'invalid_id', 'Mã cửa hàng hoặc yêu cầu không hợp lệ.');
+    const item = await callStoreTicket(auth.userId, 'reply', storeId, { ticketId, body: request.body?.body });
+    return { item };
+  });
+
+  app.get('/api/platform/support-tickets', async (request) => {
+    const { auth } = await identifyAdmin(request, ['super', 'ops', 'auditor']);
+    const status = request.query?.status ? String(request.query.status) : null;
+    const items = await withVerifiedAdmin(auth, async (client) => {
+      const res = await client.query('SELECT public.platform_admin_tickets_rpc($1, $2::jsonb) AS value', ['list', JSON.stringify({ status })]);
+      return res.rows[0].value;
+    });
+    return { items };
+  });
+
+  app.post('/api/platform/support-tickets/:id/reply', async (request) => {
+    const { auth } = await identifyAdmin(request, ['super', 'ops']);
+    const { id } = request.params;
+    if (!UUID.test(id)) throw new ApiError(400, 'invalid_id', 'Mã ticket không hợp lệ.');
+    const item = await withVerifiedAdmin(auth, async (client) => {
+      const res = await client.query('SELECT public.platform_admin_tickets_rpc($1, $2::jsonb) AS value', ['reply', JSON.stringify({
+        ticketId: id,
+        body: request.body?.body,
+        nextStatus: request.body?.nextStatus,
+        assignedTo: request.body?.assignedTo,
+      })]);
+      return res.rows[0].value;
+    });
+    return { item };
+  });
+
+  app.post('/api/platform/support-tickets/:id/status', async (request) => {
+    const { auth } = await identifyAdmin(request, ['super', 'ops']);
+    const { id } = request.params;
+    if (!UUID.test(id)) throw new ApiError(400, 'invalid_id', 'Mã ticket không hợp lệ.');
+    const item = await withVerifiedAdmin(auth, async (client) => {
+      const res = await client.query('SELECT public.platform_admin_tickets_rpc($1, $2::jsonb) AS value', ['update', JSON.stringify({
+        ticketId: id,
+        nextStatus: request.body?.status,
+        assignedTo: request.body?.assignedTo,
+      })]);
+      return res.rows[0].value;
+    });
+    return { item };
+  });
+
+  // 9. SaaS Finance & Infrastructure Cost Ledger
+  app.get('/api/platform/saas-finance', async (request) => {
+    const { auth } = await identifyAdmin(request, ['super', 'auditor']);
+    return withVerifiedAdmin(auth, async (client) => {
+      const res = await client.query('SELECT public.platform_admin_finance_rpc($1, $2::jsonb) AS value', ['summary', '{}']);
+      return res.rows[0].value;
+    });
+  });
+
+  app.post('/api/platform/saas-finance/costs', async (request) => {
+    const { auth } = await identifyAdmin(request, ['super']);
+    const vendor = String(request.body?.vendor || '').trim();
+    if (!vendor) throw new ApiError(400, 'invalid_vendor', 'Nhập tên nhà cung cấp hạ tầng.');
+    return withVerifiedAdmin(auth, async (client) => {
+      const res = await client.query('SELECT public.platform_admin_finance_rpc($1, $2::jsonb) AS value', ['upsert-cost', JSON.stringify({
+        id: request.body?.id || null,
+        vendor,
+        category: request.body?.category || 'hosting',
+        cycle: request.body?.cycle || 'monthly',
+        amountVnd: Number(request.body?.amountVnd || 0),
+        billingDay: request.body?.billingDay ? Number(request.body.billingDay) : null,
+        ownerEmail: String(request.body?.ownerEmail || '').trim(),
+        note: String(request.body?.note || '').trim(),
+      })]);
+      return res.rows[0].value;
+    });
+  });
+
+  app.post('/api/platform/saas-finance/costs/:id/delete', async (request) => {
+    const { auth } = await identifyAdmin(request, ['super']);
+    const { id } = request.params;
+    if (!UUID.test(id)) throw new ApiError(400, 'invalid_id', 'Mã chi phí không hợp lệ.');
+    return withVerifiedAdmin(auth, async (client) => {
+      const res = await client.query('SELECT public.platform_admin_finance_rpc($1, $2::jsonb) AS value', ['delete-cost', JSON.stringify({ id })]);
+      return res.rows[0].value;
+    });
+  });
 
 }
 
