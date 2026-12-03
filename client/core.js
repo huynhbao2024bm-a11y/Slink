@@ -1190,7 +1190,7 @@
 
   S.fn.removeOfflineImages = async function removeOfflineImages(userId, storeId) {
     if (!userId || !('caches' in window)) return;
-    const cache = await caches.open('slink-product-images-v1');
+    const cache = await caches.open('slink-product-images-v2');
     await Promise.all((await cache.keys()).filter(request => {
       const url = new URL(request.url);
       return url.searchParams.get('savedFor') === userId && (!storeId || url.pathname.startsWith('/api/stores/' + storeId + '/'));
@@ -1496,10 +1496,11 @@
   }
 
   S.fn.cachedOfflineRead = async function cachedOfflineRead(scope, url, snapshot) {
-    if (!S.fn.validOfflineSession() || !S.state.offlineDisk.responseTtl(url)) return null;
+    const generation = S.state.offlineAuthGeneration;
+    if (scope !== S.fn.activeOfflineScope() || !S.fn.validOfflineSession() || !S.state.offlineDisk.responseTtl(url)) return null;
     const responses = snapshot.responses.filter(row => S.state.offlineDisk.freshResponse(row));
     const saved = await S.state.offlineDisk.lookup(scope, url, { ...snapshot, responses });
-    if (!saved) return null;
+    if (!saved || generation !== S.state.offlineAuthGeneration || scope !== S.fn.activeOfflineScope() || !S.fn.validOfflineSession()) return null;
     S.state.offlineState.cachedAt = saved.fetchedAt;
     const value = window.SlinkOfflineLedger.projectResponse(url, { ...saved.value, offlineCachedAt: saved.fetchedAt }, responses, snapshot.operations, S.state.authSession?.user.id);
     if (url.endsWith('/finance')) value.offlineSummaryDate = new Intl.DateTimeFormat('vi-VN', { timeZone: S.state.store.settings.timezone || 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit' }).format(new Date(saved.fetchedAt));
@@ -1560,6 +1561,14 @@
     const isSerialSale = S.fn.offlineKind(url) === 'sale' && Array.isArray(options?.body?.items) && options.body.items.some(line => (Array.isArray(line.serialCodes) && line.serialCodes.length > 0) || !S.fn.productById(line.productId) || Boolean(S.fn.productById(line.productId)?.serialTracked));
     const isOnlineOnlySale = S.fn.offlineKind(url) === 'sale' && Boolean(options?.body?.promotionCode || isSerialSale || options?.body?.redeemPoints || Number(options?.body?.pointsToRedeem || 0) > 0 || options?.body?.settlePriorDebt);
     const activeScope = S.fn.activeOfflineScope();
+    const storeId = S.state.store.id;
+    const checkReadContext = () => {
+      if (method !== 'GET' && method !== 'HEAD') return;
+      if (authGeneration !== S.state.offlineAuthGeneration ||
+        (url.startsWith('/api/stores/') && storeId !== S.state.store.id)) {
+        throw new DOMException('Phiên hoặc cửa hàng đã đổi.', 'AbortError');
+      }
+    };
     if (method === 'POST' && S.fn.offlineKind(url) && options?.body?._slinkOfflineVersion === 1 && !isOnlineOnlySale) {
       let hasQueued = false;
       if (activeScope && S.state.offlineDisk) {
@@ -1627,6 +1636,7 @@
         ? (() => { const cleaned = JSON.parse(JSON.stringify(options.body)); delete cleaned._slinkOfflineVersion; delete cleaned._slinkExpectedCashVnd; return { ...options, body: cleaned }; })()
         : options;
       const result = await S.fn.networkRequest(url, sendOptions);
+      checkReadContext();
       S.state.offlineState.mode = 'online';
       try {
         if ((method === 'GET' && url === '/api/auth/me') || (method === 'POST' && ['/api/auth/login', '/api/auth/register'].includes(url))) await S.fn.rememberOfflineSession(result, authGeneration);
@@ -1634,8 +1644,10 @@
           await S.state.offlineDisk.cacheResponse(scope, url, result, undefined, cacheEpoch);
         }
       } catch (error) { S.state.offlineState.storageIssue = error.message || 'Chưa lưu được dữ liệu trên máy.'; }
+      checkReadContext();
       S.fn.updateOfflineStatus(); return result;
     } catch (error) {
+      checkReadContext();
       if ((error.status && error.status < 500) || error.name === 'AbortError') throw error;
       S.state.offlineState.mode = 'offline';
       if (method === 'GET' && S.state.offlineDisk) {
@@ -1643,10 +1655,17 @@
           if (url === '/api/auth/me') {
             const userId = await S.state.offlineDisk.getMeta('active-user');
             const session = userId ? await S.state.offlineDisk.getMeta('session|' + userId) : null;
+            checkReadContext();
             if (S.fn.validOfflineSession(session)) { S.state.verifiedOfflineSession = session; S.state.offlineState.cachedAt = session.verifiedAt; S.fn.updateOfflineStatus(); return session; }
           }
-          if (S.fn.activeOfflineScope()) { const saved = await S.fn.cachedOfflineRead(S.fn.activeOfflineScope(), url, await S.state.offlineDisk.snapshot(S.fn.activeOfflineScope())); if (saved) { S.fn.updateOfflineStatus(); return saved; } }
-        } catch (idbErr) { S.state.offlineState.storageIssue = idbErr?.message || ''; }
+          if (activeScope) {
+            const saved = await S.fn.cachedOfflineRead(activeScope, url, await S.state.offlineDisk.snapshot(activeScope));
+            if (saved) { checkReadContext(); S.fn.updateOfflineStatus(); return saved; }
+          }
+        } catch (idbErr) {
+          if (idbErr.name === 'AbortError') throw idbErr;
+          S.state.offlineState.storageIssue = idbErr?.message || '';
+        }
       }
       S.fn.updateOfflineStatus();
       const issue = new Error(method === 'GET' ? 'Dữ liệu này chưa có trên máy. Kết nối mạng để tải về lần đầu.' : 'Việc này cần máy chủ xác nhận. Nội dung đang nhập vẫn được giữ lại.');

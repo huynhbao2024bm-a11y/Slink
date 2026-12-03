@@ -55,6 +55,8 @@ function registerProductImageRoutes(app, { pool }) {
   app.get('/api/stores/:storeId/products/:productId/image', async (request, reply) => {
     const auth = await authenticate(pool, request);
     const { storeId, productId } = request.params;
+    const { savedFor } = request.query;
+    if (savedFor && savedFor !== auth.userId) throw new ApiError(403, 'image_cache_account_mismatch', 'Tài khoản lưu ảnh không khớp với phiên hiện tại.');
     if (!UUID_PATTERN.test(storeId) || !UUID_PATTERN.test(productId)) throw new ApiError(400, 'validation_error', 'Ảnh sản phẩm không hợp lệ.');
     const image = await withStore(pool, auth.userId, storeId, async (client) => {
       const result = await client.query('SELECT content, digest FROM product_images WHERE store_id = $1 AND product_id = $2', [storeId, productId]);
@@ -63,6 +65,7 @@ function registerProductImageRoutes(app, { pool }) {
     });
     const etag = '"' + image.digest + '"';
     reply.header('Cache-Control', 'private, no-cache').header('ETag', etag).header('X-Content-Type-Options', 'nosniff');
+    if (savedFor === auth.userId) reply.header('X-Slink-Offline-Owner', auth.userId);
     if (request.headers['if-none-match'] === etag) return reply.code(304).send();
     return reply.type('image/jpeg').send(Buffer.from(image.content));
   });

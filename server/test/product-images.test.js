@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { runInNewContext } = require('node:vm');
 const { randomUUID } = require('node:crypto');
 const sharp = require('sharp');
 const { buildServer } = require('../index');
@@ -41,6 +42,15 @@ test('product image is atomic with stock, authenticated, versioned, replaceable 
   assert.equal(replay.json().products[0].id, product.id); assert.equal(replay.json().products[0].image_version, 1);
   const url = `/api/stores/${owner.storeId}/products/${product.id}/image`;
   const fetched = await app.inject({ url, headers: owner.headers }); assert.equal(fetched.statusCode, 200); assert.equal(fetched.headers['content-type'], 'image/jpeg');
+  assert.equal(fetched.headers['x-slink-offline-owner'], undefined);
+  const cacheUrl = url + '?savedFor=' + owner.id;
+  const cacheable = await app.inject({ url: cacheUrl, headers: owner.headers });
+  assert.equal(cacheable.statusCode, 200);
+  assert.equal(cacheable.headers['x-slink-offline-owner'], owner.id);
+  const mismatched = await app.inject({ url: url + '?savedFor=' + stranger.id, headers: owner.headers });
+  assert.equal(mismatched.statusCode, 403);
+  assert.equal(mismatched.json().error.code, 'image_cache_account_mismatch');
+  assert.equal(mismatched.headers['x-slink-offline-owner'], undefined);
   const meta = await sharp(fetched.rawPayload).metadata(); assert.ok(meta.width <= 720 && meta.height <= 720); assert.equal(meta.exif, undefined);
   assert.equal((await app.inject({ url, headers: { ...owner.headers, 'if-none-match': fetched.headers.etag } })).statusCode, 304);
   assert.equal((await app.inject({ url })).statusCode, 401);
@@ -63,4 +73,59 @@ test('photo decoding rejects invalid and vector content, with bounded storage', 
   for (const value of ['', 'data:image/png;base64,AAAA', 'data:image/svg+xml;base64,PHN2Zy8+', 'data:image/png;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>').toString('base64'), 'x'.repeat(700001)]) {
     await assert.rejects(() => prepareProductImage(value), { code: 'invalid_product_image' });
   }
+});
+
+
+test('offline image storage requires an account match and cache write failures preserve the online response', async () => {
+  const script = await fs.readFile(path.join(__dirname, '../../sw.js'), 'utf8');
+  const accountId = randomUUID();
+  const url = `https://images.test/api/stores/one/products/two/image?savedFor=${accountId}`;
+  let onFetch;
+  let cached;
+  let serverOwner = randomUUID();
+  let networkAvailable = true;
+  let storageFull = false;
+  let writes = 0;
+  runInNewContext(script, {
+    self: { location: { origin: 'https://images.test' }, addEventListener(kind, listener) { if (kind === 'fetch') onFetch = listener; } },
+    URL, Headers, Response,
+    fetch: async () => {
+      if (!networkAvailable) throw new Error('Offline fixture');
+      return new Response('image fixture', { headers: { 'content-type': 'image/jpeg', 'x-slink-offline-owner': serverOwner } });
+    },
+    caches: {
+      async open(cacheName) {
+        assert.equal(cacheName, 'slink-product-images-v2');
+        return {
+          async put(_request, response) {
+            if (storageFull) throw new DOMException('Full fixture', 'QuotaExceededError');
+            writes++;
+            cached = response;
+          },
+          async match() { return cached; },
+          async delete() { cached = undefined; },
+        };
+      },
+    },
+  });
+
+  async function requestImage() {
+    let response;
+    let persistence;
+    onFetch({ request: new Request(url), waitUntil(value) { persistence = value; }, respondWith(value) { response = value; } });
+    await persistence;
+    return response;
+  }
+
+  assert.equal((await requestImage()).status, 200);
+  assert.equal(writes, 0, 'a different account cannot populate this cache entry');
+  serverOwner = accountId;
+  storageFull = true;
+  assert.equal(await (await requestImage()).text(), 'image fixture');
+  assert.equal(writes, 0);
+  storageFull = false;
+  assert.equal((await requestImage()).status, 200);
+  assert.equal(writes, 1);
+  networkAvailable = false;
+  assert.equal(await (await requestImage()).text(), 'image fixture');
 });
