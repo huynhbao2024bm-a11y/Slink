@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Báo cáo bảo mật riêng
+    url: https://github.com/huynhbao2024bm-a11y/Slink/security/policy
+    about: Kênh báo khóa bị lộ, lỗ hổng hoặc dữ liệu riêng.

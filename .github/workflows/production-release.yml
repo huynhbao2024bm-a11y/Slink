@@ -35,7 +35,7 @@ jobs:
     environment: production
     timeout-minutes: 30
     env:
-      RENDER_SERVICE_ID: srv-dbcafng473hc73fkk320
+      RENDER_SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
       RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
       BACKUP_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
       MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
@@ -50,8 +50,8 @@ jobs:
       - name: Require main and required secrets
         run: |
           test "$GITHUB_REF" = refs/heads/main || { echo 'Release must run from main.' >&2; exit 1; }
-          for key in RENDER_API_KEY BACKUP_DATABASE_URL SLINK_BACKUP_ENCRYPTION_KEY; do
-            test -n "${!key}" || { echo "Missing required secret: $key" >&2; exit 1; }
+          for key in RENDER_SERVICE_ID RENDER_API_KEY BACKUP_DATABASE_URL SLINK_BACKUP_ENCRYPTION_KEY; do
+            test -n "${!key}" || { echo "Missing required configuration: $key" >&2; exit 1; }
           done
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - name: Confirm Render cannot deploy ahead of migration

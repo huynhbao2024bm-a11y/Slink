@@ -1,0 +1,8 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "gemini-authorization-key"
+description = "Gemini authorization key"
+regex = '''\bAQ\.[A-Za-z0-9_-]{35,}\b'''
+keywords = ["AQ."]

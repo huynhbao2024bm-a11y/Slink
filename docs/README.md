@@ -2,6 +2,12 @@
 
 Mục đích của thư mục này là giữ hướng sản phẩm, quyết định, bằng chứng và việc tiếp theo qua mọi phiên làm việc. Đọc [`PROJECT_MANDATE.md`](PROJECT_MANDATE.md) trước; đọc tài liệu chuyên môn tương ứng trước khi đổi mã.
 
+## Làm việc trong đội
+
+- [Cách đóng góp](../CONTRIBUTING.md) và [mẫu bàn giao](HANDOFF_TEMPLATE.md).
+- [Phân quyền và phát hành](TEAM_OPERATIONS.md).
+- [Kênh báo cáo bảo mật](../SECURITY.md).
+
 ## Thứ tự đọc bắt buộc
 
 1. [`PROJECT_MANDATE.md`](PROJECT_MANDATE.md) — mục tiêu không được thu nhỏ, cách chọn việc, quy tắc làm và tiêu chuẩn bằng chứng.

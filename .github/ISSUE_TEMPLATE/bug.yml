@@ -1,0 +1,26 @@
+name: Báo lỗi
+description: Ghi nhận lỗi có thể kiểm tra lại trong Slink
+title: "[Lỗi] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Khi có lỗ hổng hoặc dữ liệu riêng, dùng kênh bảo mật trong SECURITY.md. Che thông tin khách hàng trong ảnh và log.
+  - type: input
+    id: version
+    attributes:
+      label: Phiên bản và thiết bị
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Các bước và kết quả thực tế
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Kết quả mong muốn
+    validations:
+      required: true

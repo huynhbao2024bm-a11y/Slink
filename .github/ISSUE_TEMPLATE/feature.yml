@@ -1,0 +1,17 @@
+name: Đề xuất cải tiến
+description: Mô tả việc người dùng cần làm và tiêu chí nghiệm thu
+title: "[Cải tiến] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: Ai cần làm gì và đang vướng ở đâu?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Kết quả mong muốn và cách kiểm tra
+    validations:
+      required: true
