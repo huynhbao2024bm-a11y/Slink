@@ -48,8 +48,9 @@ test('0.9.5.0 Security & Audit: tenant credential isolation, corrupted ciphertex
     NODE_ENV: 'production',
     SESSION_SECRET: '0123456789abcdef0123456789abcdef',
     ALLOW_SHARED_HOST_INTEGRATIONS: 'true',
+    SHARED_HOST_INTEGRATION_STORE_ID: 'assigned-store',
     MOMO_ACCESS_KEY: 'shared_allowed',
-  }, {});
+  }, {}, 'assigned-store');
   assert.equal(allowedShared.MOMO_ACCESS_KEY, 'shared_allowed');
 
   const encEnv = { SESSION_SECRET: '0123456789abcdef0123456789abcdef', NODE_ENV: 'test' };

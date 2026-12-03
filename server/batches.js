@@ -200,6 +200,9 @@ function registerBatchRoutes(app, { pool, env }) {
     }
     const body = request.body || {};
     const warehouseId = typeof body.warehouseId === 'string' && body.warehouseId ? body.warehouseId : null;
+    if (body.warehouseId != null && body.warehouseId !== '' && !UUID_PATTERN.test(warehouseId || '')) {
+      throw new ApiError(400, 'validation_error', 'Kho không hợp lệ.');
+    }
     const batchCode = typeof body.batchCode === 'string' ? body.batchCode.trim() : '';
     const expiryDate = normalizeExpiryDate(body.expiryDate);
     const note = typeof body.note === 'string' ? body.note.trim() : '';
@@ -217,9 +220,9 @@ function registerBatchRoutes(app, { pool, env }) {
 
     return withStore(pool, auth.userId, storeId, async (client, membership) => {
       requirePermission(membership, 'edit_products', 'Tài khoản này không có quyền nhập lô hàng.');
-      const targetWh = warehouseId
-        ? await findAccessibleWarehouse(client, storeId, membership, warehouseId)
-        : (await client.query(`SELECT id, name FROM warehouses WHERE store_id = $1 AND status = 'active' ORDER BY is_default DESC, created_at ASC LIMIT 1`, [storeId])).rows[0];
+      const canViewCost = hasPermission(membership, 'view_cost_price');
+      if (costVnd !== null) requirePermission(membership, 'view_cost_price', 'Tài khoản này không có quyền ghi giá vốn lô hàng.');
+      const targetWh = await findAccessibleWarehouse(client, storeId, membership, warehouseId);
       if (!targetWh) throw new ApiError(404, 'warehouse_not_found', 'Không tìm thấy kho đang hoạt động.');
 
       const prodRes = await client.query(
@@ -264,7 +267,7 @@ function registerBatchRoutes(app, { pool, env }) {
         );
       }
 
-      return { batch };
+      return { batch: canViewCost ? batch : { ...batch, cost_vnd: null } };
     });
   });
 
@@ -278,8 +281,11 @@ function registerBatchRoutes(app, { pool, env }) {
     return withStore(pool, auth.userId, storeId, async (client, membership) => {
       requirePermission(membership, 'edit_products', 'Tài khoản này không có quyền xóa lô hàng.');
       const res = await client.query(
-        `DELETE FROM product_batches WHERE store_id = $1 AND id = $2 AND quantity = 0 RETURNING id`,
-        [storeId, batchId]
+        `DELETE FROM product_batches
+         WHERE store_id = $1 AND id = $2 AND quantity = 0
+           AND ($3::uuid[] IS NULL OR warehouse_id = ANY($3))
+         RETURNING id`,
+        [storeId, batchId, allowedWarehouseIds(membership)]
       );
       if (!res.rowCount) {
         throw new ApiError(409, 'batch_not_empty', 'Chỉ có thể xóa lô hàng đã hết tồn (SL = 0).');

@@ -113,6 +113,7 @@ $temporaryUrls = @{
   APP_DATABASE_URL = [Environment]::GetEnvironmentVariable('APP_DATABASE_URL', 'Process')
   MIGRATION_DATABASE_URL = [Environment]::GetEnvironmentVariable('MIGRATION_DATABASE_URL', 'Process')
   SLINK_ACCEPTANCE_DATABASE = [Environment]::GetEnvironmentVariable('SLINK_ACCEPTANCE_DATABASE', 'Process')
+  SLINK_NATIVE_CONTROL_TEST = [Environment]::GetEnvironmentVariable('SLINK_NATIVE_CONTROL_TEST', 'Process')
   NODE_ENV = [Environment]::GetEnvironmentVariable('NODE_ENV', 'Process')
   BACKUP_DATABASE_URL = [Environment]::GetEnvironmentVariable('BACKUP_DATABASE_URL', 'Process')
   RESTORE_DATABASE_URL = [Environment]::GetEnvironmentVariable('RESTORE_DATABASE_URL', 'Process')
@@ -221,6 +222,9 @@ try {
   Write-Output 'Running registration, opening stock, cash session and reconciliation, sales, returns, supplier purchases and settlement, customer receivables and settlement, inventory, idempotency, concurrency, and CSV workflows.'
   & $node (Join-Path $repoRoot 'scripts\postgres-native-acceptance.js')
   if ($LASTEXITCODE -ne 0) { throw 'Native PostgreSQL business-flow acceptance failed.' }
+
+  $env:SLINK_NATIVE_CONTROL_TEST = 'true'
+  Invoke-NodeAcceptance (Join-Path $repoRoot 'server\test\control-plane-v2.test.js') @() 'Native PostgreSQL Control Plane acceptance failed.'
 
   if ($IncludeBackupRestore) {
     if (-not (Test-Path -LiteralPath $pgDump -PathType Leaf) -or -not (Test-Path -LiteralPath $pgRestore -PathType Leaf)) {

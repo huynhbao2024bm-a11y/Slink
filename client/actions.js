@@ -2622,11 +2622,13 @@
   if (S.state.cartViewport.addEventListener) S.state.cartViewport.addEventListener('change', S.state.updateCartViewport);
   else S.state.cartViewport.addListener(S.state.updateCartViewport);
   window.addEventListener('online', function () {
-    S.state.offlineState.mode = 'online';
-    S.fn.renderShell();
-    S.fn.resumeOfflineWork().catch(error => { S.state.offlineState.storageIssue = error.message; });
+    S.fn.verifySavedWorkspace(S.state.authSession).catch(error => { S.state.offlineState.storageIssue = error.message; });
   });
   S.state.offlineChannel?.addEventListener('message', function (event) {
+    if (event.data?.reason === 'signed-out' && event.data.userId === S.state.authSession?.user?.id) {
+      S.fn.showSignedOut('Tài khoản đã đăng xuất ở cửa sổ khác.', '', false);
+      return;
+    }
     if (event.data?.scope !== S.fn.activeOfflineScope()) return;
     S.fn.offlineRowsChanged(false).catch(() => {});
     if (event.data?.reason === 'acknowledged') {
@@ -2636,8 +2638,28 @@
       S.fn.startOfflineSync();
     }
   });
-  window.setInterval(function () { if (S.state.authSession && navigator.onLine && S.state.offlineState.pending) S.fn.startOfflineSync(); S.fn.refreshAfterOfflineSync(); }, 30000);
-  window.addEventListener('offline', function () { S.state.offlinePreparation += 1; S.state.offlineState.preparing = false; S.state.offlineState.mode = 'offline'; S.fn.renderShell(); });
+  function lockExpiredOfflineWorkspace() {
+    if (!S.state.authSession || S.state.offlineState.mode === 'online' && navigator.onLine || S.fn.validOfflineSession()) return;
+    S.fn.showSignedOut('Kết nối mạng và đăng nhập lại để dùng dữ liệu trên máy.', 'error');
+  }
+  window.setInterval(function () {
+    lockExpiredOfflineWorkspace();
+    if (S.state.authSession && navigator.onLine && S.state.offlineState.pending) S.fn.startOfflineSync();
+    S.fn.refreshAfterOfflineSync();
+  }, 30000);
+  window.setInterval(function () {
+    if (!document.hidden && navigator.onLine && S.fn.activeOfflineScope()) {
+      S.fn.verifySavedWorkspace(S.state.authSession).catch(() => {});
+    }
+    S.state.offlineDisk?.pruneResponses().catch(() => {});
+  }, 5 * 60 * 1000);
+  window.addEventListener('offline', function () {
+    S.state.offlinePreparation += 1;
+    S.state.offlineState.preparing = false;
+    S.state.offlineState.mode = 'offline';
+    lockExpiredOfflineWorkspace();
+    if (S.state.authSession) S.fn.renderShell();
+  });
   document.addEventListener('input', function (event) {
     if (S.state.page === 'settings' && event.target.closest('#view form')) event.target.closest('form').dataset.dirty = 'true';
     if (event.target.closest('#integration-settings-form')) S.fn.updateIntegrationVietQrPreview(event.target.form);
@@ -2703,6 +2725,7 @@
     }
   });
   document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) lockExpiredOfflineWorkspace();
     if (document.hidden) {
       S.fn.stopScanCamera();
       S.fn.restoreVietQrBrightness();

@@ -199,6 +199,9 @@ async function applyMigrations(db, migrationsDirectory) {
     REVOKE UPDATE, DELETE ON public.user_security_events FROM slink_app;
     REVOKE ALL ON public.schema_migrations FROM slink_app;
       REVOKE ALL ON public.platform_admins, public.platform_admin_events, public.platform_config, public.platform_store_access, public.platform_subscription_payments, public.platform_ai_usage,public.platform_referrals,public.platform_referral_rewards FROM slink_app;
+      REVOKE ALL ON public.platform_promo_codes, public.platform_vietqr_orders, public.platform_announcements, public.platform_store_overrides FROM slink_app;
+      GRANT EXECUTE ON FUNCTION public.platform_control_plane_store(text,uuid,jsonb), public.platform_control_plane_admin(text,jsonb),
+        public.platform_control_plane_review_vietqr(uuid,text,text), public.platform_control_plane_save_config(text,integer,jsonb,text) TO slink_app;
       REVOKE ALL ON public.platform_subscription_checkouts, public.platform_subscription_transfers, public.platform_subscription_refunds, public.platform_privacy_requests, public.platform_referral_codes, public.platform_store_devices, public.platform_ai_global_usage FROM slink_app;
       GRANT EXECUTE ON FUNCTION public.platform_accounting_export_available(uuid) TO slink_app;
       GRANT EXECUTE ON FUNCTION public.platform_record_store_device(uuid, uuid, timestamptz) TO slink_app;
@@ -211,7 +214,7 @@ async function applyMigrations(db, migrationsDirectory) {
       REVOKE ALL ON SEQUENCE public.platform_subscription_checkouts_order_code_seq FROM slink_app;
       GRANT EXECUTE ON FUNCTION public.platform_subscription_owner(uuid,text,jsonb),
         public.platform_subscription_receive(bigint,text,text,bigint) TO slink_app;
-      GRANT EXECUTE ON FUNCTION public.platform_is_admin(), public.platform_admin_role(), public.platform_public_config(text), public.platform_ai_access(uuid,text,boolean), public.platform_ai_record_tokens(uuid,text,integer,integer), public.platform_admin_execute(text, uuid, jsonb), public.platform_control_plane_save_config(text, integer, jsonb, text), public.platform_control_plane_log(text, uuid, text, jsonb), public.platform_control_plane_review_vietqr(uuid, text, text) TO slink_app;
+      GRANT EXECUTE ON FUNCTION public.platform_is_admin(), public.platform_admin_role(), public.platform_public_config(text), public.platform_ai_access(uuid,text,boolean), public.platform_ai_record_tokens(uuid,text,integer,integer), public.platform_admin_execute(text, uuid, jsonb) TO slink_app;
     REVOKE UPDATE, DELETE, TRUNCATE ON public.offline_operation_receipts FROM slink_app;
     GRANT SELECT, INSERT ON public.offline_operation_receipts TO slink_app;
     GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO slink_app;

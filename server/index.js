@@ -565,7 +565,9 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
         AND has_function_privilege(current_user, 'public.platform_is_admin()', 'EXECUTE')
         AND has_function_privilege(current_user, 'public.platform_admin_totp(text,jsonb)', 'EXECUTE')
         AND has_function_privilege(current_user, 'public.platform_ai_release(uuid,text,boolean)', 'EXECUTE')
-        AND has_function_privilege(current_user, 'public.platform_admin_execute(text,uuid,jsonb)', 'EXECUTE') AS ready`);
+        AND has_function_privilege(current_user, 'public.platform_admin_execute(text,uuid,jsonb)', 'EXECUTE')
+        AND has_function_privilege(current_user, to_regprocedure('public.platform_control_plane_admin(text,jsonb)'), 'EXECUTE')
+        AND has_function_privilege(current_user, to_regprocedure('public.platform_control_plane_store(text,uuid,jsonb)'), 'EXECUTE') AS ready`);
       if (!adminSchema.rows[0]?.ready) return reply.code(503).send({ status: 'unavailable' });
       return { status: 'ready' };
     } catch {

@@ -1,3 +1,6 @@
+overrides:
+  websocket-driver@0.8.0: 0.8.2
+
 allowBuilds:
   '@firebase/util': false
   protobufjs: false

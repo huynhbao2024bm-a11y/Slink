@@ -9,6 +9,7 @@ const {
   buildStoreEnv,
   decryptStoreCredentials,
   encryptStoreCredentials,
+  isCurrentCredentialVersion,
   mergeCredentialUpdates,
   summarizeCredentialStatus,
 } = require('./providers/credentials');
@@ -100,7 +101,7 @@ function registerIntegrationRoutes(app, { pool, env }) {
       if (!res.rowCount) throw new ApiError(404, 'store_not_found', 'Không tìm thấy cửa hàng.');
       const row = res.rows[0];
       const isAdmin = ADMIN_ROLES.has(membership.role);
-      const storeEnv = isAdmin ? buildStoreEnv(env, row) : {};
+      const storeEnv = isAdmin ? buildStoreEnv(env, row, storeId) : {};
       const baseOrigin = resolveOrigin(request, env);
       return {
         settings: {
@@ -158,9 +159,9 @@ function registerIntegrationRoutes(app, { pool, env }) {
       } catch (err) {
         throw new ApiError(400, 'validation_error', err.message || 'Thông tin khóa kết nối không hợp lệ.');
       }
-      const nextEnc = merged.changedKeys.length
-        ? encryptStoreCredentials(merged.next, env)
-        : cur.rows[0].integration_secrets_enc;
+      const encoded = cur.rows[0].integration_secrets_enc;
+      const needsRotation = encoded && !isCurrentCredentialVersion(encoded, env);
+      const nextEnc = merged.changedKeys.length || needsRotation ? encryptStoreCredentials(merged.next, env) : encoded;
       const updated = await client.query(
         `UPDATE stores
          SET bank_bin = $2, bank_code = $3, bank_name = $4, bank_account_number = $5, bank_account_name = $6,
@@ -185,7 +186,7 @@ function registerIntegrationRoutes(app, { pool, env }) {
         [storeId, auth.userId, input.bankCode, input.bankWebhookProvider, input.einvoiceProvider, input.shippingProvider, JSON.stringify(merged.changedKeys)]
       );
       const row = updated.rows[0];
-      const storeEnv = buildStoreEnv(env, row);
+      const storeEnv = buildStoreEnv(env, row, storeId);
       return {
         settings: {
           ...input,
@@ -217,7 +218,7 @@ function registerIntegrationRoutes(app, { pool, env }) {
       );
       if (!storeCheck.rowCount) throw new ApiError(404, 'store_not_found', 'Không tìm thấy cửa hàng.');
       const storeRow = storeCheck.rows[0];
-      const storeEnv = buildStoreEnv(env, storeRow);
+      const storeEnv = buildStoreEnv(env, storeRow, storeId);
       const parsed = verifyAndParseBankWebhook(provider, request.headers, request.body, storeEnv);
       if (!parsed.valid) {
         throw new ApiError(parsed.statusCode || 401, parsed.code || 'invalid_webhook_signature', parsed.message);
@@ -408,7 +409,7 @@ function registerIntegrationRoutes(app, { pool, env }) {
     if (!provider || provider === 'none') {
       throw new ApiError(400, 'einvoice_provider_unset', 'Hãy chọn nhà cung cấp Hóa đơn điện tử trong Cài đặt tích hợp.');
     }
-    const result = await issueEinvoice(provider, snapshot.order, snapshot.storeConfig, buildStoreEnv(env, snapshot.storeConfig));
+    const result = await issueEinvoice(provider, snapshot.order, snapshot.storeConfig, buildStoreEnv(env, snapshot.storeConfig, storeId));
     if (!result.ok) throw new ApiError(result.statusCode || 503, result.code || 'einvoice_failed', result.message);
 
     return withStore(pool, auth.userId, storeId, async (client) => {
@@ -457,7 +458,7 @@ function registerIntegrationRoutes(app, { pool, env }) {
     if (!provider || provider === 'none') {
       throw new ApiError(400, 'shipping_provider_unset', 'Hãy chọn đơn vị vận chuyển (GHN hoặc GHTK) trong Cài đặt tích hợp.');
     }
-    const result = await createShippingOrder(provider, snapshot.order, request.body || {}, buildStoreEnv(env, snapshot.storeProfile), snapshot.storeProfile);
+    const result = await createShippingOrder(provider, snapshot.order, request.body || {}, buildStoreEnv(env, snapshot.storeProfile, storeId), snapshot.storeProfile);
     if (!result.ok) throw new ApiError(result.statusCode || 503, result.code || 'shipping_failed', result.message);
 
     return withStore(pool, auth.userId, storeId, async (client) => {
@@ -501,7 +502,7 @@ function registerIntegrationRoutes(app, { pool, env }) {
     });
 
     const provider = String(request.body?.provider || snapshot.defaultProvider || 'ghn').toLowerCase();
-    const result = await previewShippingOrder(provider, snapshot.order, request.body || {}, buildStoreEnv(env, snapshot.storeProfile), snapshot.storeProfile);
+    const result = await previewShippingOrder(provider, snapshot.order, request.body || {}, buildStoreEnv(env, snapshot.storeProfile, storeId), snapshot.storeProfile);
     if (!result.ok) throw new ApiError(result.statusCode || 503, result.code || 'shipping_preview_failed', result.message);
     return {
       provider: result.provider,
@@ -522,7 +523,7 @@ function registerIntegrationRoutes(app, { pool, env }) {
       const st = await client.query(`SELECT integration_secrets_enc FROM stores WHERE id = $1 AND status = 'active'`, [storeId]);
       return st.rows[0] || {};
     });
-    const verified = await verifyGhnConnection(buildStoreEnv(env, storeRow));
+    const verified = await verifyGhnConnection(buildStoreEnv(env, storeRow, storeId));
     if (!verified.ok) throw new ApiError(verified.statusCode || 503, verified.code || 'ghn_verify_failed', verified.message);
     return verified;
   });
@@ -564,7 +565,7 @@ function registerIntegrationRoutes(app, { pool, env }) {
       amountVnd: snapshot.amountVnd,
       redirectUrl: `${baseOrigin}/?orderId=${encodeURIComponent(orderId)}`,
       ipnUrl: `${baseOrigin}/api/webhooks/momo/${encodeURIComponent(storeId)}`,
-    }, buildStoreEnv(env, snapshot.storeRow));
+    }, buildStoreEnv(env, snapshot.storeRow, storeId));
     if (!session.ok) throw new ApiError(session.statusCode || 503, session.code || 'momo_payment_failed', session.message);
 
     return {
@@ -615,7 +616,7 @@ function registerIntegrationRoutes(app, { pool, env }) {
         [storeId]
       );
       if (!storeCheck.rowCount) throw new ApiError(404, 'store_not_found', 'Không tìm thấy cửa hàng.');
-      const storeEnv = buildStoreEnv(env, storeCheck.rows[0]);
+      const storeEnv = buildStoreEnv(env, storeCheck.rows[0], storeId);
       const verified = verifyMomoIpnSignature(body, storeEnv);
       if (!verified.configured) {
         throw new ApiError(503, 'integration_not_configured', 'Cổng MoMo IPN chưa được cấu hình khóa đối tác.');
@@ -788,7 +789,7 @@ function registerIntegrationRoutes(app, { pool, env }) {
       ipAddr: request.ip || '127.0.0.1',
       returnUrl: `${baseOrigin}/?orderId=${encodeURIComponent(orderId)}`,
       createDate,
-    }, buildStoreEnv(env, snapshot.storeRow));
+    }, buildStoreEnv(env, snapshot.storeRow, storeId));
     if (!built.configured) {
       throw new ApiError(503, 'integration_not_configured', 'Cổng VNPAY chưa được cấu hình (VNPAY_TMN_CODE, VNPAY_HASH_SECRET).');
     }
@@ -822,7 +823,7 @@ function registerIntegrationRoutes(app, { pool, env }) {
         await client.query('ROLLBACK').catch(() => {});
         return reply.code(200).send({ RspCode: '01', Message: 'Order not found' });
       }
-      const storeEnv = buildStoreEnv(env, storeCheck.rows[0]);
+      const storeEnv = buildStoreEnv(env, storeCheck.rows[0], storeId);
       const verified = verifyVnpayIpn(q, storeEnv);
       if (!verified.configured || !verified.valid) {
         await client.query('ROLLBACK').catch(() => {});
@@ -970,7 +971,7 @@ function registerIntegrationRoutes(app, { pool, env }) {
       );
       if (!storeCheck.rowCount) throw new ApiError(404, 'store_not_found', 'Không tìm thấy cửa hàng.');
       const storeRow = storeCheck.rows[0];
-      const storeEnv = buildStoreEnv(env, storeRow);
+      const storeEnv = buildStoreEnv(env, storeRow, storeId);
       if (!String(storeEnv.GHN_TOKEN || '').trim()) {
         throw new ApiError(503, 'integration_not_configured', 'Cổng Giao Hàng Nhanh chưa được gắn khóa GHN_TOKEN.');
       }

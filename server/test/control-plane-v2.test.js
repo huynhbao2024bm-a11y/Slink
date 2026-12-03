@@ -4,8 +4,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { mkdtempSync, rmSync } = require('node:fs');
 const os = require('node:os');
+const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { buildServer } = require('../index');
+const { createPool, withUser } = require('../db');
 const { clearPublicConfigCache } = require('../platform-config');
 const { openPGliteRuntime } = require('../pglite-runtime');
 const { computeTotp } = require('../security-totp');
@@ -24,11 +26,26 @@ function csrfFrom(res) {
 }
 
 test('Control Plane v2: TOTP re-enroll guard, bootstrap ETag, /huong-dan, /legal/*, VietQR, Promo, Impersonation & Rollback', async (t) => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'slink-cp2-'));
-  const runtime = await openPGliteRuntime({
-    dataDirectory: dir,
-    migrationsDirectory: path.join(__dirname, '..', 'migrations'),
-  });
+  const native = process.env.SLINK_NATIVE_CONTROL_TEST === 'true';
+  let dir;
+  let runtime;
+  if (native) {
+    const database = process.env.SLINK_ACCEPTANCE_DATABASE;
+    assert.match(database || '', /^slink_(accept_[a-f0-9]{12}|control_plane_ci)$/);
+    for (const [key, role] of [['APP_DATABASE_URL', 'slink_app'], ['MIGRATION_DATABASE_URL', 'slink_migrator']]) {
+      const url = new URL(process.env[key]);
+      assert.ok(['127.0.0.1', 'localhost'].includes(url.hostname));
+      assert.equal(url.pathname, '/' + database);
+      assert.equal(url.username, role);
+    }
+    const pool = createPool(process.env);
+    const db = createPool({ ...process.env, APP_DATABASE_URL: process.env.MIGRATION_DATABASE_URL });
+    runtime = { pool, db };
+    t.after(() => db.end());
+  } else {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'slink-cp2-'));
+    runtime = await openPGliteRuntime({ dataDirectory: dir, migrationsDirectory: path.join(__dirname, '..', 'migrations') });
+  }
   const { pool } = runtime;
 
   const app = await buildServer({
@@ -46,8 +63,8 @@ test('Control Plane v2: TOTP re-enroll guard, bootstrap ETag, /huong-dan, /legal
   t.after(async () => {
     clearPublicConfigCache(pool);
     await app.close();
-    await pool.end();
-    rmSync(dir, { recursive: true, force: true });
+    if (!native) await pool.end();
+    if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
   // 1. Register owner & promote to Super Admin
@@ -63,7 +80,7 @@ test('Control Plane v2: TOTP re-enroll guard, bootstrap ETag, /huong-dan, /legal
   const me = (await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie: ownerCookie } })).json();
   const storeId = me.stores[0].id;
 
-  await runtime.db.exec('RESET ROLE;');
+  if (!native) await runtime.db.exec('RESET ROLE;');
   await runtime.db.query('UPDATE public.users SET email_verified_at = now() WHERE id = $1', [me.user.id]);
   await runtime.db.query("INSERT INTO public.platform_admins(user_id, role, enabled) VALUES($1, 'super', true)", [me.user.id]);
 
@@ -98,6 +115,19 @@ test('Control Plane v2: TOTP re-enroll guard, bootstrap ETag, /huong-dan, /legal
   const bypassAttempt = await app.inject({ method: 'POST', url: '/api/platform/session/totp/setup', headers: unverifiedHeaders, payload: {} });
   assert.equal(bypassAttempt.statusCode, 403, bypassAttempt.body);
   assert.equal(bypassAttempt.json().error.code, 'totp_reauth_required');
+
+  if (native) {
+    const grants = await pool.query(`
+      SELECT current_user AS role, r.rolbypassrls AS bypass,
+        (SELECT bool_or(has_table_privilege(current_user, 'public.' || t, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'))
+         FROM unnest(ARRAY['platform_promo_codes','platform_vietqr_orders','platform_announcements','platform_store_overrides']) t) AS table_grant,
+        has_function_privilege(current_user, 'public.platform_control_plane_log(text,uuid,text,jsonb)', 'EXECUTE') AS log_grant
+      FROM pg_roles r WHERE r.rolname = current_user
+    `);
+    assert.deepEqual(grants.rows[0], { role: 'slink_app', bypass: false, table_grant: false, log_grant: false });
+    await assert.rejects(withUser(pool, me.user.id, client =>
+      client.query("SELECT public.platform_control_plane_admin('promo-list')")), { code: '42501' });
+  }
 
   // 4. Verify public pages: /huong-dan, /legal/payment-policy, /legal/service-policy, /api/platform/bootstrap ETag
   const guideRes = await app.inject({ method: 'GET', url: '/huong-dan' });
@@ -154,8 +184,130 @@ test('Control Plane v2: TOTP re-enroll guard, bootstrap ETag, /huong-dan, /legal
   });
   assert.equal(approveQr.statusCode, 200, approveQr.body);
 
+  const inspector = await app.inject({ method: 'GET', url: '/api/platform/ops/inspector', headers: adminHeaders });
+  assert.equal(inspector.statusCode, 200, inspector.body);
+  assert.ok(inspector.json().events.some(event => event.action === 'promo-upsert'));
+  assert.ok(inspector.json().events.some(event => event.action === 'vietqr-review'));
+  assert.equal(inspector.json().vietqr.find(row => row.id === qrOrder.json().order.id)?.status, 'approved');
+  const search = await app.inject({ method: 'GET', url: '/api/platform/search?q=Control', headers: adminHeaders });
+  assert.equal(search.statusCode, 200, search.body);
+  assert.ok(search.json().items.some(row => row.id === storeId));
+  const detail = await app.inject({ method: 'GET', url: '/api/platform/stores/' + storeId + '/detail', headers: adminHeaders });
+  assert.equal(detail.statusCode, 200, detail.body);
+  const override = await app.inject({
+    method: 'POST', url: '/api/platform/stores/' + storeId + '/override', headers: adminHeaders,
+    payload: { tags: ['fixture'], crmNote: 'Audit control', featureOverrides: {} },
+  });
+  assert.equal(override.statusCode, 200, override.body);
+  const newerConfig = await app.inject({
+    method: 'POST', url: '/api/platform/config/extended', headers: adminHeaders,
+    payload: { key: 'vietqr', revision: saveVietqr.json().revision, reason: 'Rollback fixture',
+      value: { ...saveVietqr.json().value, note: 'New value' } },
+  });
+  assert.equal(newerConfig.statusCode, 200, newerConfig.body);
+  const configLog = await app.inject({ method: 'GET', url: '/api/platform/ops/inspector', headers: adminHeaders });
+  const configId = configLog.json().events.find(event => event.action === 'config' && event.reason === 'Rollback fixture').id;
+  const restored = await app.inject({
+    method: 'POST', url: '/api/platform/config/rollback', headers: adminHeaders, payload: { eventId: configId },
+  });
+  assert.equal(restored.statusCode, 200, restored.body);
+  assert.equal(restored.json().result.value.note, 'Test');
+
+  const cap = await app.inject({
+    method: 'POST', url: '/api/platform/promos', headers: adminHeaders,
+    payload: { code: 'ONELEFT', discountType: 'percent', discountValue: 15, maxUses: 1 },
+  });
+  assert.equal(cap.statusCode, 200, cap.body);
+  const create = () => app.inject({
+    method: 'POST', url: '/api/stores/' + storeId + '/vietqr-orders',
+    headers: { ...ORIGIN_HDR, cookie: ownerCookie, 'x-csrf-token': ownerCsrf },
+    payload: { months: 1, promoCode: 'ONELEFT' },
+  });
+  const tickets = [await create(), await create()];
+  tickets.forEach(ticket => assert.equal(ticket.statusCode, 200, ticket.body));
+  const decisions = await Promise.all(tickets.map(ticket => app.inject({
+    method: 'POST', url: '/api/platform/vietqr-orders/' + ticket.json().order.id + '/review', headers: adminHeaders,
+    payload: { status: 'approved' },
+  })));
+  assert.deepEqual(decisions.map(response => response.statusCode).sort(), [200, 409], decisions.map(response => response.body).join(' '));
+  assert.equal(decisions.find(response => response.statusCode === 409).json().error.code, 'promo_reconciliation_required');
+  if (!native) await runtime.db.exec('RESET ROLE;');
+  const promo = await runtime.db.query("SELECT used_count FROM public.platform_promo_codes WHERE code='ONELEFT'");
+  assert.equal(promo.rows[0].used_count, 1);
+  const reviewed = await runtime.db.query("SELECT status FROM public.platform_vietqr_orders WHERE promo_code='ONELEFT' ORDER BY status");
+  assert.deepEqual(reviewed.rows.map(row => row.status), ['approved', 'pending']);
+
+  if (native) {
+    await runtime.db.query("ALTER TABLE public.platform_admin_events ADD CONSTRAINT test_reject_event CHECK (reason <> 'audit fixture') NOT VALID");
+    try {
+      const rejected = await app.inject({
+        method: 'POST', url: '/api/platform/announcements', headers: adminHeaders,
+        payload: { title: 'audit fixture', body: 'Synthetic announcement' },
+      });
+      assert.equal(rejected.statusCode, 500, rejected.body);
+      const rows = await runtime.db.query("SELECT id FROM public.platform_announcements WHERE title='audit fixture'");
+      assert.equal(rows.rowCount, 0);
+    } finally {
+      await runtime.db.query("ALTER TABLE public.platform_admin_events DROP CONSTRAINT test_reject_event");
+    }
+  }
+
+
+  const ownerHeaders = { ...ORIGIN_HDR, cookie: ownerCookie, 'x-csrf-token': ownerCsrf };
+  const storeApi = '/api/stores/' + storeId;
+  const warehouse = await app.inject({
+    method: 'POST', url: storeApi + '/warehouses', headers: { ...ownerHeaders, 'idempotency-key': randomUUID() },
+    payload: { code: 'BATCH-RBAC', name: 'Kho được giao' },
+  });
+  assert.equal(warehouse.statusCode, 201, warehouse.body);
+  const assigned = warehouse.json().warehouse.id;
+  const allWarehouses = (await app.inject({ method: 'GET', url: storeApi + '/warehouses', headers: ownerHeaders })).json().warehouses;
+  const defaultId = allWarehouses.find(row => row.is_default).id;
+  const product = await app.inject({
+    method: 'POST', url: storeApi + '/products', headers: ownerHeaders,
+    payload: { name: 'Hàng thử phân quyền', sku: 'BATCH-RBAC', unit: 'cái', salePriceVnd: 15000, inventoryTracked: true, batchTracked: true },
+  });
+  assert.equal(product.statusCode, 200, product.body);
+  const batchesUrl = storeApi + '/products/' + product.json().product.id + '/batches';
+  const ownerBatch = await app.inject({
+    method: 'POST', url: batchesUrl, headers: ownerHeaders,
+    payload: { warehouseId: defaultId, batchCode: 'MAIN-FIXTURE', quantity: '0', costVnd: 5000 },
+  });
+  assert.equal(ownerBatch.statusCode, 200, ownerBatch.body);
+  assert.equal(ownerBatch.json().batch.cost_vnd, '5000');
+  const staff = { email: 'batch-staff@slink.test', password: 'Fixture passphrase 01!', displayName: 'Thủ kho kiểm thử' };
+  const createdStaff = await app.inject({
+    method: 'POST', url: storeApi + '/staff/direct-create', headers: ownerHeaders,
+    payload: { ...staff, role: 'stockkeeper', permissions: { edit_products: true, view_cost_price: false },
+      warehouseScopeMode: 'selected', warehouseIds: [assigned] },
+  });
+  assert.equal(createdStaff.statusCode, 201, createdStaff.body);
+  const staffLogin = await app.inject({ method: 'POST', url: '/api/auth/login', headers: ORIGIN_HDR,
+    payload: { email: staff.email, password: staff.password } });
+  assert.equal(staffLogin.statusCode, 200, staffLogin.body);
+  const staffHeaders = { ...ORIGIN_HDR, cookie: cookieHeader(staffLogin), 'x-csrf-token': csrfFrom(staffLogin) };
+  const staffMe = (await app.inject({ method: 'GET', url: '/api/auth/me', headers: staffHeaders })).json();
+  assert.deepEqual(staffMe.stores[0].allowed_warehouse_ids, [assigned]);
+  const received = await app.inject({ method: 'POST', url: batchesUrl, headers: staffHeaders,
+    payload: { batchCode: 'ASSIGNED-FIXTURE', quantity: '1' } });
+  assert.equal(received.statusCode, 200, received.body);
+  assert.equal(received.json().batch.cost_vnd, null);
+  const allowedList = await app.inject({ method: 'GET', url: storeApi + '/batches?includeEmpty=true', headers: staffHeaders });
+  assert.equal(allowedList.statusCode, 200, allowedList.body);
+  assert.deepEqual(allowedList.json().batches.map(batch => [batch.warehouse_id, batch.cost_vnd]), [[assigned, null]]);
+  const deniedCost = await app.inject({ method: 'POST', url: batchesUrl, headers: staffHeaders,
+    payload: { batchCode: 'COST-FIXTURE', quantity: '1', costVnd: 10 } });
+  assert.equal(deniedCost.statusCode, 403, deniedCost.body);
+  const deniedWarehouse = await app.inject({ method: 'POST', url: batchesUrl, headers: staffHeaders,
+    payload: { warehouseId: defaultId, batchCode: 'OTHER-WAREHOUSE', quantity: '1' } });
+  assert.equal(deniedWarehouse.statusCode, 404, deniedWarehouse.body);
+  const deniedDelete = await app.inject({ method: 'DELETE', url: storeApi + '/batches/' + ownerBatch.json().batch.id, headers: staffHeaders });
+  assert.equal(deniedDelete.statusCode, 409, deniedDelete.body);
+  const ownerList = await app.inject({ method: 'GET', url: storeApi + '/batches?includeEmpty=true', headers: ownerHeaders });
+  assert.equal(ownerList.json().batches.length, 2);
+
   // 7. Read-Only Impersonation blocks store mutations
-  await runtime.db.exec('RESET ROLE;');
+  if (!native) await runtime.db.exec('RESET ROLE;');
   await runtime.db.query('UPDATE public.sessions SET impersonate_store_id = $1 WHERE user_id = $2', [storeId, me.user.id]);
   const blockedWrite = await app.inject({
     method: 'POST',

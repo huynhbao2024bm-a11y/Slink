@@ -337,6 +337,7 @@
   S.state.offlineState = { mode: navigator.onLine ? 'online' : 'offline', cachedAt: '', storageIssue: '', preparing: false, pending: 0, conflicts: 0, syncing: false, issue: '' };
   S.state.cachedBootScope = '';
   S.state.cachedBootSnapshot = null;
+  S.state.offlineAuthGeneration = 0;
   S.state.financeTab = 'cashbook';
   S.state.receivableDetail = null;
   S.state.offlinePreparation = 0;
@@ -1175,25 +1176,47 @@
   }
 
   S.fn.cacheScope = function cacheScope(url) {
-    if (!S.state.offlineDisk || !S.state.authSession?.user?.id) return '';
+    if (!S.state.authSession?.user?.id || !S.state.offlineDisk?.responseTtl(url)) return '';
+    if (/\/orders\/[0-9a-f-]{36}(\?|$)/i.test(url)) return '';
     const match = url.match(/^\/api\/stores\/([^/]+)\//);
-    if (match && !/\/(exports|staff|audit(?:-events)?)(\/|\?|$)/.test(url)) {
-      const id = decodeURIComponent(match[1]);
-      if ((S.state.authSession.stores || []).some(item => item.id === id)) return S.state.offlineDisk.scopeKey(S.state.authSession.user.id, id);
-    }
-    if (/^\/api\/(affiliate\/links|commerce\/platforms)(\?|$)/.test(url)) return S.state.offlineDisk.scopeKey(S.state.authSession.user.id, 'personal');
-    return '';
+    if (!match) return '';
+    const id = decodeURIComponent(match[1]);
+    return S.state.authSession.stores?.some(item => item.id === id) ? S.state.offlineDisk.scopeKey(S.state.authSession.user.id, id) : '';
   }
 
-  S.fn.rememberOfflineSession = async function rememberOfflineSession(session) {
-    if (!S.state.offlineDisk || !session?.user?.id) return;
-    const user = session.user;
-    const saved = { user: { id: user.id, email: user.email, displayName: user.displayName, workspaceMode: user.workspaceMode }, stores: session.stores || [], verifiedAt: new Date().toISOString() };
-    const previous = await S.state.offlineDisk.getMeta('session|' + user.id);
-    for (const item of previous?.stores || []) if (!saved.stores.some(current => current.id === item.id && current.role === item.role)) await S.state.offlineDisk.clearResponses(S.state.offlineDisk.scopeKey(user.id, item.id));
-    await S.state.offlineDisk.putMeta('session|' + user.id, saved);
-    await S.state.offlineDisk.putMeta('active-user', user.id);
+  S.fn.validOfflineSession = function validOfflineSession(session = S.state.verifiedOfflineSession) {
+    return Boolean(S.state.offlineDisk?.freshSession(session));
   }
+
+  S.fn.removeOfflineImages = async function removeOfflineImages(userId, storeId) {
+    if (!userId || !('caches' in window)) return;
+    const cache = await caches.open('slink-product-images-v1');
+    await Promise.all((await cache.keys()).filter(request => {
+      const url = new URL(request.url);
+      return url.searchParams.get('savedFor') === userId && (!storeId || url.pathname.startsWith('/api/stores/' + storeId + '/'));
+    }).map(request => cache.delete(request)));
+  }
+
+  S.fn.rememberOfflineSession = async function rememberOfflineSession(session, generation = S.state.offlineAuthGeneration) {
+    if (generation !== S.state.offlineAuthGeneration || !S.state.offlineDisk || !session?.user?.id) return;
+    const user = session.user;
+    const saved = { user: { id: user.id, email: user.email, displayName: user.displayName, workspaceMode: user.workspaceMode },
+      stores: session.stores || [], verifiedAt: new Date().toISOString(), cachePolicy: 2 };
+    const previous = await S.state.offlineDisk.getMeta('session|' + user.id);
+    for (const item of previous?.stores || []) {
+      const current = saved.stores.find(store => store.id === item.id);
+      if (S.state.offlineDisk.samePermissions(item, current)) continue;
+      S.state.offlinePreparation += 1;
+      S.state.cachedBootSnapshot = null;
+      await S.state.offlineDisk.clearResponses(S.state.offlineDisk.scopeKey(user.id, item.id));
+      await S.fn.removeOfflineImages(user.id, item.id).catch(() => {});
+    }
+    if (previous?.cachePolicy !== 2) await S.state.offlineDisk.pruneResponses();
+    if (generation !== S.state.offlineAuthGeneration) return;
+    S.state.verifiedOfflineSession = saved;
+    await S.state.offlineDisk.storeSession(saved);
+  }
+
 
   S.fn.serverNowIso = function serverNowIso() {
     return new Date(Date.now() + (S.state.serverClockOffsetMs || 0)).toISOString();
@@ -1243,9 +1266,9 @@
     }
     if (eff.viewOrders) {
       tasks.push((async () => {
-        const orders = await take(base + '/orders?limit=100&offset=0&q=&status=all');
+        await take(base + '/orders?limit=100&offset=0&q=&status=all');
         // Reconciliation only needs the receipts for newly sent sales.
-        const ids = new Set(confirmed ? [] : (orders.orders || []).slice(0, 20).map(item => item.id));
+        const ids = new Set();
         (confirmed || []).forEach(row => { if (row.result?.order?.id) ids.add(row.result.order.id); });
         const orderIds = Array.from(ids);
         for (let offset = 0; offset < orderIds.length; offset += 4) {
@@ -1256,9 +1279,6 @@
     if (eff.viewReports) {
       tasks.push(take(base + '/analytics?days=7'));
       tasks.push(take(base + '/analytics?days=30'));
-    }
-    if (eff.manageCustomers && eff.viewReports) {
-      tasks.push(take(base + '/customers?limit=100&offset=0&q='));
     }
     await Promise.all(tasks);
     return rows;
@@ -1315,7 +1335,7 @@
     S.state.offlineSenderScope = scope;
     S.state.offlineSender = window.SlinkOfflineSync({
       disk: S.state.offlineDisk, scope, owner: S.state.offlineOwner, userId, storeId,
-      authenticate: async () => { const identity = await S.fn.networkRequest('/api/auth/me'); await S.fn.rememberOfflineSession(identity); return identity; },
+      authenticate: async () => { const generation = S.state.offlineAuthGeneration; const identity = await S.fn.networkRequest('/api/auth/me'); await S.fn.rememberOfflineSession(identity, generation); return identity; },
       send: S.fn.networkRequest,
       refresh: async () => {
         const identity = await S.fn.networkRequest('/api/auth/me');
@@ -1356,14 +1376,6 @@
     if (!sender) return Promise.resolve();
     S.state.offlineState.syncing = true; S.fn.updateOfflineStatus();
     return sender.flush().finally(() => { S.state.offlineState.syncing = false; S.fn.offlineRowsChanged(false).catch(() => {}); });
-  }
-
-  S.fn.resumeOfflineWork = async function resumeOfflineWork() {
-    const scope = S.fn.activeOfflineScope();
-    const result = await S.fn.startOfflineSync();
-    if (!scope || scope !== S.fn.activeOfflineScope()) return;
-    if (!result?.synced && await S.state.offlineDisk.getMeta('prepared|' + scope)) return;
-    await S.fn.prepareOfflineData();
   }
 
   S.fn.refreshAfterOfflineSync = async function refreshAfterOfflineSync() {
@@ -1425,9 +1437,11 @@
   }
 
   S.fn.queueOfflineOperation = async function queueOfflineOperation(url, options) {
+    if (!S.fn.validOfflineSession()) throw new Error('Kết nối mạng và xác minh phiên trước khi ghi chứng từ trên máy.');
     const scope = S.fn.activeOfflineScope(), key = options.headers?.['idempotency-key'];
     if (!scope || !key) throw new Error('Chưa chuẩn bị được nơi lưu chứng từ. Giữ nội dung và thử lại.');
     const kind = S.fn.offlineKind(url), source = JSON.parse(JSON.stringify(options.body));
+    await S.state.offlineDisk.pruneResponses();
     let snapshot = await S.state.offlineDisk.snapshot(scope);
     let record = snapshot.operations.find(row => row.key === key);
     if (record) {
@@ -1482,10 +1496,12 @@
   }
 
   S.fn.cachedOfflineRead = async function cachedOfflineRead(scope, url, snapshot) {
-    const saved = await S.state.offlineDisk.lookup(scope, url, snapshot);
+    if (!S.fn.validOfflineSession() || !S.state.offlineDisk.responseTtl(url)) return null;
+    const responses = snapshot.responses.filter(row => S.state.offlineDisk.freshResponse(row));
+    const saved = await S.state.offlineDisk.lookup(scope, url, { ...snapshot, responses });
     if (!saved) return null;
     S.state.offlineState.cachedAt = saved.fetchedAt;
-    const value = window.SlinkOfflineLedger.projectResponse(url, { ...saved.value, offlineCachedAt: saved.fetchedAt }, snapshot.responses, snapshot.operations, S.state.authSession?.user.id);
+    const value = window.SlinkOfflineLedger.projectResponse(url, { ...saved.value, offlineCachedAt: saved.fetchedAt }, responses, snapshot.operations, S.state.authSession?.user.id);
     if (url.endsWith('/finance')) value.offlineSummaryDate = new Intl.DateTimeFormat('vi-VN', { timeZone: S.state.store.settings.timezone || 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit' }).format(new Date(saved.fetchedAt));
     return value;
   }
@@ -1540,6 +1556,7 @@
 
   S.fn.runApiRequest = async function runApiRequest(url, options, method) {
     const readGeneration=S.state.localWriteGeneration;
+    const authGeneration = S.state.offlineAuthGeneration;
     const isSerialSale = S.fn.offlineKind(url) === 'sale' && Array.isArray(options?.body?.items) && options.body.items.some(line => (Array.isArray(line.serialCodes) && line.serialCodes.length > 0) || !S.fn.productById(line.productId) || Boolean(S.fn.productById(line.productId)?.serialTracked));
     const isOnlineOnlySale = S.fn.offlineKind(url) === 'sale' && Boolean(options?.body?.promotionCode || isSerialSale || options?.body?.redeemPoints || Number(options?.body?.pointsToRedeem || 0) > 0 || options?.body?.settlePriorDebt);
     const activeScope = S.fn.activeOfflineScope();
@@ -1612,7 +1629,7 @@
       const result = await S.fn.networkRequest(url, sendOptions);
       S.state.offlineState.mode = 'online';
       try {
-        if ((method === 'GET' && url === '/api/auth/me') || (method === 'POST' && ['/api/auth/login', '/api/auth/register'].includes(url))) await S.fn.rememberOfflineSession(result);
+        if ((method === 'GET' && url === '/api/auth/me') || (method === 'POST' && ['/api/auth/login', '/api/auth/register'].includes(url))) await S.fn.rememberOfflineSession(result, authGeneration);
         if (scope && cacheEpoch !== undefined && scope === S.fn.cacheScope(url) && readGeneration===S.state.localWriteGeneration) {
           await S.state.offlineDisk.cacheResponse(scope, url, result, undefined, cacheEpoch);
         }
@@ -1626,9 +1643,9 @@
           if (url === '/api/auth/me') {
             const userId = await S.state.offlineDisk.getMeta('active-user');
             const session = userId ? await S.state.offlineDisk.getMeta('session|' + userId) : null;
-            if (session) { S.state.offlineState.cachedAt = session.verifiedAt; S.fn.updateOfflineStatus(); return session; }
+            if (S.fn.validOfflineSession(session)) { S.state.verifiedOfflineSession = session; S.state.offlineState.cachedAt = session.verifiedAt; S.fn.updateOfflineStatus(); return session; }
           }
-          if (scope) { const saved = await S.fn.cachedOfflineRead(scope, url, await S.state.offlineDisk.snapshot(scope)); if (saved) { S.fn.updateOfflineStatus(); return saved; } }
+          if (S.fn.activeOfflineScope()) { const saved = await S.fn.cachedOfflineRead(S.fn.activeOfflineScope(), url, await S.state.offlineDisk.snapshot(S.fn.activeOfflineScope())); if (saved) { S.fn.updateOfflineStatus(); return saved; } }
         } catch (idbErr) { S.state.offlineState.storageIssue = idbErr?.message || ''; }
       }
       S.fn.updateOfflineStatus();
