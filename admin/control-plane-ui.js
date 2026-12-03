@@ -5,6 +5,7 @@
 
   const TAB_META = {
     'vietqr-orders': 'Duyệt Chuyển khoản VietQR',
+    'support-tickets': 'Hỗ trợ Khách hàng (Tickets & SLA)',
     promos: 'Mã Khuyến mãi & Ưu đãi',
     'feature-flags': 'Feature Flags 3 Cấp & Kill-Switch',
     cms: 'CMS Trang chủ, Hướng dẫn & Thông báo',
@@ -18,6 +19,7 @@
 
   async function loadTabData(tab) {
     if (tab === 'vietqr-orders') return api('/api/platform/vietqr-orders');
+    if (tab === 'support-tickets') return api('/api/platform/support-tickets');
     if (tab === 'promos') return api('/api/platform/promos');
     if (tab === 'ops-inspector') return api('/api/platform/ops/inspector');
     if (['feature-flags', 'cms', 'tax-compliance'].includes(tab)) {
@@ -31,6 +33,42 @@
   }
 
   function renderTab(tab, data, role) {
+    if (tab === 'support-tickets') {
+      const items = data.items || [];
+      const stLabels = { open: 'Mới', in_progress: 'Đang xử lý', waiting_user: 'Chờ khách', closed: 'Đã đóng' };
+      const stBadge = { open: 'badge-warn', in_progress: 'badge-info', waiting_user: 'badge-neutral', closed: 'badge-success' };
+      return {
+        toolbarHtml: '<div class="toolbar-card"><div class="toolbar-title">Hàng chờ Ticket Hỗ trợ (SLA: phản hồi ≤ 4h · thanh toán/hệ thống ≤ 1h)</div></div>',
+        listHtml: items.length ? items.map((t) => {
+          const msgsHtml = (t.messages || []).map((m) => `<div style="padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:13px"><strong>${escapeHtml(m.sender_name)}</strong> <small class="muted-small">(${escapeHtml(m.sender_type)} · ${escapeHtml(formatDateTime(m.created_at))})</small><div>${escapeHtml(m.body)}</div></div>`).join('');
+          const canAct = ['super', 'ops'].includes(role);
+          return `
+            <article class="row" style="display:grid;gap:8px">
+              <div class="row-head">
+                <strong class="row-title"><code>${escapeHtml(t.ticket_code)}</code> · ${escapeHtml(t.subject)}</strong>
+                <span class="badge ${stBadge[t.status] || 'badge-neutral'}">${escapeHtml(stLabels[t.status] || t.status)}</span>
+              </div>
+              <div class="row-meta">
+                <span>Cửa hàng: <strong>${escapeHtml(t.store_name)}</strong></span>
+                <span>Email: <strong>${escapeHtml(t.user_email)}</strong></span>
+                <span>Loại: <strong>${escapeHtml(t.category)}</strong></span>
+                <span>Phụ trách: <strong>${escapeHtml(t.assigned_to || 'Chưa gán')}</strong></span>
+                <span>Cập nhật: <strong>${escapeHtml(formatDateTime(t.updated_at))}</strong></span>
+              </div>
+              <div style="display:grid;gap:6px">${msgsHtml}</div>
+              ${canAct ? `
+                <form data-cp-form="ticket-reply" data-id="${escapeHtml(t.id)}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                  <input name="assignedTo" class="input-sm" value="${escapeHtml(t.assigned_to || '')}" placeholder="Phụ trách (CEO/COO/Ops)" style="width:160px" />
+                  <input name="body" class="input-sm" required placeholder="Nhập câu trả lời cho khách..." style="flex:1;min-width:220px" />
+                  <select name="nextStatus" class="input-sm"><option value="waiting_user">Chờ khách phản hồi</option><option value="in_progress">Đang xử lý</option><option value="closed">Trả lời &amp; Đóng</option></select>
+                  <button type="submit" class="btn btn-primary btn-sm">Gửi phản hồi</button>
+                  ${t.status !== 'closed' ? `<button type="button" class="btn btn-outline btn-sm" data-cp-action="ticket-close" data-id="${escapeHtml(t.id)}">Đóng Ticket</button>` : ''}
+                </form>` : ''}
+            </article>`;
+        }).join('') : '<div class="row">Chưa có yêu cầu hỗ trợ nào.</div>',
+      };
+    }
+
     if (tab === 'vietqr-orders') {
       const items = data.items || [];
       return {
