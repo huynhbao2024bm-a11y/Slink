@@ -25,8 +25,10 @@ Các tệp JavaScript ở thư mục gốc hiện được web, PWA hoặc máy 
 2. Rà lịch sử Git, nhánh, tag, PR, Actions, APK và tệp phát hành. Phân biệt khóa bí mật với chứng chỉ CA công khai, khóa SSH công khai và cấu hình Firebase phía trình duyệt. Kiểm tra nhật ký nhà cung cấp. Chuyển riêng tư chỉ hạn chế truy cập về sau. Điều phối mọi thao tác viết lại lịch sử vì ảnh hưởng clone, PR, CI và commit đã bàn giao.
 3. Dùng GitHub Environment hoặc kho bí mật của máy chủ cho từng môi trường. Lưu tên biến, mục đích, người phụ trách và ngày xoay trong danh mục nội bộ. Giữ giá trị khóa ngoài tài liệu và đầu ra kiểm thử.
 
-## Chuyển mã nguồn sang riêng tư
+## Mã nguồn công khai và bàn giao nội bộ
 
-1. Chọn kênh tải công khai độc lập cho APK đã ký và manifest cập nhật. Cả endpoint tải APK và APK đang lưu hành hiện trỏ vào GitHub Releases của repo này. Duy trì đường cập nhật cho bản cũ bằng cách tiếp tục phục vụ địa chỉ mà bản cũ biết đến, hoặc thông báo cập nhật thủ công nếu phải ngắt địa chỉ ngay.
-2. Thử tải không đăng nhập, nâng cấp từ APK công khai, chữ ký, checksum, versionCode và khả năng quay lại đường tải đã xác minh. Rà quyền Render/GitHub Actions, quyền truy cập container và giới hạn kiểm tra bắt buộc của gói GitHub đối với repo riêng tư.
-3. Chuyển quyền hiển thị sau khi người vận hành chốt cách phục vụ APK cũ. Xác minh từ phiên đăng xuất, kiểm tra Render và lại kiểm tra web tải APK. Chuyển tổ chức GitHub là thay đổi riêng, cần tên tổ chức, quyền nhận repo và người quản trị dự phòng.
+Repo công khai chứa mã, cấu hình mẫu, hướng dẫn đóng góp và bản phát hành đã duyệt. Tài liệu bàn giao đã điền, chi tiết hạ tầng, danh sách người có quyền và báo cáo điều tra được đặt trong nơi lưu nội bộ. Dùng [mẫu bàn giao](HANDOFF_TEMPLATE.md) và [kênh báo cáo bảo mật](../SECURITY.md).
+
+Workflow PR chạy bằng quyền đọc, kiểm tra tệp riêng bị đưa vào Git và dò khóa trong commit mới. Chỉ chạy thao tác cơ sở dữ liệu hoặc phát hành production từ `main` với môi trường GitHub được bảo vệ. Mọi PR từ bên ngoài cần được duyệt trước khi cấp quyền ghi hoặc dùng bí mật.
+
+APK và manifest cập nhật public tiếp tục dùng GitHub Releases. Khi đổi kênh phân phối, thử cập nhật từ APK đang lưu hành và xác minh bản ký, checksum và đường tải từ phiên chưa đăng nhập.

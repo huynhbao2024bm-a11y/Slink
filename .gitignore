@@ -27,3 +27,13 @@ android/app/google-services.json
 **/terraform.tfvars
 !**/terraform.tfvars.example
 supabase/.temp/
+.private/
+*.pem
+*.key
+*.p12
+*.pfx
+*.dump
+*.slinkbackup
+*.slinkbackup.manifest.json
+id_rsa
+id_ed25519

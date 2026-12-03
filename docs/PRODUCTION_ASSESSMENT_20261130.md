@@ -14,7 +14,7 @@ Không yêu cầu dùng thiết bị vật lý trong đợt này. Xác minh web 
 
 | Hạng mục | Bằng chứng | Giới hạn kết luận |
 | --- | --- | --- |
-| Mã công khai và web | GitHub `main` và Render đang chạy `64fc74b`, deploy `dep-dc5cpslbedkc73ej3ukg`. Render Auto-Deploy **Off**, health check `/api/ready`; HTTP 200 trả `ready`. `/api/health` cũng trả 200. | Readiness chỉ xác nhận điều kiện máy chủ trong lúc gọi. API quản trị mới chưa có trên web đã triển khai. |
+| Mã công khai và web | GitHub `main` và Render đang chạy `64fc74b`. Render Auto-Deploy **Off**, health check `/api/ready`; HTTP 200 trả `ready`. `/api/health` cũng trả 200. | Readiness chỉ xác nhận điều kiện máy chủ trong lúc gọi. API quản trị mới chưa có trên web đã triển khai. |
 | GitHub | `main` yêu cầu nhánh cập nhật và hai kiểm tra **API and schema acceptance** và **Production container build**. Cả hai đã đạt ở [PR #100](https://github.com/huynhbao2024bm-a11y/Slink/pull/100). | Chưa có lượt CI từ xa cho bản quản trị và workflow phát hành mới. |
 | Android | [GitHub Release Android 0.10.0](https://github.com/huynhbao2024bm-a11y/Slink/releases/tag/android-v0.10.0), versionCode 3045, có APK và manifest, đích `64fc74b`. | Chưa có APK phát hành mang mã quản trị mới. Cần kiểm tra nâng cấp từ APK hiện hành trên giả lập. |
 | Microsoft Store | Ảnh người dùng cung cấp trước đó ở bước **In certification**. | Chưa có bằng chứng mới từ Partner Center hoặc xác minh trang tải trên Store. |
@@ -107,7 +107,7 @@ Ngưỡng đề xuất để chốt trước pilot: chạy tối thiểu một n
 
 ## 6. Nguồn đối chiếu
 
-- [Dịch vụ Render hiện tại](https://dashboard.render.com/web/srv-dbcafng473hc73fkk320), [giới hạn Render Free](https://render.com/docs/free) và [Sao lưu/PITR của Supabase](https://supabase.com/docs/guides/platform/backups).
+- [Dịch vụ Render hiện tại](https://dashboard.render.com/), [giới hạn Render Free](https://render.com/docs/free) và [Sao lưu/PITR của Supabase](https://supabase.com/docs/guides/platform/backups).
 - [Cảnh báo Supabase về search_path](https://supabase.com/docs/guides/database/database-linter?lint=0011_function_search_path_mutable) và [checklist Supabase khi đưa vào production](https://supabase.com/docs/guides/deployment/going-into-prod).
 - [Luật Bảo vệ dữ liệu cá nhân 91/2025/QH15](https://vanban.chinhphu.vn/?docid=214590&pageid=27160), [Nghị định 356/2025/NĐ-CP](https://vanban.chinhphu.vn/?docid=216387&pageid=27160), [Luật Thương mại điện tử 122/2025/QH15](https://vanban.chinhphu.vn/?docid=216503&pageid=27160) và [Nghị định 70/2025/NĐ-CP về hóa đơn, chứng từ](https://vanban.chinhphu.vn/?classid=1&docid=213179&pageid=27160&typegroupid=4). Đối chiếu cả văn bản sửa đổi/hướng dẫn hiện hành khi quyết định nghĩa vụ cụ thể.
 - [Quy trình chứng nhận Microsoft Store cho PWA](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/pwa/app-certification-process).

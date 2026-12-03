@@ -4,7 +4,7 @@
       "emailPassword": true,
       "googleSignIn": {
         "oAuthBrandDisplayName": "Slink",
-        "supportEmail": "abc362409@gmail.com",
+        "supportEmail": "hotro@slink.com.vn",
         "authorizedRedirectUris": [
           "https://slink-ad8be.firebaseapp.com/__/auth/handler",
           "https://slink.com.vn",

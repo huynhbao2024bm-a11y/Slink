@@ -5,6 +5,15 @@
 .codex
 .env*
 .local-data
+.private
+**/.private
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.dump
+**/*.slinkbackup
+**/*.slinkbackup.manifest.json
 android
 dist
 supabase/.temp
