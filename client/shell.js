@@ -1074,6 +1074,7 @@
     S.state.integrationState.error = '';
     S.state.integrationState.storeId = '';
     S.state.page = S.state.checkoutPendingPayload ? 'pos' : S.state.taskFocusRoute || (S.state.store.role === 'stockkeeper' ? 'inventory' : S.state.store.role === 'accountant' ? 'finance' : S.state.store.role === 'cashier' ? 'pos' : 'dashboard');
+    const initialBootPage = S.state.page;
     S.dom.authRoot.hidden = true;
     S.dom.appShell.hidden = false;
     S.state.productLoading = S.state.page === 'pos';
@@ -1118,8 +1119,10 @@
     await S.fn.restoreCartDraft();
     if (S.state.authSession) S.fn.render();
     if (requestedStoreId && !requestedStore) S.fn.toast('Cửa hàng trước không còn truy cập được', 'Bạn đang ở ' + activeStore.name + '.', 'error');
-    if (S.state.store.role === 'owner' && !S.state.store.onboardingCompletedAt && !S.fn.businessProfileDeferred()) S.fn.openBusinessProfileOnboarding();
-    else S.fn.scheduleInitialGuidedTour();
+    if (S.state.page === initialBootPage && S.dom.modal.hidden) {
+      if (S.state.store.role === 'owner' && !S.state.store.onboardingCompletedAt && !S.fn.businessProfileDeferred()) S.fn.openBusinessProfileOnboarding();
+      else S.fn.scheduleInitialGuidedTour();
+    }
     await S.fn.offlineRowsChanged(false);
     S.fn.startOfflineSync();
     if (S.state.offlineState.mode === 'online' && !S.state.cachedBootScope) window.setTimeout(S.fn.prepareOfflineData, 3000);
@@ -1252,6 +1255,8 @@
 
   S.fn.renderShell = function renderShell() {
     document.body.classList.toggle('pos-fullscreen', S.state.page === 'pos');
+    const impBanner = document.getElementById('impersonation-banner');
+    if (impBanner) impBanner.hidden = !S.state.authSession?.user?.impersonateStoreId;
     document.getElementById('sidebar-store-name').textContent = S.state.store.settings.storeName;
     const storeAvatar = document.querySelector('.store-avatar');
     if (storeAvatar) storeAvatar.textContent = S.fn.initials(S.state.store.settings.storeName).slice(0, 1);
@@ -1291,7 +1296,13 @@
       const groupsHtml = (S.state.sidebarGroups || []).map(function (group) {
         const items = group.routes.filter(S.fn.canAccessRoute).map(findNav).filter(Boolean);
         if (!items.length) return '';
-        return `<div class='nav-group'>${group.title ? `<div class='nav-group-label'>${S.fn.esc(group.title)}</div>` : ''}${items.map(function (item) { return S.fn.navHtml(item, false); }).join('')}</div>`;
+        const hasActive = items.some(function (item) { return S.fn.isNavItemActive(item.id); });
+        const collapsible = group.title === 'Đối tác' || group.title === 'Hệ thống';
+        const itemsHtml = items.map(function (item) { return S.fn.navHtml(item, false); }).join('');
+        if (collapsible) {
+          return `<details class='nav-group nav-group-fold' ${hasActive ? 'open' : ''}><summary class='nav-group-label nav-group-summary'>${S.fn.esc(group.title)}</summary>${itemsHtml}</details>`;
+        }
+        return `<div class='nav-group'>${group.title ? `<div class='nav-group-label'>${S.fn.esc(group.title)}</div>` : ''}${itemsHtml}</div>`;
       }).join('');
       primaryNavHtml = posCta + groupsHtml;
     }

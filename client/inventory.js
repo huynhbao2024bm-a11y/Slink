@@ -1926,9 +1926,28 @@
       S.fn.toast(result.offlineQueued ? 'Đã lưu phiếu nhập trên máy' : 'Đã nhập kho', `${result.purchase.number} · ${S.fn.number(Number(result.purchase.itemCount || (result.purchase.items || []).length || 1))} mặt hàng · ${S.fn.moneyVndText(result.purchase.totalVnd)}`);
     } catch (error) {
       if (error.status === 401) S.fn.showSignedOut('Phiên đăng nhập đã hết hạn. Đăng nhập lại để kiểm tra phiếu nhập.', 'error');
-      else if (error.status >= 400 && error.status < 500 && !['idempotency_conflict', 'request_in_progress'].includes(error.code)) {
-        S.fn.clearPendingPurchase();
+      else if (error.status >= 400 && error.status < 500) {
+        if (!['idempotency_conflict', 'request_in_progress'].includes(error.code)) {
+          S.fn.clearPendingPurchase();
+        }
         form.querySelectorAll('input,select,button').forEach(function (field) { field.disabled = false; });
+      }
+      if (S.dom.modal.contains(form)) {
+        let errBox = form.querySelector('[data-receive-error]');
+        if (!errBox) {
+          errBox = document.createElement('div');
+          errBox.className = 'auth-message error';
+          errBox.setAttribute('data-receive-error', 'true');
+          errBox.setAttribute('role', 'alert');
+          form.prepend(errBox);
+        }
+        if (error.code === 'cash_balance_insufficient') {
+          errBox.innerHTML = `<div><strong>Quỹ tiền mặt chưa đủ để chi phiếu nhập này.</strong> ${S.fn.esc(error.message || '')}</div><div class='heading-actions' style='margin-top:8px'><button type='button' class='btn btn-primary' data-action='receive-open-cashbook'>Mở ca / Kiểm quỹ ngay</button><button type='button' class='btn btn-secondary' data-action='receive-switch-unpaid'>Chuyển sang Ghi nợ NCC</button></div>`;
+        } else {
+          errBox.textContent = error.message || 'Chưa hoàn tất được phiếu nhập.';
+        }
+        errBox.hidden = false;
+        errBox.scrollIntoView({ block: 'nearest' });
       }
       S.fn.toast('Chưa hoàn tất được phiếu nhập', error.message, 'error');
       if (submitButton && !S.dom.modal.hidden) submitButton.disabled = false;

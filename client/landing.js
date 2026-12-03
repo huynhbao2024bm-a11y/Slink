@@ -26,13 +26,28 @@
 
   async function loadPlatformPublic() {
     try {
-      const response = await fetch('/api/platform-public', { cache: 'no-store' });
-      if (!response.ok) return;
-      platformPublic = await response.json();
+      const [pubRes, bootRes] = await Promise.all([
+        fetch('/api/platform-public', { cache: 'no-store' }),
+        fetch('/api/platform/bootstrap', { cache: 'no-store' }).catch(() => null),
+      ]);
+      if (pubRes.ok) {
+        platformPublic = await pubRes.json();
+      }
+      if (bootRes && bootRes.ok) {
+        const boot = await bootRes.json();
+        const cms = boot.cmsHome || {};
+        const heroHeading = document.getElementById('lp-hero-heading');
+        const heroLead = document.querySelector('.lp-hero-lead');
+        const heroCta = document.querySelector('.lp-quickstart-form button[type="submit"]');
+        if (heroHeading && cms.heroTitle) heroHeading.textContent = cms.heroTitle;
+        if (heroLead && cms.heroSubtitle) heroLead.textContent = cms.heroSubtitle;
+        if (heroCta && cms.heroCtaLabel) heroCta.textContent = cms.heroCtaLabel;
+        if (platformPublic && boot.pricing) platformPublic.pricing = boot.pricing;
+      }
       const notice = document.getElementById('platform-notice');
-      const maintenance = platformPublic.maintenance;
+      const maintenance = platformPublic?.maintenance;
       if (notice) {
-        notice.textContent = maintenance?.enabled ? maintenance.message || 'Slink đang bảo trì.' : platformPublic.banner || '';
+        notice.textContent = maintenance?.enabled ? maintenance.message || 'Slink đang bảo trì.' : platformPublic?.banner || '';
         notice.hidden = !notice.textContent;
       }
       const footer = document.getElementById('platform-public-footer');
@@ -207,6 +222,7 @@
             <button type='button' class='lp-nav-link' data-action='lp-scroll' data-target='lp-workflow'>Quy trình 3 bước</button>
             <button type='button' class='lp-nav-link' data-action='lp-scroll' data-target='lp-download'>Tải ứng dụng</button>
             <button type='button' class='lp-nav-link' data-action='lp-scroll' data-target='lp-trust'>Bảo mật</button>
+            <a class='lp-nav-link' href='/huong-dan'>Hướng dẫn</a>
           </nav>
           <div class='lp-header-actions'>
             <button type='button' class='lp-btn lp-btn-glass' data-action='auth-mode' data-mode='login'>Đăng nhập</button>
@@ -482,6 +498,7 @@
                 <button type='button' data-action='lp-scroll' data-target='lp-industries'>Ngành hàng tối ưu</button>
                 <button type='button' data-action='lp-scroll' data-target='lp-workflow'>Quy trình 3 bước</button>
                 <button type='button' data-action='lp-scroll' data-target='lp-download'>Ứng dụng Android</button>
+                <a href='/huong-dan'>Hướng dẫn sử dụng</a>
               </div>
             </div>
             <div class='lp-footer-col'>

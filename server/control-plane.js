@@ -85,7 +85,7 @@ function renderGuidesHtml(guides, identity, origin) {
     <div id="guide-list">${sectionsHtml}</div>
     <nav class="nav">
       <a href="/">← Quay lại Slink POS</a>
-      <a href="/goi-slink">Bảng giá &amp; Nâng cấp gói</a>
+      <a href="/#pricing">Bảng giá gói Slink</a>
       <a href="/legal/terms">Điều khoản</a>
       <a href="/legal/privacy">Bảo mật</a>
       <span style="color:#666">Hỗ trợ: ${esc(email)}</span>
@@ -158,7 +158,12 @@ function registerControlPlaneRoutes(app, { pool, env }) {
       const result = await client.query('SELECT public.platform_control_plane_store($1, $2, $3::jsonb) AS value', [operation, storeId, JSON.stringify(args)]);
       return result.rows[0].value;
     } catch (error) {
-      if (error.code === '42501') throw new ApiError(403, 'owner_required', 'Chỉ chủ cửa hàng được quản lý thanh toán gói.');
+      if (error.code === '42501') {
+        if (operation === 'vietqr-order-create' || operation === 'vietqr-orders-list') {
+          throw new ApiError(403, 'owner_required', 'Chỉ chủ cửa hàng được quản lý thanh toán gói.');
+        }
+        throw new ApiError(403, 'forbidden', 'Bạn không có quyền truy cập tài nguyên của cửa hàng này.');
+      }
       if (error.code === 'P0002') throw new ApiError(404, error.message, 'Không tìm thấy mã khuyến mãi hoặc gói đã chọn.');
       if (error.code === '22023') {
         const messages = {
@@ -179,7 +184,9 @@ function registerControlPlaneRoutes(app, { pool, env }) {
     const config = await readPublicConfig(pool, 'public');
     const revision = computeConfigRevision(config);
     const etag = `"cfg-${revision}"`;
-    if (request.headers['if-none-match'] === etag) {
+    const ifNoneMatch = String(request.headers['if-none-match'] || '');
+    const etagMatches = ifNoneMatch.split(',').map((s) => s.trim().replace(/^W\//, '')).includes(etag);
+    if (etagMatches) {
       return reply.code(304).header('etag', etag).send();
     }
     const vietqrCfg = config.vietqr?.value || DEFAULT_CONFIG_ENTRIES.vietqr;

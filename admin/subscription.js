@@ -9,12 +9,24 @@ const pendingKey = 'slink.billing.pending.' + storeId;
 const money = value => new Intl.NumberFormat('vi-VN', { style:'currency', currency:'VND' }).format(value);
 let busy = false;
 let currentReward = null;
+let activePromoCode = '';
+let activePromoInfo = null;
+let lastPlans = [];
 
 function discountedAmount(plan) {
-  const base = plan.promoVnd ?? plan.priceVnd;
-  if (!currentReward || !currentReward.monthsLeft) return base;
-  const applied = Math.min(plan.months, currentReward.monthsLeft);
-  return Math.max(1, base - Math.round(base * currentReward.percent * applied / (100 * plan.months)));
+  let base = plan.promoVnd ?? plan.priceVnd;
+  if (currentReward && currentReward.monthsLeft) {
+    const applied = Math.min(plan.months, currentReward.monthsLeft);
+    base = Math.max(1, base - Math.round(base * currentReward.percent * applied / (100 * plan.months)));
+  }
+  if (activePromoInfo) {
+    if (activePromoInfo.discountType === 'percent') {
+      base = Math.max(0, base - Math.round(base * Number(activePromoInfo.discountValue || 0) / 100));
+    } else if (activePromoInfo.discountType === 'fixed') {
+      base = Math.max(0, base - Number(activePromoInfo.discountValue || 0));
+    }
+  }
+  return base;
 }
 
 async function request(payload, suffix = '') {
@@ -111,29 +123,52 @@ async function create(plan, existingRequestId = null, fixedAmount = null) {
 async function refresh() {
   if (busy) return;
   try {
+    const bootstrap = await fetch('/api/platform/bootstrap', { credentials: 'same-origin' }).then((r) => r.ok ? r.json() : {}).catch(() => ({}));
+    const vietqrCfg = bootstrap.vietqrPublic || { enabled: false };
+    const plans = $('billing-plans');
+    plans.replaceChildren();
+
+    if (!storeId) {
+      $('billing-notice').innerHTML = 'Chọn cửa hàng từ bên trong Slink (Cài đặt → Gói dịch vụ) để thanh toán. <a href="/">Mở Slink →</a>';
+      const promoBox = $('promo-apply-btn')?.closest('div, section, form');
+      if (promoBox) promoBox.hidden = true;
+      const pubPlans = (bootstrap.pricing?.plans || []).filter((p) => !p.hidden);
+      lastPlans = pubPlans;
+      for (const plan of pubPlans) {
+        const card = document.createElement('div');
+        card.className = 'plan-card';
+        card.innerHTML = `<strong>${esc(plan.name || (plan.months + ' tháng'))}</strong><div class="plan-price">${esc(money(plan.promoVnd ?? plan.priceVnd))}</div>`;
+        plans.append(card);
+      }
+      return;
+    }
+
     const current = await request();
     currentReward = current.reward || null;
     showOrder(current.order);
-    $('billing-notice').textContent = current.checkoutEnabled
-      ? (currentReward ? `Đang áp dụng ưu đãi giới thiệu -${currentReward.percent}% (còn ${currentReward.monthsLeft} tháng).` : '')
-      : 'Thanh toán tự động chưa mở. Liên hệ hỗ trợ để gia hạn.';
-    const plans = $('billing-plans');
-    plans.replaceChildren();
-    const bootstrap = await fetch('/api/platform/bootstrap', { credentials: 'same-origin' }).then((r) => r.ok ? r.json() : {}).catch(() => ({}));
-    const vietqrCfg = bootstrap.vietqrPublic || { enabled: false };
-    const planList = current.plans?.length ? current.plans : (bootstrap.pricing?.plans || []).filter((p) => !p.hidden);
+    const anyPaymentEnabled = Boolean(current.checkoutEnabled || (vietqrCfg.enabled && vietqrCfg.bankBin && vietqrCfg.accountNo));
+    const promoBox = $('promo-apply-btn')?.closest('div, section, form');
+    if (promoBox) promoBox.hidden = !anyPaymentEnabled;
 
-    if (!current.checkoutEnabled && !vietqrCfg.enabled) return;
+    $('billing-notice').textContent = anyPaymentEnabled
+      ? (currentReward ? `Đang áp dụng ưu đãi giới thiệu -${currentReward.percent}% (còn ${currentReward.monthsLeft} tháng).` : '')
+      : 'Cổng thanh toán trực tuyến đang tạm đóng. Liên hệ hỗ trợ Slink để gia hạn.';
+
+    const planList = current.plans?.length ? current.plans : (bootstrap.pricing?.plans || []).filter((p) => !p.hidden);
+    lastPlans = planList;
     if (!planList.length) $('billing-notice').textContent = 'Chưa có gói mở bán.';
     for (const plan of planList) {
       const card = document.createElement('div');
       card.className = 'plan-card';
+      const basePrice = plan.promoVnd ?? plan.priceVnd;
       const finalPrice = discountedAmount(plan);
       const title = document.createElement('strong');
       title.textContent = plan.name || (plan.months + ' tháng');
       const priceEl = document.createElement('div');
       priceEl.className = 'plan-price';
-      priceEl.textContent = money(finalPrice);
+      priceEl.innerHTML = finalPrice < basePrice
+        ? `<del class="muted-small">${esc(money(basePrice))}</del> ${esc(money(finalPrice))}`
+        : esc(money(finalPrice));
       const btnWrap = document.createElement('div');
       btnWrap.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-top:10px';
       if (current.checkoutEnabled) {
@@ -159,23 +194,26 @@ async function refresh() {
   } catch (error) { $('billing-notice').textContent = error.message; }
 }
 
-let activePromoCode = '';
 $('promo-apply-btn')?.addEventListener('click', async () => {
   const code = ($('promo-code-input')?.value || '').trim().toUpperCase();
-  if (!code) { activePromoCode = ''; $('promo-status').textContent = ''; return; }
+  if (!code) { activePromoCode = ''; activePromoInfo = null; $('promo-status').textContent = ''; refresh(); return; }
   try {
+    const sampleAmount = lastPlans[0] ? (lastPlans[0].promoVnd ?? lastPlans[0].priceVnd) : 99000;
     const token = document.cookie.split('; ').find((p) => p.startsWith('slink_csrf='))?.slice('slink_csrf='.length);
     const res = await fetch('/api/stores/' + encodeURIComponent(storeId || '') + '/promo-preview', {
       method: 'POST', credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': decodeURIComponent(token || '') },
-      body: JSON.stringify({ code, amountVnd: 99000 }),
+      body: JSON.stringify({ code, amountVnd: sampleAmount }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error?.message || 'Mã không hợp lệ');
     activePromoCode = data.code;
+    activePromoInfo = { discountType: data.discountType, discountValue: data.discountValue };
     $('promo-status').textContent = `Đã áp dụng mã ${data.code} (áp dụng khi tạo chuyển khoản VietQR).`;
+    await refresh();
   } catch (err) {
     activePromoCode = '';
+    activePromoInfo = null;
     $('promo-status').textContent = err.message;
   }
 });

@@ -1280,7 +1280,7 @@ function registerAuthRoutes(app, { pool, env, firebaseVerifier = null }) {
     const auth = await authenticate(pool, request);
     const stores = await listStores(pool, auth.userId);
     const platformAdmin = await withUser(pool, auth.userId, async client => (await client.query('SELECT platform_is_admin() AS allowed')).rows[0].allowed);
-    return { user: { id: auth.userId, email: auth.email, displayName: auth.displayName, workspaceMode: auth.workspaceMode, platformAdmin }, stores };
+    return { user: { id: auth.userId, email: auth.email, displayName: auth.displayName, workspaceMode: auth.workspaceMode, platformAdmin, impersonateStoreId: auth.impersonateStoreId || null }, stores };
   });
 
   app.post('/api/auth/logout', async (request, reply) => {

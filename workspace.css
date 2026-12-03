@@ -5811,3 +5811,41 @@ body.pos-fullscreen .view {
 .photo-line-needs-review { border-inline-start: 3px solid var(--warning, #854410); }
 .photo-unit-check:not([hidden]) { display: flex; align-items: center; gap: 8px; min-height: 40px; }
 [data-photo-product-editor] { margin-top: 10px; }
+
+.nav-group-fold > summary.nav-group-summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.nav-group-fold > summary.nav-group-summary::after {
+  content: '›';
+  transition: transform 0.15s ease;
+}
+.nav-group-fold[open] > summary.nav-group-summary::after {
+  transform: rotate(90deg);
+}
+.impersonation-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 8px 16px 0;
+}
+.impersonation-banner[hidden] { display: none; }
+.offline-status-pill {
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .btn, .icon-button, .nav-link, .mobile-nav-link, .tab-button, .pill, select.input, input.input {
+    min-height: 44px;
+  }
+  .icon-button {
+    min-width: 44px;
+  }
+}
