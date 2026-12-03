@@ -390,8 +390,10 @@
     const canCollect = o.due > 0 && o.customerId && (S.fn.hasPerm('posSell') || S.fn.hasPerm('recordCashbook') || S.fn.hasPerm('viewReports'));
     const canVoid = S.fn.hasPerm('voidOrReturnOrder') && o.rawStatus === 'completed' && o.paid === 0 && o.returned === 0;
     const canReturn = S.fn.hasPerm('voidOrReturnOrder') && o.status !== 'Đã hủy' && o.items.some(item => item.returnedQty < item.qty);
-    const primary = canCollect ? `<button class='btn btn-primary' data-action='collect-payment' data-id='${o.id}'>Thu tiền còn thiếu</button>`
-      : canReturn ? `<button class='btn btn-secondary' data-action='exchange-order' data-id='${o.id}'>Đổi hàng</button><button class='btn btn-primary' data-action='return-order' data-id='${o.id}'>Trả hàng</button>` : '';
+    const primary = [
+      canCollect ? `<button class='btn btn-primary' data-action='collect-payment' data-id='${o.id}'>Thu tiền còn thiếu</button>` : '',
+      canReturn ? `<button class='btn btn-secondary' data-action='exchange-order' data-id='${o.id}'>Đổi hàng</button><button class='btn ${canCollect ? 'btn-secondary' : 'btn-primary'}' data-action='return-order' data-id='${o.id}'>Trả hàng</button>` : '',
+    ].filter(Boolean).join('');
     const integrationActions = window.SlinkIntegrationsUI ? window.SlinkIntegrationsUI.renderOrderIntegrationSection({
       order: o,
       settings: S.state.integrationState.data?.settings,
@@ -399,7 +401,7 @@
       canOperate: S.fn.hasPerm('posSell') || S.fn.hasPerm('recordCashbook') || S.fn.hasPerm('viewReports'),
       canShipping: S.fn.hasPerm('posSell') || S.fn.hasPerm('recordCashbook') || S.fn.hasPerm('manageInventory'),
     }) : '';
-    const more = `<details class='order-more-actions'><summary>Thao tác khác</summary><div class='order-more-actions-buttons'><button class='btn btn-secondary' data-action='print-order' data-id='${o.id}'>In biên nhận</button><button class='btn btn-secondary' data-action='share-order' data-id='${o.id}'>Chia sẻ biên nhận</button>${canCollect && canReturn ? `<button class='btn btn-secondary' data-action='exchange-order' data-id='${o.id}'>Đổi hàng</button><button class='btn btn-secondary' data-action='return-order' data-id='${o.id}'>Trả hàng</button>` : ''}${canVoid ? `<button class='btn btn-danger' data-action='void-order' data-id='${o.id}'>Hủy đơn</button>` : ''}</div>${integrationActions}${collaborationPanel}</details>`;
+    const more = `<details class='order-more-actions'><summary>Thao tác khác</summary><div class='order-more-actions-buttons'><button class='btn btn-secondary' data-action='print-order' data-id='${o.id}'>In biên nhận</button><button class='btn btn-secondary' data-action='share-order' data-id='${o.id}'>Chia sẻ biên nhận</button>${canVoid ? `<button class='btn btn-danger' data-action='void-order' data-id='${o.id}'>Hủy đơn</button>` : ''}</div>${integrationActions}${collaborationPanel}</details>`;
     const completeBody = body.replace(/<\/div>$/, `${more}</div>`);
     const footer = `<button class='btn btn-secondary' data-action='close-modal'>Đóng</button>${primary}`;
     S.fn.showModal('Chi tiết đơn hàng', '', completeBody, footer, true);

@@ -26,13 +26,28 @@
 
   async function loadPlatformPublic() {
     try {
-      const response = await fetch('/api/platform-public', { cache: 'no-store' });
-      if (!response.ok) return;
-      platformPublic = await response.json();
+      const [pubRes, bootRes] = await Promise.all([
+        fetch('/api/platform-public', { cache: 'no-store' }),
+        fetch('/api/platform/bootstrap', { cache: 'no-store' }).catch(() => null),
+      ]);
+      if (pubRes.ok) {
+        platformPublic = await pubRes.json();
+      }
+      if (bootRes && bootRes.ok) {
+        const boot = await bootRes.json();
+        const cms = boot.cmsHome || {};
+        const heroHeading = document.getElementById('lp-hero-heading');
+        const heroLead = document.querySelector('.lp-hero-lead');
+        const heroCta = document.querySelector('.lp-quickstart-form button[type="submit"]');
+        if (heroHeading && cms.heroTitle) heroHeading.textContent = cms.heroTitle;
+        if (heroLead && cms.heroSubtitle) heroLead.textContent = cms.heroSubtitle;
+        if (heroCta && cms.heroCtaLabel) heroCta.textContent = cms.heroCtaLabel;
+        if (platformPublic && boot.pricing) platformPublic.pricing = boot.pricing;
+      }
       const notice = document.getElementById('platform-notice');
-      const maintenance = platformPublic.maintenance;
+      const maintenance = platformPublic?.maintenance;
       if (notice) {
-        notice.textContent = maintenance?.enabled ? maintenance.message || 'Slink đang bảo trì.' : platformPublic.banner || '';
+        notice.textContent = maintenance?.enabled ? maintenance.message || 'Slink đang bảo trì.' : platformPublic?.banner || '';
         notice.hidden = !notice.textContent;
       }
       const footer = document.getElementById('platform-public-footer');
@@ -207,6 +222,7 @@
             <button type='button' class='lp-nav-link' data-action='lp-scroll' data-target='lp-workflow'>Quy trình 3 bước</button>
             <button type='button' class='lp-nav-link' data-action='lp-scroll' data-target='lp-download'>Tải ứng dụng</button>
             <button type='button' class='lp-nav-link' data-action='lp-scroll' data-target='lp-trust'>Bảo mật</button>
+            <a class='lp-nav-link' href='/huong-dan'>Hướng dẫn</a>
           </nav>
           <div class='lp-header-actions'>
             <button type='button' class='lp-btn lp-btn-glass' data-action='auth-mode' data-mode='login'>Đăng nhập</button>
@@ -220,19 +236,19 @@
             <div class='lp-hero-copy'>
               <div class='lp-eyebrow'><i class='lp-eyebrow-dot' aria-hidden='true'></i>Nền tảng vận hành bán lẻ</div>
               <h1 id='lp-hero-heading' class='lp-hero-title'>Bán hàng nhanh gọn,<br/><span>chính xác từng đồng.</span></h1>
-              <p class='lp-hero-lead'>POS tính tiền, biến thể màu/size, tồn đa kho, công nợ và sổ quỹ số nguyên VND — đồng bộ web và Android.</p>
+              <p class='lp-hero-lead'>POS, tồn đa kho, công nợ và sổ quỹ VND nguyên — đồng bộ Web &amp; Android.</p>
               <form class='lp-quickstart-form' data-landing-start>
                 <input class='lp-quickstart-input' type='text' name='quickStoreName' maxlength='160' value='${esc(quickStoreName)}' placeholder='Tên cửa hàng (VD: ${esc(current.storeSample)})…' aria-label='Tên cửa hàng muốn tạo'/>
-                <button class='lp-btn lp-btn-primary lp-btn-lg' type='submit'>Tạo cửa hàng miễn phí →</button>
+                <button class='lp-btn lp-btn-primary lp-btn-lg' type='submit'>Dùng thử miễn phí →</button>
               </form>
               <div class='lp-hero-subactions'>
-                <button type='button' class='lp-inline-link' data-action='auth-mode' data-mode='login'>Đã có tài khoản cửa hàng? <strong>Đăng nhập ngay →</strong></button>
-                <a class='lp-btn lp-btn-glass lp-apk-hero-btn' href='/download/android'>${icon('download', 16)}<span>Tải bản Android (.apk)</span></a>
+                <button type='button' class='lp-inline-link' data-action='auth-mode' data-mode='login'>Đã có tài khoản? <strong>Đăng nhập →</strong></button>
+                <a class='lp-btn lp-btn-glass lp-apk-hero-btn' href='/download/android'>${icon('download', 16)}<span>Tải Android (.apk)</span></a>
               </div>
               <ul class='lp-trust-checks'>
-                <li><span class='lp-check-badge' aria-hidden='true'>✓</span>Dữ liệu riêng theo cửa hàng</li>
-                <li><span class='lp-check-badge' aria-hidden='true'>✓</span>Dùng trên web và Android</li>
-                <li><span class='lp-check-badge' aria-hidden='true'>✓</span>Phân quyền nhân viên chặt chẽ</li>
+                <li><span class='lp-check-badge' aria-hidden='true'>✓</span>Tách dữ liệu từng shop</li>
+                <li><span class='lp-check-badge' aria-hidden='true'>✓</span>Web &amp; Android 10+</li>
+                <li><span class='lp-check-badge' aria-hidden='true'>✓</span>5 vai trò phân quyền</li>
               </ul>
             </div>
 
@@ -482,6 +498,7 @@
                 <button type='button' data-action='lp-scroll' data-target='lp-industries'>Ngành hàng tối ưu</button>
                 <button type='button' data-action='lp-scroll' data-target='lp-workflow'>Quy trình 3 bước</button>
                 <button type='button' data-action='lp-scroll' data-target='lp-download'>Ứng dụng Android</button>
+                <a href='/huong-dan'>Hướng dẫn sử dụng</a>
               </div>
             </div>
             <div class='lp-footer-col'>
@@ -496,9 +513,10 @@
             <div class='lp-footer-col'>
               <h3>Bảo mật &amp; Pháp lý</h3>
               <div class='lp-footer-links'>
-                <a href='/legal/privacy'>Chính sách quyền riêng tư</a>
+                <a href='/legal/privacy'>Bảo vệ dữ liệu cá nhân</a>
                 <a href='/legal/terms'>Điều khoản sử dụng</a>
-                <button type='button' data-action='lp-scroll' data-target='lp-trust'>Kiến trúc bảo mật cửa hàng</button>
+                <a href='/legal/dpa'>Thỏa thuận xử lý dữ liệu (DPA)</a>
+                <a href='/lien-he'>Liên hệ &amp; Hỗ trợ</a>
               </div>
             </div>
           </div>

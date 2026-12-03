@@ -96,7 +96,7 @@ test('Track C: standalone /legal/terms, /legal/privacy, and /legal-content.js se
   const privacyRes = await app.inject({ method: 'GET', url: '/legal/privacy' });
   assert.equal(privacyRes.statusCode, 200);
   assert.match(privacyRes.headers['content-type'], /text\/html/);
-  assert.match(privacyRes.body, /13\/2023\/NĐ-CP/);
+  assert.match(privacyRes.body, /91\/2025\/QH15/);
 
   const assetRes = await app.inject({ method: 'GET', url: '/legal-content.js' });
   assert.equal(assetRes.statusCode, 200);

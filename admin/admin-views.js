@@ -597,9 +597,23 @@
             <label><input type="checkbox" name="enforceDeviceSyncLimit" ${pv.enforceDeviceSyncLimit ? 'checked' : ''}> Giới hạn số thiết bị đồng bộ theo gói</label>
             <label><input type="checkbox" name="enforceGlobalAiKillSwitch" ${pv.enforceGlobalAiKillSwitch !== false ? 'checked' : ''}> Bật Global AI Kill-Switch tự động</label>
           </div>
-          <label class="field">JSON Gói dịch vụ (plans JSON)
-            <textarea name="plansJson" rows="2">${escapeHtml(JSON.stringify(pv.plans || [{ months: 1, priceVnd: 99000 }, { months: 6, priceVnd: 500000 }, { months: 12, priceVnd: 900000 }]))}</textarea>
-          </label>
+          <div class="field">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+              <strong>Các gói dịch vụ (Pro)</strong>
+              <button type="button" class="btn btn-outline btn-sm" data-add-pricing-plan>+ Thêm gói</button>
+            </div>
+            <div data-pricing-plans-list style="display:grid;gap:8px">
+              ${(pv.plans || [{ months: 1, priceVnd: 99000 }, { months: 6, priceVnd: 500000 }, { months: 12, priceVnd: 900000 }]).map((plan) => `
+                <div class="form-grid-3" data-pricing-plan-row style="align-items:end;padding:8px;border:1px solid var(--border);border-radius:8px">
+                  <label>Số tháng <input type="number" data-plan-field="months" min="1" max="60" required value="${escapeHtml(plan.months ?? 1)}"></label>
+                  <label>Giá gốc (VND) <input type="number" data-plan-field="priceVnd" min="0" required value="${escapeHtml(plan.priceVnd ?? 0)}"></label>
+                  <label>Giá KM (tùy chọn) <input type="number" data-plan-field="promoVnd" min="0" value="${plan.promoVnd != null ? escapeHtml(plan.promoVnd) : ''}"></label>
+                  <label style="grid-column:1 / span 2">Mô tả ngắn <input type="text" data-plan-field="description" maxlength="120" value="${escapeHtml(plan.description || '')}"></label>
+                  <button type="button" class="btn btn-danger btn-sm" data-remove-row>Xóa gói</button>
+                </div>
+              `).join('')}
+            </div>
+          </div>
         </form>
       `);
 

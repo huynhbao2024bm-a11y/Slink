@@ -1172,7 +1172,30 @@
   S.fn.activeOfflineScope = function activeOfflineScope() { return S.state.offlineDisk && S.state.authSession?.user?.id && S.state.store.id ? S.state.offlineDisk.scopeKey(S.state.authSession.user.id, S.state.store.id) : ''; }
 
   S.fn.updateOfflineStatus = function updateOfflineStatus() {
-    document.body.dataset.connection = S.state.offlineState.mode;
+    const mode = S.state.offlineState.mode;
+    document.body.dataset.connection = mode;
+    const pill = document.getElementById('offline-status-pill');
+    if (!pill) return;
+    const isOffline = !navigator.onLine || mode === 'offline';
+    const pending = Number(S.state.offlineState.pending || 0);
+    const conflicts = Number(S.state.offlineState.conflicts || 0);
+    const syncing = Boolean(S.state.offlineState.syncing);
+    if (isOffline) {
+      pill.textContent = pending > 0 ? `Ngoại tuyến · ${pending} chờ đồng bộ` : 'Ngoại tuyến — chờ đồng bộ';
+      pill.className = 'badge warning offline-status-pill';
+      pill.hidden = false;
+    } else if (conflicts > 0) {
+      pill.textContent = `${conflicts} xung đột đồng bộ`;
+      pill.className = 'badge danger offline-status-pill';
+      pill.hidden = false;
+    } else if (syncing || pending > 0) {
+      pill.textContent = pending > 0 ? `Đang đồng bộ ${pending} mục…` : 'Đang đồng bộ…';
+      pill.className = 'badge info offline-status-pill';
+      pill.hidden = false;
+    } else {
+      pill.textContent = '';
+      pill.hidden = true;
+    }
   }
 
   S.fn.cacheScope = function cacheScope(url) {

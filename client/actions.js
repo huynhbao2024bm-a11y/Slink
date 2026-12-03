@@ -924,6 +924,28 @@
     else if (action === 'channel-page') S.fn.loadChannelCatalog(Number(button.dataset.offset) || 0);
     else if (action === 'new-product') S.fn.openProduct('');
     else if (action === 'new-product-variant-group') S.fn.openProductVariantGroup();
+    else if (action === 'generate-variant-matrix') {
+      const form = button.closest('form');
+      const container = document.getElementById('product-variant-rows');
+      if (!form || !container) return;
+      const colors = String(document.getElementById('variant-matrix-colors')?.value || '').split(',').map(s => s.trim()).filter(Boolean);
+      const sizes = String(document.getElementById('variant-matrix-sizes')?.value || '').split(',').map(s => s.trim()).filter(Boolean);
+      const price = String(document.getElementById('variant-matrix-price')?.value || '').trim();
+      const pairs = [];
+      if (colors.length && sizes.length) {
+        colors.forEach(c => sizes.forEach(sz => pairs.push({ attr: `Màu=${c}; Kích cỡ=${sz}`, code: `${c}-${sz}` })));
+      } else if (colors.length) {
+        colors.forEach(c => pairs.push({ attr: `Màu=${c}`, code: c }));
+      } else if (sizes.length) {
+        sizes.forEach(sz => pairs.push({ attr: `Kích cỡ=${sz}`, code: sz }));
+      }
+      if (pairs.length < 2 || pairs.length > 50) return S.fn.toast('Kiểm tra Màu / Size', 'Nhập ít nhất 2 và tối đa 50 tổ hợp.', 'error');
+      const prefix = String(form.elements.name?.value || 'SP').trim().replace(/[^A-Za-z0-9]+/g, '').toUpperCase().slice(0, 6) || 'SP';
+      container.innerHTML = pairs.map((p, idx) => {
+        const slug = p.code.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '').toUpperCase().slice(0, 8);
+        return S.fn.productVariantRow({ sku: `${prefix}-${slug || (idx + 1)}`, attributesText: p.attr, salePriceVnd: price }, idx, false, pairs.length);
+      }).join('');
+    }
     else if (action === 'add-product-variant') {
       const container = document.getElementById('product-variant-rows');
       const rows = container ? container.querySelectorAll('[data-product-variant-row]') : [];
@@ -1594,6 +1616,21 @@
     else if (action === 'add-purchase-line') S.fn.addReceivePurchaseLine();
     else if (action === 'remove-purchase-line') S.fn.removeReceivePurchaseLine(Number(button.dataset.index));
     else if (action === 'toggle-receive-price') S.fn.toggleReceivePurchasePrice(button);
+    else if (action === 'receive-open-cashbook') { S.fn.closeModal(); S.fn.routeTo('finance'); }
+    else if (action === 'receive-switch-unpaid') {
+      const form = button.closest('form');
+      if (form && form.elements.paymentState) {
+        form.elements.paymentState.value = 'unpaid';
+        form.elements.paymentState.dispatchEvent(new Event('change', { bubbles: true }));
+        const errBox = form.querySelector('[data-receive-error]');
+        if (errBox) errBox.hidden = true;
+      }
+    }
+    else if (action === 'exit-impersonation') {
+      S.fn.apiRequest('/api/platform/impersonate/exit', { method: 'POST', body: {} })
+        .then(() => { window.location.assign('/quan-tri-noi-bo'); })
+        .catch(err => S.fn.toast('Không thoát được chế độ hỗ trợ', err.message, 'error'));
+    }
     else if (action === 'adjust-stock') S.fn.openStockAdjust(id);
     else if (action === 'adjust-stock-picker') S.fn.openStockAdjustPicker();
     else if (action === 'bulk-stock-count') S.fn.openStockBulkCount();
@@ -2501,6 +2538,8 @@
     else if (type === 'settings') S.fn.saveSettings(form);
     else if (type === 'loyalty-settings') S.fn.saveLoyaltySettings(form);
     else if (type === 'integration-settings') S.fn.saveIntegrationSettings(form);
+    else if (type === 'support-ticket-create') S.fn.submitSupportTicket(form);
+    else if (type === 'support-ticket-reply') S.fn.submitSupportTicketReply(form);
     else if (type === 'order-shipping') S.fn.saveOrderShipping(form);
     else if (type === 'staff-invite') S.fn.saveStaffInvitation(form);
     else if (type === 'staff-direct-create') S.fn.saveStaffDirectCreate(form);
