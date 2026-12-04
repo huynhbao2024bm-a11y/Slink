@@ -1,0 +1,113 @@
+name: Publish one-time Android signing bridge
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-public-release
+  cancel-in-progress: false
+
+jobs:
+  bridge:
+    if: ${{ github.ref == 'refs/heads/main' && vars.ANDROID_AUTOBUILD == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: android-signing
+    permissions:
+      contents: read
+    env:
+      KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      PREVIOUS_CERT: ${{ vars.ANDROID_PREVIOUS_CERT_SHA256 }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out approved source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the installed release and bridge slot
+        run: |
+          set -euo pipefail
+          [[ "${PREVIOUS_CERT,,}" =~ ^[a-f0-9]{64}$ ]]
+          test "$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName)" = android-v0.10.0
+          ! gh release view android-v0.10.1 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1
+          ! gh release view android-current -R "$GITHUB_REPOSITORY" >/dev/null 2>&1
+          gh release download android-v0.10.0 -R "$GITHUB_REPOSITORY" -p android-update.json -O "$RUNNER_TEMP/previous.json"
+          test "$(jq -r .versionCode "$RUNNER_TEMP/previous.json")" = 3045
+      - name: Build the compatibility bridge with the original signer
+        run: |
+          set -euo pipefail
+          umask 077
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          ks="$RUNNER_TEMP/slink-transition.jks"
+          trap 'rm -f "$ks"' EXIT
+          test -n "$KEYSTORE_BASE64" && test -n "$KEYSTORE_PASSWORD" && test -n "$KEY_PASSWORD"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$ks"
+          unset KEYSTORE_BASE64
+          cert="$("$JAVA_HOME/bin/keytool" -list -v -keystore "$ks" \
+            -storepass:env KEYSTORE_PASSWORD -alias androiddebugkey | awk '/SHA256:/{gsub(":","",$2); print tolower($2); exit}')"
+          test "$cert" = "${PREVIOUS_CERT,,}"
+          (cd android && bash gradlew --no-daemon :app:assembleRelease \
+            -PslinkVersionCode=3046 -PslinkVersionName=0.10.1 \
+            '-PslinkUpdateManifest=https://github.com/huynhbao2024bm-a11y/Slink/releases/download/android-current/android-update.json')
+          mkdir -p dist
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/zipalign" -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk dist/Slink-aligned.apk
+          "$tools/apksigner" sign --out dist/Slink.apk --ks "$ks" --ks-key-alias androiddebugkey \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD dist/Slink-aligned.apk
+          rm -f dist/Slink-aligned.apk
+          proof="$("$tools/apksigner" verify --min-sdk-version 29 --print-certs dist/Slink.apk)"
+          actual="$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' <<< "$proof")"
+          test "$actual" = "${PREVIOUS_CERT,,}"
+          node scripts/android-release-manifest.js dist/Slink.apk 3046 0.10.1 android-v0.10.1 dist/android-update.json "$GITHUB_SHA"
+          node --test server/test/android-release.test.js
+          python3 scripts/verify-android-assets.py dist/Slink.apk android/app/src/main/assets/web
+      - name: Transfer verified bridge artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: signed-android-bridge
+          path: |
+            dist/Slink.apk
+            dist/android-update.json
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: bridge
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PREVIOUS_CERT: ${{ vars.ANDROID_PREVIOUS_CERT_SHA256 }}
+    steps:
+      - name: Receive bridge artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: signed-android-bridge
+          path: dist
+      - name: Publish bridge and separate update channel
+        run: |
+          set -euo pipefail
+          proof="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --min-sdk-version 29 --print-certs dist/Slink.apk)"
+          actual="$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' <<< "$proof")"
+          test "$actual" = "${PREVIOUS_CERT,,}"
+          test "$(jq -r .versionCode dist/android-update.json)" = 3046
+          test "$(jq -r .sourceCommit dist/android-update.json)" = "$GITHUB_SHA"
+          test "$(jq -r .sha256 dist/android-update.json)" = "$(sha256sum dist/Slink.apk | cut -d' ' -f1)"
+          ! gh release view android-v0.10.1 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1
+          ! gh release view android-current -R "$GITHUB_REPOSITORY" >/dev/null 2>&1
+          gh release create android-v0.10.1 dist/Slink.apk dist/android-update.json -R "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title 'Slink 0.10.1 · cập nhật khóa ký' \
+            --notes 'Bản chuyển tiếp một lần cho ứng dụng đã cài. Sau khi nâng cấp, ứng dụng dùng kênh cập nhật riêng.' \
+            --draft
+          gh release create android-current dist/android-update.json -R "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title 'Slink Android update channel' \
+            --notes 'Manifest cập nhật cho ứng dụng từ 0.10.1.' --prerelease --latest=false
+          gh release edit android-v0.10.1 -R "$GITHUB_REPOSITORY" --draft=false --latest
+          test "$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName)" = android-v0.10.1
