@@ -78,7 +78,7 @@ test('server exposes the app shell and health routes without exposing source fil
   for (const apkRoute of ['/download/android', '/download/slink-latest.apk']) {
     const download = await app.inject({ method: 'GET', url: apkRoute });
     assert.equal(download.statusCode, 302);
-    assert.equal(download.headers.location, 'https://github.com/huynhbao2024bm-a11y/Slink/releases/latest/download/Slink.apk');
+    assert.equal(download.headers.location, 'https://github.com/huynhbao2024bm-a11y/Slink/releases/download/android-current/Slink.apk');
     assert.match(download.headers['cache-control'], /no-store/);
     assert.equal(download.headers['x-robots-tag'], 'noindex, nofollow');
   }
