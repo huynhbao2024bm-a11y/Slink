@@ -2444,6 +2444,7 @@
       event.preventDefault();
       const name = new FormData(event.target).get('quickStoreName').trim();
       S.state.authMode = 'register';
+      S.state.registrationStoreName = name;
       S.fn.renderAuth();
       const storeName = document.getElementById('auth-store');
       storeName.value = name;

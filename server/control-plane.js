@@ -36,7 +36,7 @@ function renderGuidesHtml(guides, identity, origin) {
       <h2>${esc(cat.name)}</h2>
       <div class="guide-grid">
         ${(cat.articles || []).map((a) => `
-          <article class="guide-card" data-search="${esc((a.title + ' ' + a.summary + ' ' + a.body).toLowerCase())}">
+          <article class="guide-card" data-search="${esc((cat.name + ' ' + a.title + ' ' + a.summary + ' ' + a.body).toLowerCase())}">
             <div class="guide-head">
               <h3>${esc(a.title)}</h3>
               ${a.shortcut ? `<span class="guide-badge">${esc(a.shortcut)}</span>` : ''}
@@ -65,7 +65,7 @@ function renderGuidesHtml(guides, identity, origin) {
     .search{width:100%;box-sizing:border-box;padding:11px 14px;border:1px solid #CFD5DE;border-radius:10px;font-size:15px;background:#fff}
     .guide-cat{margin-top:24px}
     .guide-cat h2{font-size:18px;margin:0 0 12px;color:#1D1D1F}
-    .guide-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px}
+    .guide-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:14px}
     .guide-card{background:rgba(255,255,255,.85);border:1px solid rgba(190,198,208,.5);border-radius:14px;padding:16px}
     .guide-head{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
     .guide-card h3{margin:0 0 6px;font-size:16px}
@@ -85,6 +85,7 @@ function renderGuidesHtml(guides, identity, origin) {
       <input id="guide-q" class="search" type="search" placeholder="Tìm hướng dẫn nhanh (VD: in bill, kiểm kê, TT152, AI, VietQR)..." aria-label="Tìm hướng dẫn" />
     </header>
     <div id="guide-list">${sectionsHtml}</div>
+    <p id="guide-empty" role="status" hidden>Không tìm thấy hướng dẫn phù hợp.</p>
     <nav class="nav">
       <a href="/">← Quay lại Slink POS</a>
       <a href="/goi-slink">Bảng giá gói Slink</a>
@@ -95,23 +96,7 @@ function renderGuidesHtml(guides, identity, origin) {
       <span style="color:#666">Hỗ trợ: ${esc(email)}</span>
     </nav>
   </main>
-  <script>
-    (function(){
-      var input = document.getElementById('guide-q');
-      if (!input) return;
-      input.addEventListener('input', function () {
-        var q = String(input.value || '').trim().toLowerCase();
-        document.querySelectorAll('.guide-card').forEach(function (card) {
-          var hay = card.getAttribute('data-search') || '';
-          card.style.display = !q || hay.indexOf(q) !== -1 ? '' : 'none';
-        });
-        document.querySelectorAll('.guide-cat').forEach(function (sec) {
-          var visible = Array.prototype.some.call(sec.querySelectorAll('.guide-card'), function (c) { return c.style.display !== 'none'; });
-          sec.style.display = visible ? '' : 'none';
-        });
-      });
-    })();
-  </script>
+  <script src="/guides.js" defer></script>
 </body>
 </html>`;
 }

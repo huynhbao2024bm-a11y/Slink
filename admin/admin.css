@@ -1155,3 +1155,12 @@ kbd {
 .plan-price { font-size: 24px; font-weight: 700; margin: 8px 0 4px; }
 .vietqr-box { display: grid; gap: 10px; padding: 14px; border-radius: 12px; background: #fff; border: 1px solid var(--border); margin-top: 12px; }
 .vietqr-img { max-width: 220px; width: 100%; border-radius: 10px; border: 1px solid var(--border); }
+
+/* Configuration forms must shrink within the viewport instead of widening the shell. */
+.main-col, .list-area, .cp-form, .cp-form .field { min-width: 0; }
+.cp-form { overflow-wrap: anywhere; }
+.cp-form input:not([type="checkbox"]):not([type="radio"]), .cp-form select, .cp-form textarea { box-sizing: border-box; min-width: 0; max-width: 100%; width: 100%; }
+@media (max-width: 768px) {
+  .cp-form .form-grid-3 { grid-template-columns: minmax(0, 1fr); }
+  .cp-form .form-grid-3 > * { grid-column: 1 / -1 !important; min-width: 0; }
+}

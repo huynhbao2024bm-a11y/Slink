@@ -359,53 +359,60 @@
     el.pageIndicator.textContent = `Trang ${Math.floor(state.offset / 50) + 1}`;
   }
 
+  let tabLoadGeneration = 0;
   async function loadCurrentTab() {
-    setActiveNav(state.tab);
+    const requestId = ++tabLoadGeneration;
+    const draft = { ...state };
+    setActiveNav(draft.tab);
     const q = new URLSearchParams();
-    q.set('offset', String(state.offset));
-    if (state.search) q.set('search', state.search);
-    if (state.storeFilter && ['overview', 'stores'].includes(state.tab)) q.set('filter', state.storeFilter);
-    if (state.tab === 'events') {
-      if (state.eventFrom) q.set('from', state.eventFrom);
-      if (state.eventTo) q.set('to', state.eventTo);
+    q.set('offset', String(draft.offset));
+    if (draft.search) q.set('search', draft.search);
+    if (draft.storeFilter && ['overview', 'stores'].includes(draft.tab)) q.set('filter', draft.storeFilter);
+    if (draft.tab === 'events') {
+      if (draft.eventFrom) q.set('from', draft.eventFrom);
+      if (draft.eventTo) q.set('to', draft.eventTo);
     }
 
-    if (state.tab === 'overview') {
+    if (draft.tab === 'overview') {
       const [overview, traction, storesRes] = await Promise.all([
         api('/api/platform/overview'),
         api('/api/platform/traction'),
         api('/api/platform/stores?' + q.toString()),
       ]);
-      state.overview = overview;
-      state.traction = traction;
-      state.items = storesRes.items || [];
-      state.hasMore = Boolean(storesRes.hasMore);
-      if (!state.storeFilter && !state.search) state.storesCache = state.items;
-    } else if (state.tab === 'traction') {
-      state.traction = await api('/api/platform/traction');
-    } else if (state.tab === 'settings') {
-      state.settings = await api('/api/platform/settings');
-    } else if (state.tab === 'security') {
-      state.securitySummary = await api('/api/platform/security-summary');
-    } else if (state.tab === 'ai-usage') {
+      draft.overview = overview;
+      draft.traction = traction;
+      draft.items = storesRes.items || [];
+      draft.hasMore = Boolean(storesRes.hasMore);
+      if (!draft.storeFilter && !draft.search) draft.storesCache = draft.items;
+    } else if (draft.tab === 'traction') {
+      draft.traction = await api('/api/platform/traction');
+    } else if (draft.tab === 'settings') {
+      draft.settings = await api('/api/platform/settings');
+    } else if (draft.tab === 'security') {
+      draft.securitySummary = await api('/api/platform/security-summary');
+    } else if (draft.tab === 'ai-usage') {
       const [overview, usageRes] = await Promise.all([
         api('/api/platform/overview'),
         api('/api/platform/ai-usage?' + q.toString()),
       ]);
-      state.overview = overview;
-      state.items = usageRes.items || [];
-      state.hasMore = Boolean(usageRes.hasMore);
-    } else if (cp?.isControlPlaneTab(state.tab)) {
-      state.cpData = await cp.loadTabData(state.tab);
+      draft.overview = overview;
+      draft.items = usageRes.items || [];
+      draft.hasMore = Boolean(usageRes.hasMore);
+    } else if (cp?.isControlPlaneTab(draft.tab)) {
+      draft.cpData = await cp.loadTabData(draft.tab);
     } else {
-      const res = await api(`/api/platform/${state.tab}?` + q.toString());
-      state.items = res.items || [];
-      state.hasMore = Boolean(res.hasMore);
-      if (state.tab === 'stores' && !state.storeFilter && !state.search) {
-        state.storesCache = state.items;
+      const res = await api(`/api/platform/${draft.tab}?` + q.toString());
+      draft.items = res.items || [];
+      draft.hasMore = Boolean(res.hasMore);
+      if (draft.tab === 'stores' && !draft.storeFilter && !draft.search) {
+        draft.storesCache = draft.items;
       }
     }
 
+    if (requestId !== tabLoadGeneration || ['tab', 'search', 'offset', 'storeFilter', 'eventFrom', 'eventTo'].some(key => state[key] !== draft[key])) return;
+    for (const key of ['overview', 'traction', 'items', 'hasMore', 'storesCache', 'settings', 'securitySummary', 'cpData']) {
+      if (Object.hasOwn(draft, key)) state[key] = draft[key];
+    }
     renderActiveTab();
   }
 

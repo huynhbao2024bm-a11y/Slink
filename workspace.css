@@ -5849,3 +5849,12 @@ body.pos-fullscreen .view {
     min-width: 44px;
   }
 }
+
+/* Keep the store selector and account actions usable at narrow/large-text widths. */
+@media (max-width: 900px) {
+  .topbar { flex-wrap: wrap; height: auto; min-height: 56px; box-sizing: border-box; }
+  .topbar .workspace-name { flex: 1 1 120px; max-width: none; min-height: 44px; box-sizing: border-box; }
+  .topbar .topbar-right { flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
+  .topbar .icon-button, .topbar .topbar-avatar { min-width: 44px; min-height: 44px; flex-shrink: 0; }
+  .topbar .topbar-font-controls { flex-shrink: 0; }
+}

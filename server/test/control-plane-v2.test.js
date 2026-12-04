@@ -129,9 +129,55 @@ test('Control Plane v2: TOTP re-enroll guard, bootstrap ETag, /huong-dan, /legal
       client.query("SELECT public.platform_control_plane_admin('promo-list')")), { code: '42501' });
   }
 
+  // Fresh databases must grant RPC access without granting direct table access.
+  const supportOwnerHeaders = { ...ORIGIN_HDR, cookie: ownerCookie, 'x-csrf-token': ownerCsrf };
+  const supportUrl = `/api/stores/${storeId}/support-tickets`;
+  const createdTicket = await app.inject({ method: 'POST', url: supportUrl, headers: supportOwnerHeaders,
+    payload: { category: 'technical', subject: 'Kiểm tra hỗ trợ', body: 'Cần hỗ trợ nhập kho', priority: 'normal' } });
+  assert.equal(createdTicket.statusCode, 200, createdTicket.body);
+  const ticketId = createdTicket.json().item.id;
+  const adminTickets = await app.inject({ method: 'GET', url: '/api/platform/support-tickets', headers: adminHeaders });
+  assert.equal(adminTickets.statusCode, 200, adminTickets.body);
+  assert.ok(adminTickets.json().items.some(item => item.id === ticketId));
+  const reply = await app.inject({ method: 'POST', url: `/api/platform/support-tickets/${ticketId}/reply`, headers: adminHeaders,
+    payload: { body: 'Đã kiểm tra phiếu nhập', nextStatus: 'waiting_user' } });
+  assert.equal(reply.statusCode, 200, reply.body);
+  const shopTickets = await app.inject({ method: 'GET', url: supportUrl, headers: supportOwnerHeaders });
+  assert.equal(shopTickets.statusCode, 200, shopTickets.body);
+  assert.equal(shopTickets.json().items.find(item => item.id === ticketId).messages.length, 2);
+  const closed = await app.inject({ method: 'POST', url: `/api/platform/support-tickets/${ticketId}/status`, headers: adminHeaders,
+    payload: { status: 'closed' } });
+  assert.equal(closed.statusCode, 200, closed.body);
+  const lateReply = await app.inject({ method: 'POST', url: `${supportUrl}/${ticketId}/reply`, headers: supportOwnerHeaders, payload: { body: 'Thử gửi tiếp' } });
+  assert.equal(lateReply.statusCode, 400, lateReply.body);
+  const otherStore = await app.inject({ method: 'GET', url: `/api/stores/${randomUUID()}/support-tickets`, headers: supportOwnerHeaders });
+  assert.equal(otherStore.statusCode, 403);
+  const cost = await app.inject({ method: 'POST', url: '/api/platform/saas-finance/costs', headers: adminHeaders,
+    payload: { vendor: 'Fixture hosting', category: 'hosting', cycle: 'monthly', amountVnd: 120000 } });
+  assert.equal(cost.statusCode, 200, cost.body);
+  const acl = await pool.query(`SELECT
+    has_table_privilege(current_user, 'public.platform_support_tickets', 'SELECT,INSERT,UPDATE,DELETE') AS tickets,
+    has_table_privilege(current_user, 'public.platform_infra_costs', 'SELECT,INSERT,UPDATE,DELETE') AS costs`);
+  assert.deepEqual(acl.rows[0], { tickets: false, costs: false });
+  for (const rpc of ['platform_admin_tickets_rpc', 'platform_admin_finance_rpc']) {
+    await assert.rejects(withUser(pool, me.user.id, client => client.query(`SELECT public.${rpc}('summary', '{}'::jsonb)`)), { code: '42501' });
+  }
+  const finance = await app.inject({ method: 'GET', url: '/api/platform/saas-finance', headers: adminHeaders });
+  assert.equal(finance.statusCode, 200, finance.body);
+  for (const url of ['/api/platform/support-tickets', '/api/platform/saas-finance']) {
+    const rejected = await app.inject({ method: 'GET', url, headers: unverifiedHeaders });
+    assert.equal(rejected.statusCode, 403, rejected.body);
+  }
+
   // 4. Verify public pages: /huong-dan, /legal/payment-policy, /legal/service-policy, /api/platform/bootstrap ETag
   const guideRes = await app.inject({ method: 'GET', url: '/huong-dan' });
   assert.equal(guideRes.statusCode, 200);
+  assert.match(guideRes.body, /src="\/guides.js"/);
+  assert.doesNotMatch(guideRes.body, /<script>/);
+  const guideScript = await app.inject({ method: 'GET', url: '/guides.js' });
+  assert.equal(guideScript.statusCode, 200);
+  assert.match(guideScript.headers['content-type'], /javascript/);
+
   assert.match(guideRes.body, /Trung tâm Hướng dẫn Sử dụng Slink/);
 
   assert.equal((await app.inject({ method: 'GET', url: '/legal/payment-policy' })).statusCode, 200);
