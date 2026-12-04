@@ -1,5 +1,17 @@
 # Slink — Delivery roadmap and evidence ledger
 
+## 2026-12-04 — Đường nâng cấp khóa ký Android đang chuẩn bị
+
+- **Mục đích:** giữ đường cập nhật từ APK công khai 0.10.0 (`versionCode 3045`, chứng chỉ cũ `505279…52c1`) sang khóa phát hành riêng, không xóa dữ liệu ứng dụng.
+- **Phạm vi mã:** bản chuyển tiếp 0.10.1 (`3046`) vẫn ký bằng khóa cũ, nhưng đọc kênh `android-current` và cho phép chữ ký mới khi lịch sử ký Android chứng minh có khóa cũ. Workflow phát hành mới chỉ nhận mã trên 3046, ký bằng lineage cũ → mới, giữ `android-v0.10.1` làm release `latest` cho APK cũ, cập nhật manifest trên kênh riêng cho APK mới.
+- **Phụ thuộc:** khóa phát hành ổn định đã tạo và giữ ngoài Git; GitHub Environment `android-signing` đã có 4 secrets cùng dấu vân tay chứng chỉ cũ/mới và `ANDROID_AUTOBUILD=true`. `Seread335` đã nhận quyền cộng tác và được thêm làm người duyệt khác tài khoản chạy, vẫn bật `prevent_self_review`; môi trường chỉ nhận `main`. Còn cần đưa mã đã rà lên `main` và kiểm tra quy trình release GitHub. Không công bố APK đổi khóa trước bản chuyển tiếp.
+- **Bằng chứng hiện có:** tạo khóa phát hành mới riêng, giữ bản mã hóa mật khẩu và keystore dưới `.local-data` ngoài Git; ký thử APK cầu nối bằng chứng chỉ cũ và APK kế tiếp bằng chứng chỉ mới. APK cầu nối cài đè từ APK công khai 0.10.0 trên Android 15 emulator. Bài kiểm tra Android `PackageManager` trực tiếp trên emulator đọc APK mới: `current=3046,next=3047,different=true,history=2,trusted=true`; bản mã cầu nối mới biên dịch `assembleRelease` thành công; 2/2 bài kiểm tra manifest hiện có đạt; suite repo `154/154` đạt sau khi cài phụ thuộc theo lockfile. GitHub liệt kê đủ 4 secrets, 2 dấu vân tay và hai người duyệt nhưng không cho đọc lại giá trị bí mật. Chưa chạy luồng tải/cài qua chính `AppUpdater`, chưa thử Android 10, chưa đưa các thay đổi này lên GitHub hoặc công bố APK. G35/G36/G38 vẫn mở.
+
+## 2026-12-04 — Web đã triển khai từ main hiện hành
+
+- Backup mã hóa và migration GitHub đã chạy đạt trên `bc2c064`; Render deploy `dep-dc99q30m7kps73fru8d0` ở trạng thái Live. `/api/ready`, `/huong-dan`, `/guides.js` trả HTTP 200 trên `slink.com.vn` và tên miền Render. Đây là bằng chứng các đường web được kiểm tra, chưa thay thế nghiệm thu nghiệp vụ đầu-cuối.
+- Quy trình `production-release.yml` vẫn thiếu `RENDER_API_KEY` trong GitHub Environment `production`. Lần này Render được triển khai qua kết nối quản trị sau backup/migration; cần bổ sung secret để workflow tự triển khai có kiểm soát.
+
 ## 2026-12-04 — Khắc phục các cổng NO-GO & kiểm thử U01–U10 (PR #115)
 
 - Căn cứ: báo cáo nghiệm thu `NO-GO` ngày 04/12/2026 trên `main` `efa7bb6` (cổng G01–G46) và bộ kiểm thử trực tiếp U01–U10. Thực hiện trên nhánh `fix/ux-u01-u10` (PR #115).

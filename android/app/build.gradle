@@ -3,6 +3,12 @@ plugins {
 }
 
 def appOrigin = providers.gradleProperty('slinkOrigin').getOrElse('https://slink.com.vn')
+def updateManifest = providers.gradleProperty('slinkUpdateManifest').getOrElse('https://github.com/huynhbao2024bm-a11y/Slink/releases/latest/download/android-update.json')
+if (!(updateManifest in [
+        'https://github.com/huynhbao2024bm-a11y/Slink/releases/latest/download/android-update.json',
+        'https://github.com/huynhbao2024bm-a11y/Slink/releases/download/android-current/android-update.json'])) {
+    throw new GradleException('slinkUpdateManifest must be an approved Slink update channel.')
+}
 def originUri = new URI(appOrigin)
 if (originUri.scheme != 'https' || !originUri.host || originUri.rawUserInfo ||
         originUri.rawQuery || originUri.rawFragment || !(originUri.path in ['', '/'])) {
@@ -20,7 +26,7 @@ android {
         versionCode providers.gradleProperty('slinkVersionCode').getOrElse('3044').toInteger()
         versionName providers.gradleProperty('slinkVersionName').getOrElse('0.9.9.2')
         buildConfigField 'String', 'APP_ORIGIN', '"' + appOrigin.replaceAll('/$', '') + '"'
-        buildConfigField 'String', 'UPDATE_MANIFEST', '"https://github.com/huynhbao2024bm-a11y/Slink/releases/latest/download/android-update.json"'
+        buildConfigField 'String', 'UPDATE_MANIFEST', '"' + updateManifest + '"'
         manifestPlaceholders = [slinkHost: originUri.host]
     }
     buildFeatures { buildConfig true }

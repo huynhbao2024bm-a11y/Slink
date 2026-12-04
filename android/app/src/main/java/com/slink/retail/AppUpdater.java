@@ -141,9 +141,18 @@ final class AppUpdater {
         if (next == null || !activity.getPackageName().equals(next.packageName) ||
             next.getLongVersionCode() != manifest.getLong("versionCode") || next.getLongVersionCode() <= installed.getLongVersionCode() ||
             next.signingInfo == null || installed.signingInfo == null) throw new IOException();
-        Signature[] trusted = installed.signingInfo.getApkContentsSigners(), received = next.signingInfo.getApkContentsSigners();
-        if (trusted.length != received.length) throw new IOException();
-        for (int i = 0; i < trusted.length; i++) if (!Arrays.equals(trusted[i].toByteArray(), received[i].toByteArray())) throw new IOException();
+        Signature[] trusted = installed.signingInfo.getApkContentsSigners();
+        Signature[] received = next.signingInfo.getApkContentsSigners();
+        if (trusted.length != 1 || received.length != 1) throw new IOException();
+        if (Arrays.equals(trusted[0].toByteArray(), received[0].toByteArray())) return;
+        // Android's verified v3 signing lineage must include the installed signer.
+        // Comparing only the current certificates rejects a legitimate key rotation.
+        Signature[] history = next.signingInfo.getSigningCertificateHistory();
+        if (history == null || history.length < 2) throw new IOException();
+        for (Signature certificate : history) {
+            if (Arrays.equals(trusted[0].toByteArray(), certificate.toByteArray())) return;
+        }
+        throw new IOException();
     }
 
     private static HttpURLConnection connect(URL original) throws Exception {

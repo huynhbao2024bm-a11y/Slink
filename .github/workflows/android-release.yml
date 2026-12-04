@@ -41,6 +41,7 @@ jobs:
           DISPATCH_VERSION: ${{ inputs.version }}
           DISPATCH_CODE: ${{ inputs.version_code }}
           EXPECTED_CERT: ${{ vars.ANDROID_EXPECTED_CERT_SHA256 }}
+          PREVIOUS_CERT: ${{ vars.ANDROID_PREVIOUS_CERT_SHA256 }}
         run: |
           set -euo pipefail
           version="$DISPATCH_VERSION"
@@ -51,8 +52,11 @@ jobs:
           major="${BASH_REMATCH[1]}"; minor="${BASH_REMATCH[2]}"; patch="${BASH_REMATCH[3]}"; hotfix="${BASH_REMATCH[5]:-0}"
           code="${DISPATCH_CODE:-$((10#$major * 1000000 + 10#$minor * 10000 + 10#$patch * 100 + 10#$hotfix))}"
           [[ "$code" =~ ^[1-9][0-9]{0,9}$ ]] && ((code <= 2100000000))
+          ((code > 3046)) || { echo 'Publish the 3046 compatibility bridge first.' >&2; exit 1; }
           fingerprint="${EXPECTED_CERT,,}"
           [[ "$fingerprint" =~ ^[a-f0-9]{64}$ ]]
+          [[ "${PREVIOUS_CERT,,}" =~ ^[a-f0-9]{64}$ ]]
+          test "$fingerprint" != "${PREVIOUS_CERT,,}"
           {
             echo "version=$version"
             echo "tag=android-v$version"
@@ -69,21 +73,39 @@ jobs:
           VERSION_CODE: ${{ steps.release.outputs.code }}
           TAG: ${{ steps.release.outputs.tag }}
           FINGERPRINT: ${{ steps.release.outputs.fingerprint }}
+          PREVIOUS_CERT: ${{ vars.ANDROID_PREVIOUS_CERT_SHA256 }}
         run: |
           set -euo pipefail
           umask 077
           export JAVA_HOME="$JAVA_HOME_21_X64"
-          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/slink-release.jks"
+          ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/slink-release.jks"
           trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
           for name in KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
             test -n "${!name}" || { echo 'Missing protected signing settings.'; exit 1; }
           done
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
           unset KEYSTORE_BASE64
-          (cd android && bash gradlew --no-daemon :app:assembleRelease "-PslinkVersionCode=$VERSION_CODE" "-PslinkVersionName=$VERSION")
+          (cd android && bash gradlew --no-daemon :app:assembleRelease "-PslinkVersionCode=$VERSION_CODE" "-PslinkVersionName=$VERSION" \
+            '-PslinkUpdateManifest=https://github.com/huynhbao2024bm-a11y/Slink/releases/download/android-current/android-update.json')
           mkdir -p dist
-          cp android/app/build/outputs/apk/release/app-release.apk dist/Slink.apk
-          proof="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs dist/Slink.apk)"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/zipalign" -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk dist/Slink-aligned.apk
+          old_cert="$("$JAVA_HOME/bin/keytool" -list -v -keystore "$ANDROID_KEYSTORE_PATH" \
+            -storepass:env ANDROID_KEYSTORE_PASSWORD -alias androiddebugkey | awk '/SHA256:/{gsub(":","",$2); print tolower($2); exit}')"
+          test "$old_cert" = "${PREVIOUS_CERT,,}"
+          "$tools/apksigner" rotate --out dist/signing.lineage \
+            --old-signer --ks "$ANDROID_KEYSTORE_PATH" --ks-key-alias androiddebugkey \
+              --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --new-signer --ks "$ANDROID_KEYSTORE_PATH" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD
+          "$tools/apksigner" sign --out dist/Slink.apk \
+            --ks "$ANDROID_KEYSTORE_PATH" --ks-key-alias androiddebugkey \
+              --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --next-signer --ks "$ANDROID_KEYSTORE_PATH" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --lineage dist/signing.lineage --rotation-min-sdk-version 29 dist/Slink-aligned.apk
+          rm -f dist/Slink-aligned.apk
+          proof="$("$tools/apksigner" verify --min-sdk-version 29 --print-certs dist/Slink.apk)"
           if grep -qi 'CN=Android Debug' <<< "$proof"; then
             echo 'Refusing Debug-signed APK for release publication.' >&2
             exit 1
@@ -100,6 +122,7 @@ jobs:
           path: |
             dist/Slink.apk
             dist/android-update.json
+            dist/signing.lineage
           if-no-files-found: error
           retention-days: 1
 
@@ -124,7 +147,7 @@ jobs:
           FINGERPRINT: ${{ needs.sign.outputs.fingerprint }}
         run: |
           set -euo pipefail
-          proof="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs dist/Slink.apk)"
+          proof="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --min-sdk-version 29 --print-certs dist/Slink.apk)"
           if grep -qi 'CN=Android Debug' <<< "$proof"; then
             echo 'Refusing Debug-signed APK for release publication.' >&2
             exit 1
@@ -133,11 +156,17 @@ jobs:
           test "$actual" = "$FINGERPRINT"
           existing="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq '[.[]|.ref] | length')"
           test "$existing" = 0
-          gh release download -R "$GITHUB_REPOSITORY" -p android-update.json -O "$RUNNER_TEMP/android-current.json"
+          gh release download android-current -R "$GITHUB_REPOSITORY" -p android-update.json -O "$RUNNER_TEMP/android-current.json"
           previous="$(jq -er '.versionCode | select(type == "number")' "$RUNNER_TEMP/android-current.json")"
+          ((previous >= 3046)) || { echo 'Compatibility bridge is missing from the update channel.' >&2; exit 1; }
           ((VERSION_CODE > previous))
-          jq -e --arg v "$VERSION" --argjson c "$VERSION_CODE" --arg sha "$(sha256sum dist/Slink.apk | cut -d' ' -f1)" \
-            '.versionName == $v and .versionCode == $c and .sha256 == $sha' dist/android-update.json >/dev/null
-          gh release create "$TAG" dist/Slink.apk dist/android-update.json -R "$GITHUB_REPOSITORY" \
+          jq -e --arg v "$VERSION" --argjson c "$VERSION_CODE" --arg source "$GITHUB_SHA" \
+            --arg sha "$(sha256sum dist/Slink.apk | cut -d' ' -f1)" \
+            '.versionName == $v and .versionCode == $c and .sha256 == $sha and .sourceCommit == $source' \
+            dist/android-update.json >/dev/null
+          gh release create "$TAG" dist/Slink.apk dist/android-update.json dist/signing.lineage -R "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "Slink $VERSION" --generate-notes --draft
-          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest=false
+          gh release upload android-current dist/android-update.json -R "$GITHUB_REPOSITORY" --clobber
+          gh release download android-current -R "$GITHUB_REPOSITORY" -p android-update.json -O "$RUNNER_TEMP/android-published.json"
+          cmp dist/android-update.json "$RUNNER_TEMP/android-published.json"
