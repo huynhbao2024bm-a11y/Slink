@@ -167,6 +167,9 @@ jobs:
           gh release create "$TAG" dist/Slink.apk dist/android-update.json dist/signing.lineage -R "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "Slink $VERSION" --generate-notes --draft
           gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest=false
+          gh release upload android-current dist/Slink.apk -R "$GITHUB_REPOSITORY" --clobber
           gh release upload android-current dist/android-update.json -R "$GITHUB_REPOSITORY" --clobber
           gh release download android-current -R "$GITHUB_REPOSITORY" -p android-update.json -O "$RUNNER_TEMP/android-published.json"
           cmp dist/android-update.json "$RUNNER_TEMP/android-published.json"
+          gh release download android-current -R "$GITHUB_REPOSITORY" -p Slink.apk -O "$RUNNER_TEMP/Slink-published.apk"
+          cmp dist/Slink.apk "$RUNNER_TEMP/Slink-published.apk"

@@ -72,4 +72,6 @@ Chỉ bật biến môi trường `ANDROID_AUTOBUILD=true` sau khi cấu hình k
 
 Thông tin cập nhật nằm trong `android-update.json`, gồm packageName/versionCode/versionName/url/sha256/sizeBytes. APK tên `Slink.apk`. APK trước 0.10.1 lấy manifest từ release `latest`; APK từ 0.10.1 lấy ở release `android-current`. Bộ cập nhật giới hạn kích thước 64 MiB, chỉ dùng HTTPS từ GitHub và máy chủ tải release của GitHub, kiểm tra hash, package, mã phiên bản tăng và chữ ký hoặc lịch sử đổi khóa hợp lệ trước khi cho cài. Android tiếp tục kiểm tra lúc cài đặt.
 
+Trang web `/download/android` trỏ đến `Slink.apk` của kênh `android-current` để người cài mới nhận bản khóa mới trực tiếp. Mỗi lần phát hành, workflow cập nhật cả APK lẫn manifest của kênh và tải lại để kiểm byte. Giữ release `latest` là 0.10.1 để bản 0.10.0 còn đang cài nhận được cầu nối.
+
 Cài đè giữ dữ liệu ứng dụng. Không gỡ app hoặc xóa dữ liệu để vượt qua lỗi chữ ký. Nếu Android chưa cho Slink quyền cài cập nhật, người dùng cấp quyền trong màn hình Android rồi quay lại bấm Cài bản mới. Các bản APK/API mới phải giữ khả năng đọc chứng từ và mã chống trùng cũ; quy trình kiểm tra trước phát hành vẫn bắt buộc.

@@ -272,7 +272,7 @@ function sendLatestAndroidApkRedirect(reply) {
   reply.header('cache-control', 'no-store, no-cache, must-revalidate, max-age=0');
   reply.header('pragma', 'no-cache');
   reply.header('x-robots-tag', 'noindex, nofollow');
-  return reply.redirect('https://github.com/huynhbao2024bm-a11y/Slink/releases/latest/download/Slink.apk');
+  return reply.redirect('https://github.com/huynhbao2024bm-a11y/Slink/releases/download/android-current/Slink.apk');
 }
 
 function serveCachedTextAsset(request, reply, entry) {
