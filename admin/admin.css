@@ -1157,10 +1157,12 @@ kbd {
 .vietqr-img { max-width: 220px; width: 100%; border-radius: 10px; border: 1px solid var(--border); }
 
 /* Configuration forms must shrink within the viewport instead of widening the shell. */
-.main-col, .list-area, .cp-form, .cp-form .field { min-width: 0; }
-.cp-form { overflow-wrap: anywhere; }
-.cp-form input:not([type="checkbox"]):not([type="radio"]), .cp-form select, .cp-form textarea { box-sizing: border-box; min-width: 0; max-width: 100%; width: 100%; }
+.ops-shell, .main-col, .workspace-section, .list-area, .row, .config-card, .cp-form, .cp-form .field, .config-card .field { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.cp-form, .config-card { overflow-wrap: anywhere; }
+.cp-form input:not([type="checkbox"]):not([type="radio"]), .cp-form select, .cp-form textarea,
+.config-card input:not([type="checkbox"]):not([type="radio"]), .config-card select, .config-card textarea { box-sizing: border-box; min-width: 0; max-width: 100%; width: 100%; }
 @media (max-width: 768px) {
-  .cp-form .form-grid-3 { grid-template-columns: minmax(0, 1fr); }
-  .cp-form .form-grid-3 > * { grid-column: 1 / -1 !important; min-width: 0; }
+  .cp-form .form-grid-3, .config-card .form-grid-3 { grid-template-columns: minmax(0, 1fr); }
+  .cp-form .form-grid-3 > *, .config-card .form-grid-3 > * { grid-column: 1 / -1 !important; min-width: 0; }
+  .config-head { flex-wrap: wrap; gap: 8px; }
 }
