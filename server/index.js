@@ -116,6 +116,7 @@ const ASSETS = new Map([
   ['/client/settings.js', 'client/settings.js'],
   ['/client/actions.js', 'client/actions.js'],
   ['/register-sw.js', 'register-sw.js'],
+  ['/guides.js', 'guides.js'],
   ['/manifest.webmanifest', 'manifest.webmanifest'],
   ['/sw.js', 'sw.js'],
   ['/assets/slink-icon.svg', 'assets/slink-icon.svg'],

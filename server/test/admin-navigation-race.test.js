@@ -1,0 +1,31 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+test('admin list ignores an older tab or filter response', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../../admin/admin.js'), 'utf8');
+  const start = source.indexOf('  let tabLoadGeneration = 0;');
+  const end = source.indexOf('  async function boot()', start);
+  const pending = [];
+  const state = { tab: 'stores', offset: 0, search: '' };
+  const context = { state, URLSearchParams, setActiveNav() {}, renderActiveTab() {}, cp: null,
+    api: url => new Promise(resolve => pending.push({ url, resolve })) };
+  vm.runInNewContext(source.slice(start, end) + '\nthis.load = loadCurrentTab;', context);
+  const first = context.load();
+  state.tab = 'users';
+  const second = context.load();
+  pending[1].resolve({ items: [{ email: 'fixture@example.test' }] });
+  await second;
+  pending[0].resolve({ items: [{ name: 'Old store' }] });
+  await first;
+  assert.equal(state.tab, 'users');
+  assert.equal(state.items[0].email, 'fixture@example.test');
+  state.search = 'older'; const third = context.load();
+  state.search = 'newer'; const fourth = context.load();
+  pending[3].resolve({ items: [{ email: 'newer@example.test' }] }); await fourth;
+  pending[2].resolve({ items: [{ email: 'older@example.test' }] }); await third;
+  assert.equal(state.search, 'newer');
+  assert.equal(state.items[0].email, 'newer@example.test');
+});

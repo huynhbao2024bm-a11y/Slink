@@ -132,6 +132,9 @@ async function main() {
       GRANT EXECUTE ON FUNCTION public.platform_referral_code_for_owner(uuid),
         public.platform_referral_code_available(uuid), public.platform_referral_signup(uuid,uuid) TO slink_app;
       GRANT EXECUTE ON FUNCTION public.platform_privacy_subject(text,jsonb) TO slink_app;
+      REVOKE ALL ON public.platform_support_tickets, public.platform_support_messages, public.platform_infra_costs FROM slink_app;
+      GRANT EXECUTE ON FUNCTION public.platform_store_tickets_rpc(text,uuid,jsonb),
+        public.platform_admin_tickets_rpc(text,jsonb), public.platform_admin_finance_rpc(text,jsonb) TO slink_app;
       REVOKE ALL ON public.platform_ai_samples FROM slink_app;
       GRANT EXECUTE ON FUNCTION public.platform_ai_sample_owner(uuid,text,jsonb) TO slink_app;
       REVOKE ALL ON SEQUENCE public.platform_subscription_checkouts_order_code_seq FROM slink_app;

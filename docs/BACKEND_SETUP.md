@@ -70,3 +70,13 @@ Production still needs an approved HTTPS domain, managed PostgreSQL, secret inje
 The repository includes a non-root production container and a CI image-build job. See [`DEPLOYMENT.md`](DEPLOYMENT.md) for the release migration, health check, secret separation, backup, and rollback process. The image has not yet been built in this workspace because Docker is unavailable; CI must pass before treating the artifact as verified.
 
 Do not expose this version to real customer data or describe it as ready to sell. Browser workflow verification beyond the tested screens, iOS/Android device verification, durable offline synchronization, domain acceptance verification, native PostgreSQL role and workflow evidence, backups/restore, privacy documents, monitoring, and release operations remain open in `DELIVERY_ROADMAP.md`. Production email delivery and the staff flow on native PostgreSQL still need provider and database acceptance.
+
+
+### payOS thu tiền gói Slink
+
+Bộ `SLINK_PAYOS_CLIENT_ID`, `SLINK_PAYOS_API_KEY`, `SLINK_PAYOS_CHECKSUM_KEY`
+chỉ dùng để thu tiền đăng ký gói của Slink. Không dùng chung với `PAYOS_*`
+của tích hợp thanh toán cửa hàng. Lưu khóa trong cấu hình bí mật máy chủ,
+không đưa vào APK hay mã công khai. Chỉ bật `SLINK_PAYOS_SUBSCRIPTIONS_ENABLED=true`
+khi đủ ba khóa và đã kiểm chứng giao dịch sandbox. Thiếu khóa hoặc cờ tắt:
+checkout payOS không sẵn sàng; không coi QR hoặc đơn đang chờ là đã nhận tiền.

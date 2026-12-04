@@ -1,5 +1,19 @@
 # Slink — Delivery roadmap and evidence ledger
 
+## 2026-12-04 — Kiểm định chức năng S01–S09, sửa trên nhánh riêng
+
+- Căn cứ: hai tài liệu kiểm định người dùng cung cấp, đối chiếu `origin/main` 670f12c. Nhánh `codex/functional-audit-remediation`, không thay đổi các worktree đang có việc khác.
+- S03/S04: bổ sung quyền RPC sau bootstrap PGlite/PostgreSQL, thu hồi quyền bảng support/infra. Phát hiện thêm hai lỗi bị che bởi lỗi quyền: gọi hàm `platform_is_verified_admin()` không tồn tại và sắp xếp chi phí theo cột không được SELECT. Migration mới dùng `platform_control_plane_actor` kiểm phiên 2FA và vai trò theo thao tác; không sửa migration đã áp dụng.
+- S01: tìm hướng dẫn chạy bằng `/guides.js` cùng nguồn, có trạng thái rỗng; giữ CSP. Docker đóng gói script mới. Tìm theo cả tên nhóm (bao gồm TT152).
+- S05: chụp trạng thái tab/bộ lọc trước request, chỉ nhận kết quả còn đúng lượt; kiểm thử đảo thứ tự tab và tìm kiếm đạt.
+- S02/S06: topbar co dòng, nút tài khoản 44px; cấu hình quản trị cho trường và nhóm nhập co lại, không ép trang rộng hơn viewport.
+- S09: giữ tên cửa hàng trong trạng thái đăng ký, giữ cả tên người dùng vừa sửa khi render lại.
+- S07: bổ sung biến payOS gói riêng trong `.env.example` và hướng dẫn triển khai. Bộ test provider/cấu hình hiện có đạt; chưa giao dịch nhà cung cấp thật.
+- Bằng chứng: suite hiện có 150/150 đạt; test mới chuyển tab đạt riêng; test tích hợp mở rộng hỗ trợ/tài chính/CSP đạt. PostgreSQL 18 dùng database tạm chạy đầy đủ nghiệm thu và Control Plane đạt, database tạm đã dọn, không sửa DB cửa hàng. Browser Edge headless: hướng dẫn lọc/không khớp/xóa lọc; đăng ký giữ tên với chậm 0/300/1500ms; shell 320/360/390/414/768px không tràn, avatar 44x44. Form feature flags dùng renderer thật trên fixture DOM không tràn các độ rộng đó với font root 100%/200%; chưa coi đây là nghiệm thu toàn admin.
+- S08 còn mở: cần build APK từ commit phát hành cuối, công bố SHA commit/checksum, kiểm byte asset trong chính APK rồi phát hành. Chưa tạo APK, push, migration production hoặc deploy trong đợt này.
+- Còn thiếu để đóng toàn báo cáo: nghiệm thu đầy đủ mọi màn với phóng chữ, DB nâng cấp riêng từ bản cũ, kết nối sandbox thật, APK cùng release và nghiệm thu vận hành khách hàng. Các đề xuất thiết kế POS/hôm nay là kế hoạch tiếp theo, không thay đổi vai trò ưu tiên thu chi/kho của chủ cửa hàng trong đợt sửa lỗi này.
+
+
 ## 2026-12-03 · Giới hạn quyền theo kho, dữ liệu offline và phát hành
 
 - Phạm vi: quyền đọc, nhập và xóa lô theo kho; kiểm quyền giá vốn; tách cấu hình tích hợp; ghim địa chỉ kết nối đã kiểm tra; thu hẹp quyền Control Plane và Data API; duyệt VietQR và ghi nhật ký trong cùng giao dịch; giới hạn dữ liệu offline; bảo vệ quy trình ký APK.

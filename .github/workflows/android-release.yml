@@ -86,8 +86,9 @@ jobs:
           proof="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs dist/Slink.apk)"
           actual="$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' <<< "$proof")"
           test "$actual" = "$FINGERPRINT"
-          node scripts/android-release-manifest.js dist/Slink.apk "$VERSION_CODE" "$VERSION" "$TAG" dist/android-update.json
+          node scripts/android-release-manifest.js dist/Slink.apk "$VERSION_CODE" "$VERSION" "$TAG" dist/android-update.json "$GITHUB_SHA"
           node --test server/test/android-release.test.js
+          python3 scripts/verify-android-assets.py dist/Slink.apk android/app/src/main/assets/web
       - name: Transfer verified release artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
