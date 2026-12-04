@@ -27,6 +27,7 @@ try {
     $target = [IO.Path]::GetFullPath($Destination)
     [IO.Directory]::CreateDirectory((Split-Path -Parent $target)) | Out-Null
     Copy-Item -LiteralPath (Join-Path $projectRoot 'android/app/build/outputs/apk/debug/app-debug.apk') -Destination $target
+    Write-Warning 'DEBUG BUILD ONLY: Signed with Android Debug key. Do NOT publish this APK to GitHub Releases.'
     Write-Output "APK ready: $target"
     Get-FileHash -LiteralPath $target -Algorithm SHA256
 } finally {

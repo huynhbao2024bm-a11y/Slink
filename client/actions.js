@@ -945,6 +945,7 @@
         const slug = p.code.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '').toUpperCase().slice(0, 8);
         return S.fn.productVariantRow({ sku: `${prefix}-${slug || (idx + 1)}`, attributesText: p.attr, salePriceVnd: price }, idx, false, pairs.length);
       }).join('');
+      S.fn.updateVariantMatrixSummary?.(form);
     }
     else if (action === 'add-product-variant') {
       const container = document.getElementById('product-variant-rows');

@@ -276,8 +276,9 @@
   }
 
 
-  S.fn.transferLineHtml = function transferLineHtml(item, index, disabled) {
-    const options = S.state.store.products.filter(function (product) { return product.inventoryTracked; }).map(function (product) {
+  S.fn.transferLineHtml = function transferLineHtml(item, index, disabled, sourceProducts) {
+    const list = Array.isArray(sourceProducts) ? sourceProducts : S.state.store.products;
+    const options = list.filter(function (product) { return product.inventoryTracked; }).map(function (product) {
       return `<option value='${S.fn.esc(product.id)}' ${product.id === item.productId ? 'selected' : ''}>${S.fn.esc(product.name)} · ${S.fn.esc(product.sku)} · còn ${S.fn.number(product.stock)}</option>`;
     }).join('');
     return `<article class='purchase-line-card' data-transfer-line data-index='${index}'><div class='purchase-line-head'><strong>Mặt hàng ${S.fn.number(index + 1)}</strong>${!disabled && index > 0 ? `<button class='link-button' type='button' data-action='remove-transfer-line' data-index='${index}'>Xóa dòng</button>` : ''}</div><div class='form-grid'><div class='form-field full'><label class='input-label' for='transfer-product-${index}'>Sản phẩm *</label><div class='select-wrap'><select class='input' id='transfer-product-${index}' name='productId' required ${disabled ? 'disabled' : ''}>${options}</select></div></div><div class='form-field'><label class='input-label' for='transfer-quantity-${index}'>Số lượng chuyển *</label><input class='input' id='transfer-quantity-${index}' name='quantity' type='number' min='0.001' step='0.001' value='${S.fn.esc(item.quantity || '1')}' required ${disabled ? 'disabled' : ''}/></div></div></article>`;
@@ -287,16 +288,60 @@
   S.fn.openWarehouseTransfer = function openWarehouseTransfer() {
     if (!S.fn.hasPerm('manageInventory')) return S.fn.toast('Không có quyền', 'Vai trò của bạn không được điều chuyển tồn kho.', 'error');
     const active = S.state.warehouses.filter(function (warehouse) { return warehouse.status === 'active'; });
-    if (active.length < 2) return S.fn.toast('Cần thêm kho nhận', 'Tạo thêm một kho để bắt đầu điều chuyển hàng.', 'error');
+    if (active.length < 2) {
+      S.fn.showModal('Cần thêm kho nhận', 'Cửa hàng hiện chỉ có 1 kho đang hoạt động.', `<div class='modal-note'>Tạo thêm ít nhất 1 kho hàng để bắt đầu điều chuyển hàng hóa giữa các kho.</div>`, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Đóng</button><button class='btn btn-primary' type='button' id='transfer-add-warehouse-btn'>＋ Thêm kho nhận</button>`);
+      S.dom.modal?.querySelector('#transfer-add-warehouse-btn')?.addEventListener('click', () => S.fn.openNewWarehouse());
+      return;
+    }
     const pending = S.fn.readPendingWarehouseMutation('transfer-create', 'new');
     const sourceId = pending?.payload.sourceWarehouseId || (active.some(function (warehouse) { return warehouse.id === S.state.selectedWarehouseId; }) ? S.state.selectedWarehouseId : active[0].id);
     const destinationId = pending?.payload.destinationWarehouseId || active.find(function (warehouse) { return warehouse.id !== sourceId; }).id;
     const disabled = pending ? 'disabled' : '';
-    const options = function (chosenId) { return active.map(function (warehouse) { return `<option value='${S.fn.esc(warehouse.id)}' ${warehouse.id === chosenId ? 'selected' : ''}>${S.fn.esc(warehouse.name)}${warehouse.is_default ? ' · Kho chính' : ''}</option>`; }).join(''); };
+    const options = function (chosenId, excludeId) { return active.filter(function (w) { return !excludeId || w.id !== excludeId; }).map(function (warehouse) { return `<option value='${S.fn.esc(warehouse.id)}' ${warehouse.id === chosenId ? 'selected' : ''}>${S.fn.esc(warehouse.name)}${warehouse.is_default ? ' · Kho chính' : ''}</option>`; }).join(''); };
     const product = S.state.store.products.find(function (item) { return item.inventoryTracked && item.stock > 0; }) || S.state.store.products.find(function (item) { return item.inventoryTracked; });
     const initialLines = pending?.payload.items || [{ productId: product?.id || '', quantity: '1' }];
-    const form = `<form id='entity-form' data-form='warehouse-transfer-create'><div class='form-grid'><div class='form-field'><label class='input-label' for='transfer-source'>Kho xuất *</label><div class='select-wrap'><select class='input' id='transfer-source' name='sourceWarehouseId' required ${disabled}>${options(sourceId)}</select></div></div><div class='form-field'><label class='input-label' for='transfer-destination'>Kho nhận *</label><div class='select-wrap'><select class='input' id='transfer-destination' name='destinationWarehouseId' required ${disabled}>${options(destinationId)}</select></div></div><div class='form-field full'><div class='panel-header'><div><h2>Mặt hàng</h2><p>Số lượng sẽ được kiểm tra lại tại kho nguồn khi xuất.</p></div>${pending ? '' : `<button class='btn btn-secondary' type='button' data-action='add-transfer-line'>＋ Thêm dòng</button>`}</div>${pending ? '' : `<div class='receive-scan-bar'><label class='input-label' for='transfer-barcode-scan'>Quét nhanh bằng mã vạch / SKU</label><input class='input' id='transfer-barcode-scan' type='search' placeholder='Quét máy tít hoặc nhập mã rồi bấm Enter để thêm / +1 SL' autocomplete='off'/></div>`}<div id='warehouse-transfer-lines'>${initialLines.map(function (item, index) { return S.fn.transferLineHtml(item, index, Boolean(pending)); }).join('')}</div></div><div class='form-field full'><label class='input-label' for='transfer-note'>Ghi chú</label><input class='input' id='transfer-note' name='note' value='${S.fn.esc(pending?.payload.note || '')}' maxlength='500' placeholder='Lý do hoặc thông tin giao nhận' ${disabled}/></div></div>${pending ? `<div class='modal-note'>Phiếu điều chuyển đang chờ máy chủ xác nhận. Gửi lại đúng nội dung để tránh tạo trùng.</div>` : ''}</form>`;
+    const form = `<form id='entity-form' data-form='warehouse-transfer-create'><div class='form-grid'><div class='form-field'><label class='input-label' for='transfer-source'>Kho xuất *</label><div class='select-wrap'><select class='input' id='transfer-source' name='sourceWarehouseId' required ${disabled}>${options(sourceId)}</select></div></div><div class='form-field'><label class='input-label' for='transfer-destination'>Kho nhận *</label><div class='select-wrap'><select class='input' id='transfer-destination' name='destinationWarehouseId' required ${disabled}>${options(destinationId, sourceId)}</select></div></div><div class='form-field full'><div class='panel-header'><div><h2>Mặt hàng</h2><p id='transfer-source-stock-status'>Số lượng sẽ được kiểm tra lại tại kho nguồn khi xuất.</p></div>${pending ? '' : `<button class='btn btn-secondary' type='button' data-action='add-transfer-line'>＋ Thêm dòng</button>`}</div>${pending ? '' : `<div class='receive-scan-bar'><label class='input-label' for='transfer-barcode-scan'>Quét nhanh bằng mã vạch / SKU</label><input class='input' id='transfer-barcode-scan' type='search' placeholder='Quét máy tít hoặc nhập mã rồi bấm Enter để thêm / +1 SL' autocomplete='off'/></div>`}<div id='warehouse-transfer-lines'>${initialLines.map(function (item, index) { return S.fn.transferLineHtml(item, index, Boolean(pending)); }).join('')}</div></div><div class='form-field full'><label class='input-label' for='transfer-note'>Ghi chú</label><input class='input' id='transfer-note' name='note' value='${S.fn.esc(pending?.payload.note || '')}' maxlength='500' placeholder='Lý do hoặc thông tin giao nhận' ${disabled}/></div></div>${pending ? `<div class='modal-note'>Phiếu điều chuyển đang chờ máy chủ xác nhận. Gửi lại đúng nội dung để tránh tạo trùng.</div>` : ''}</form>`;
     S.fn.showModal(pending ? 'Kiểm tra phiếu điều chuyển đang chờ' : 'Tạo phiếu điều chuyển', 'Phiếu nháp chưa thay đổi tồn kho. Tồn kho nguồn giảm khi xuất.', form, `<button class='btn btn-secondary' data-action='close-modal'>${pending ? 'Để sau' : 'Hủy'}</button><button class='btn btn-primary' type='submit' form='entity-form'>${pending ? 'Thử lại lưu phiếu' : 'Lưu phiếu nháp'}</button>`, true);
+    if (pending) return;
+    const modalForm = S.dom.modal?.querySelector('[data-form="warehouse-transfer-create"]');
+    const sourceSel = modalForm?.querySelector('#transfer-source');
+    const destSel = modalForm?.querySelector('#transfer-destination');
+    const linesWrap = modalForm?.querySelector('#warehouse-transfer-lines');
+    const statusEl = modalForm?.querySelector('#transfer-source-stock-status');
+    const submitBtn = S.dom.modal?.querySelector('button[type="submit"][form="entity-form"]');
+    let stockReqSeq = 0;
+    sourceSel?.addEventListener('change', async function () {
+      const newSourceId = sourceSel.value;
+      const prevDest = destSel?.value || '';
+      const nextDest = prevDest && prevDest !== newSourceId ? prevDest : (active.find(w => w.id !== newSourceId)?.id || '');
+      if (destSel) destSel.innerHTML = options(nextDest, newSourceId);
+      const reqId = ++stockReqSeq;
+      if (submitBtn) submitBtn.disabled = true;
+      if (statusEl) statusEl.textContent = 'Đang tải tồn kho tại kho nguồn mới…';
+      try {
+        const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/products?status=active&limit=200&warehouseId=${encodeURIComponent(newSourceId)}`);
+        if (reqId !== stockReqSeq || !modalForm.isConnected) return;
+        const sourceProducts = (res.products || []).map(row => ({ id: row.id, name: row.name, sku: row.sku, inventoryTracked: row.inventory_tracked !== false, stock: Number(row.on_hand || 0) }));
+        const fallbackProd = sourceProducts.find(p => p.inventoryTracked && p.stock > 0) || sourceProducts.find(p => p.inventoryTracked);
+        const currentLines = Array.from(linesWrap?.querySelectorAll('[data-transfer-line]') || []).map(row => ({
+          productId: row.querySelector('[name="productId"]')?.value || '',
+          quantity: row.querySelector('[name="quantity"]')?.value || '1',
+        }));
+        const nextLines = (currentLines.length ? currentLines : [{ productId: fallbackProd?.id || '', quantity: '1' }]).map(line => {
+          const match = sourceProducts.find(p => p.id === line.productId && p.inventoryTracked && p.stock > 0);
+          if (!match) return { productId: fallbackProd?.id || '', quantity: '1' };
+          const qtyNum = Number(line.quantity || 1);
+          return { productId: match.id, quantity: String(Math.min(Math.max(0.001, qtyNum), match.stock)) };
+        });
+        if (linesWrap) linesWrap.innerHTML = nextLines.map((item, idx) => S.fn.transferLineHtml(item, idx, false, sourceProducts)).join('');
+        if (statusEl) statusEl.textContent = 'Đã cập nhật tồn kho theo kho nguồn vừa chọn.';
+      } catch (err) {
+        if (reqId !== stockReqSeq) return;
+        if (statusEl) statusEl.textContent = err.message || 'Không tải được tồn kho nguồn.';
+      } finally {
+        if (reqId === stockReqSeq && submitBtn) submitBtn.disabled = false;
+      }
+    });
   }
 
 

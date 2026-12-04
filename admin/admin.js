@@ -127,6 +127,10 @@
     superEls.forEach((node) => {
       node.classList.toggle('hidden', role !== 'super');
     });
+    document.querySelectorAll('[data-roles]').forEach((node) => {
+      const allowed = String(node.dataset.roles || '').split(',').map((s) => s.trim()).filter(Boolean);
+      node.classList.toggle('hidden', !allowed.includes(role));
+    });
   }
 
   function setActiveNav(tab) {

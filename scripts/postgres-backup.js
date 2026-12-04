@@ -4,6 +4,7 @@ const { spawn } = require('node:child_process');
 const { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
 const { createReadStream, createWriteStream } = require('node:fs');
 const fs = require('node:fs/promises');
+const os = require('node:os');
 const path = require('node:path');
 const { Transform, Writable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
@@ -409,7 +410,7 @@ async function validateRestoreTarget(connection, manifest) {
               current_setting('server_version_num')::integer AS server_version_num,
               has_database_privilege(current_user, current_database(), 'CREATE') AS can_create_schema,
               to_regnamespace('public') IS NOT NULL AS has_public_schema,
-              COALESCE(has_schema_privilege(current_user, 'public', 'CREATE'), false) AS can_create_public,
+              COALESCE(has_schema_privilege(current_user, to_regnamespace('public')::oid, 'CREATE'), false) AS can_create_public,
               EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'slink_app') AS has_app_role,
               (SELECT count(*) FROM pg_catalog.pg_class c
                  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -514,9 +515,17 @@ async function validateRestoreTarget(connection, manifest) {
     if (Math.floor(target.server_version_num / 10000) < Math.floor(manifest.serverVersionNum / 10000)) {
       fail('The target PostgreSQL major version is older than the backup source.');
     }
+    return target;
   } finally {
     await pool.end();
   }
+}
+
+function filterPublicSchemaFromToc(tocText) {
+  return tocText
+    .split(/\r?\n/)
+    .filter((line) => !/^\d+;\s+\d+\s+\d+\s+SCHEMA\s+-\s+public\b/.test(line))
+    .join('\n');
 }
 
 async function restoreBackup(manifestPath) {
@@ -524,31 +533,47 @@ async function restoreBackup(manifestPath) {
   const keyInfo = backupKey();
   const verified = await verifyManifest(manifestPath, keyInfo);
   const connection = parseDatabaseUrl(process.env.RESTORE_DATABASE_URL, 'RESTORE_DATABASE_URL');
-  await validateRestoreTarget(connection, verified.manifest);
+  const target = await validateRestoreTarget(connection, verified.manifest);
 
   const pgRestore = process.env.PG_RESTORE_BIN || 'pg_restore';
   const env = postgresEnvironment(connection);
-  const child = spawn(pgRestore, [
-    '--exit-on-error',
-    '--single-transaction',
-    '--no-owner',
-    `--dbname=${connection.databaseName}`,
-  ], { env, windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
-  const stderr = collectStderr(child.stderr);
-  const outcome = processOutcome(child, pgRestore, stderr);
-  const stream = pipeline(
-    encryptedBodyStream(verified.archivePath, verified.header.stat.size),
-    decryptTransform(keyInfo.key, verified.header.nonce, verified.header.tag, { checkArchiveMagic: true }),
-    child.stdin,
-  );
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'slink-restore-'));
+  const tmpArchive = path.join(tmpDir, 'restore.dump');
+  const tmpToc = path.join(tmpDir, 'restore.toc');
   try {
-    await Promise.all([stream, outcome]);
-  } catch (error) {
-    child.kill();
-    await Promise.allSettled([stream, outcome]);
-    throw error;
+    await fs.writeFile(tmpArchive, Buffer.alloc(0), { mode: 0o600 });
+    await pipeline(
+      encryptedBodyStream(verified.archivePath, verified.header.stat.size),
+      decryptTransform(keyInfo.key, verified.header.nonce, verified.header.tag, { checkArchiveMagic: true }),
+      createWriteStream(tmpArchive, { mode: 0o600 }),
+    );
+    const restoreArgs = [
+      '--exit-on-error',
+      '--single-transaction',
+      '--no-owner',
+      `--dbname=${connection.databaseName}`,
+    ];
+    if (target?.has_public_schema) {
+      await captureProcess(pgRestore, ['--list', `--file=${tmpToc}`, tmpArchive], env);
+      const tocText = await fs.readFile(tmpToc, 'utf8');
+      await fs.writeFile(tmpToc, filterPublicSchemaFromToc(tocText), { encoding: 'utf8', mode: 0o600 });
+      restoreArgs.push(`--use-list=${tmpToc}`);
+    }
+    restoreArgs.push(tmpArchive);
+    const child = spawn(pgRestore, restoreArgs, { env, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    const stderr = collectStderr(child.stderr);
+    const outcome = processOutcome(child, pgRestore, stderr);
+    try {
+      await outcome;
+    } catch (error) {
+      child.kill();
+      await Promise.allSettled([outcome]);
+      throw error;
+    }
+    reportWarnings(pgRestore, stderr());
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
   }
-  reportWarnings(pgRestore, stderr());
   process.stdout.write(`Backup restored into empty database '${connection.databaseName}'.\n`);
   process.stdout.write('Run the migration release step, verify /api/ready, and perform the documented recovery checks before routing traffic.\n');
 }
@@ -574,7 +599,7 @@ async function main() {
   if (action) fail(`Unknown action '${action}'.`);
 }
 
-module.exports = { validateIncludedSchemas };
+module.exports = { validateIncludedSchemas, filterPublicSchemaFromToc };
 
 if (require.main === module) main().catch((error) => {
   process.stderr.write(`Backup operation failed: ${error.message}\n`);

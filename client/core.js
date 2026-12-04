@@ -2039,12 +2039,17 @@
   }
 
 
+  S.fn.normalizeViSearch = function normalizeViSearch(value) {
+    return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase().trim();
+  }
+
+
   S.fn.requestCloseModal = function requestCloseModal(afterClose) {
     if (S.dom.modal.hidden) return;
     S.fn.closeProductBarcode();
     S.fn.closeSerialCamera();
     const proceed = typeof afterClose === 'function' ? afterClose : S.fn.dismissModal;
-    const form = S.dom.modal.querySelector('form[data-user-edited="true"]');
+    const form = S.dom.modal.querySelector('form[data-user-edited="true"]:not([data-no-dirty-confirm="true"])');
     if (S.state.activeWrites && form) {
       S.fn.toast('Đang lưu', 'Chờ ứng dụng xác nhận kết quả.', 'error');
       return;
