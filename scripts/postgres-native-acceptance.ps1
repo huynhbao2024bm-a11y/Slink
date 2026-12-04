@@ -1,6 +1,8 @@
 param(
   [switch]$IncludeBackupRestore,
-  [string]$LocalStateRoot
+  [string]$LocalStateRoot,
+  # Mirrors SLINK_BACKUP_SCHEMAS in production-backup.yml / production-release.yml. Use '' for a whole-database control run.
+  [string]$BackupSchemas = 'public'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -121,6 +123,7 @@ $temporaryUrls = @{
   SLINK_RESTORE_SOURCE_DATABASE = [Environment]::GetEnvironmentVariable('SLINK_RESTORE_SOURCE_DATABASE', 'Process')
   SLINK_RESTORE_TARGET_DATABASE = [Environment]::GetEnvironmentVariable('SLINK_RESTORE_TARGET_DATABASE', 'Process')
   SLINK_BACKUP_DIR = [Environment]::GetEnvironmentVariable('SLINK_BACKUP_DIR', 'Process')
+  SLINK_BACKUP_SCHEMAS = [Environment]::GetEnvironmentVariable('SLINK_BACKUP_SCHEMAS', 'Process')
   SLINK_BACKUP_ENCRYPTION_KEY = [Environment]::GetEnvironmentVariable('SLINK_BACKUP_ENCRYPTION_KEY', 'Process')
   SLINK_BACKUP_KEY_ID = [Environment]::GetEnvironmentVariable('SLINK_BACKUP_KEY_ID', 'Process')
   SLINK_RESTORE_CONFIRM_DATABASE = [Environment]::GetEnvironmentVariable('SLINK_RESTORE_CONFIRM_DATABASE', 'Process')
@@ -282,7 +285,9 @@ try {
     $env:SLINK_BACKUP_KEY_ID = $keyId
     $env:PG_DUMP_BIN = $pgDump
     $env:PG_RESTORE_BIN = $pgRestore
-    Write-Output 'Creating and verifying an encrypted backup of the isolated acceptance database.'
+    $env:SLINK_BACKUP_SCHEMAS = $BackupSchemas
+    $scopeLabel = if ($BackupSchemas) { $BackupSchemas } else { 'whole database' }
+    Write-Output "Creating and verifying an encrypted backup of the isolated acceptance database (scope: $scopeLabel)."
     $backupOutput = @(& $node $backupScript create 2>&1)
     $backupExitCode = $LASTEXITCODE
     foreach ($line in $backupOutput) { Write-Output "$line" }

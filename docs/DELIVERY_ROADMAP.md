@@ -1,5 +1,17 @@
 # Slink — Delivery roadmap and evidence ledger
 
+## 2026-12-04 — Khắc phục các cổng NO-GO & kiểm thử U01–U10 (PR #115)
+
+- Căn cứ: báo cáo nghiệm thu `NO-GO` ngày 04/12/2026 trên `main` `efa7bb6` (cổng G01–G46) và bộ kiểm thử trực tiếp U01–U10. Thực hiện trên nhánh `fix/ux-u01-u10` (PR #115).
+- **G09 (P0 · Khôi phục backup `public`):** sửa `scripts/postgres-backup.js` (`to_regnamespace('public')::oid`, dùng `pg_restore --list --file=<toc>` + `filterPublicSchemaFromToc` loại bỏ `SCHEMA - public` khi DB đích đã có `public`, tránh lỗi `CaptureProcess` cắt ngắn TOC ở 8 KB) và thêm `-BackupSchemas public` mặc định trong `scripts/postgres-native-acceptance.ps1`. **Bằng chứng:** chạy `postgres-native-acceptance.ps1 -IncludeBackupRestore -BackupSchemas public` trên PostgreSQL 18.6 thật cô lập (`slink_accept_*` -> `slink_restore_*`): khôi phục nguyên vẹn 85 bảng `public`, sequence, sổ cái, lịch sử audit, kiểm `slink_app`/`slink_migrator` và readiness đạt, dọn sạch DB tạm.
+- **G25/U01, G28/U02, G29/U09, G30/U05, G32/U10, U03/U04/U06/U07/U08:** lưu & khôi phục đa giỏ POS (`posBills`), tách `cashOnlyInflowVnd` / `cashOnlyOutflowVnd` / `bankOutflowVnd` / `totalOutflowVnd` và `shiftVarianceVnd` từ `cash_register_sessions`, chuẩn hóa tìm kiếm tiếng Việt không dấu & `đ/d`, cập nhật tồn kho nguồn khi đổi kho chuyển hàng, tắt chọn sẵn SKU đổi hàng, bỏ cảnh báo dirty khi đóng tra cứu bảo hành, thêm tồn đầu & kho nhận trong ma trận Màu × Size, ghim chân giỏ POS desktop và chống tràn ngang mobile 320–430px.
+- **G21 & G22 (P1 · Admin 390px & menu Auditor):** mở rộng CSS co dòng/1 cột dưới 768px cho `.config-card`, bổ sung `data-roles="super,auditor"` cho `Tài chính SaaS` và `Data & Webhook`. **Bằng chứng:** Chromium headless 390×844 xác nhận `docScrollWidth == 390`, `listScrollWidth == 366 == clientWidth`, `auditor` thấy đúng 2 mục và `ops` vẫn bị ẩn.
+- **G05 (P1 · Rà soát phụ thuộc production):** nâng `fastify` lên `^5.12.6` (`5.12.8`) và thêm overrides `fast-uri`, `glob`, `minimatch`, `exceljs>uuid` trong `pnpm-workspace.yaml`. **Bằng chứng:** `pnpm audit --prod --json` đạt `0 critical / 0 high / 0 moderate / 0 low`; `exceljs` tạo `.xlsx` thành công (6.389 bytes).
+- **G11 (P1 · E2E thương mại gốc):** cập nhật `e2e/commercial-responsive.js` chờ onboarding, mở nhóm sidebar `Đối tác` trên desktop và chọn SKU đổi mới theo U04. **Bằng chứng:** chạy trực tiếp `node e2e/commercial-responsive.js` đạt cả `mobile-390` và `desktop-1440` (0 tràn ngang, 0 lỗi console/page/5xx).
+- **G36 (P0 · Chặn phát hành APK Debug):** thêm kiểm tra từ chối chứng chỉ `CN=Android Debug` ở cả hai job `sign` và `publish` trong `.github/workflows/android-release.yml` và cảnh báo trong `scripts/android-build.ps1`.
+- **Bộ tự động repo:** `npm test` đạt **154/154** (0 fail, 0 skip).
+- **Cổng vẫn mở ngoài mã nguồn:** gộp PR #115 vào `main`, triển khai web live để đồng bộ G02/G14/G15, cấu hình khóa ký Android Release trên GitHub Environment để build/publish APK mới khớp commit (G35/G36/G38), Docker daemon (G06), thiết bị/ngoại vi thật (G39/G46), sandbox nhà cung cấp (G40/G41), tải staging & diễn tập vận hành live (G43/G44).
+
 ## 2026-12-04 — Kiểm định chức năng S01–S09, sửa trên nhánh riêng
 
 - Căn cứ: hai tài liệu kiểm định người dùng cung cấp, đối chiếu `origin/main` 670f12c. Nhánh `codex/functional-audit-remediation`, không thay đổi các worktree đang có việc khác.

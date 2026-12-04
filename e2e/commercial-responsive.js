@@ -97,6 +97,7 @@ async function registerOwnerInBrowser(page, origin) {
 
   // Select a business profile option and confirm onboarding modal if visible
   const onboardingSubmit = page.locator("button[form='business-profile-onboarding']");
+  await onboardingSubmit.waitFor({ state: 'visible', timeout: 2500 }).catch(() => {});
   if (await onboardingSubmit.isVisible()) {
     await page.locator('.business-profile-choices .business-profile-choice').first().click();
     await onboardingSubmit.click();
@@ -223,6 +224,19 @@ async function runViewportAudit(browser, origin, viewport, label) {
         await page.waitForTimeout(250);
         await skipTour();
         return;
+      }
+      const sidebarLink = page.locator(`.sidebar [data-route='${route}']`).first();
+      if (await sidebarLink.count()) {
+        await sidebarLink.evaluate((el) => {
+          const group = el.closest('details');
+          if (group) group.open = true;
+        });
+        if (await sidebarLink.isVisible()) {
+          await sidebarLink.click();
+          await page.waitForTimeout(250);
+          await skipTour();
+          return;
+        }
       }
       const moreBtn = page.locator("[data-action='more-menu']:visible").first();
       assert.ok(await moreBtn.count(), `${label}: route '${route}' must be reachable via sidebar, bottom nav, or More drawer`);
@@ -606,6 +620,15 @@ async function runViewportAudit(browser, origin, viewport, label) {
       await page.locator('.modal .order-more-actions summary').click();
     }
     await exchangeBtn.click();
+    await page.waitForSelector(".modal [data-form='order-exchange'] #exchange-rep-product");
+    await page.evaluate(() => {
+      const sel = document.querySelector(".modal [data-form='order-exchange'] #exchange-rep-product");
+      const firstValid = Array.from(sel?.options || []).find((o) => o.value);
+      if (sel && firstValid) {
+        sel.value = firstValid.value;
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
     await page.waitForSelector(".modal [data-form='order-exchange'] .exchange-summary");
     const [exchangeRes] = await Promise.all([
       page.waitForResponse((res) => res.url().includes('/exchange') && res.request().method() === 'POST'),

@@ -410,7 +410,7 @@ async function validateRestoreTarget(connection, manifest) {
               current_setting('server_version_num')::integer AS server_version_num,
               has_database_privilege(current_user, current_database(), 'CREATE') AS can_create_schema,
               to_regnamespace('public') IS NOT NULL AS has_public_schema,
-              COALESCE(has_schema_privilege(current_user, 'public', 'CREATE'), false) AS can_create_public,
+              COALESCE(has_schema_privilege(current_user, to_regnamespace('public')::oid, 'CREATE'), false) AS can_create_public,
               EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'slink_app') AS has_app_role,
               (SELECT count(*) FROM pg_catalog.pg_class c
                  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -554,7 +554,8 @@ async function restoreBackup(manifestPath) {
       `--dbname=${connection.databaseName}`,
     ];
     if (target?.has_public_schema) {
-      const tocText = await captureProcess(pgRestore, ['--list', tmpArchive], env);
+      await captureProcess(pgRestore, ['--list', `--file=${tmpToc}`, tmpArchive], env);
+      const tocText = await fs.readFile(tmpToc, 'utf8');
       await fs.writeFile(tmpToc, filterPublicSchemaFromToc(tocText), { encoding: 'utf8', mode: 0o600 });
       restoreArgs.push(`--use-list=${tmpToc}`);
     }
