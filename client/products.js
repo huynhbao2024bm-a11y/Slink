@@ -126,10 +126,15 @@
   S.fn.filteredProducts = function filteredProducts(query, category, source) {
     const term = String(query || '').trim();
     const q = term.toLowerCase();
+    const qVi = S.fn.normalizeViSearch ? S.fn.normalizeViSearch(term) : q;
     return (source || S.state.store.products).filter(function (p) {
       const attributes = Object.entries(p.variantAttributes || {}).map(function (entry) { return entry.join(' '); }).join(' ');
       const extraHit = Array.isArray(p.extraBarcodes) && p.extraBarcodes.some(code => String(code || '').toLowerCase() === q);
-      return (!category || category === 'Tất cả' || p.category === category) && (!q || p.barcode === term || extraHit || [p.name, p.sku, p.category, p.variantGroupName, attributes].some(function (value) { return String(value || '').toLowerCase().includes(q); }));
+      return (!category || category === 'Tất cả' || p.category === category) && (!q || p.barcode === term || extraHit || [p.name, p.sku, p.category, p.variantGroupName, attributes].some(function (value) {
+        const raw = String(value || '').toLowerCase();
+        if (raw.includes(q)) return true;
+        return S.fn.normalizeViSearch ? S.fn.normalizeViSearch(value).includes(qVi) : false;
+      }));
     });
   }
 
@@ -1663,7 +1668,16 @@
       ? variant.attributes.map(function (item) { return `${item.name}=${item.value}`; }).join('; ')
       : '';
     const attrValue = typeof variant?.attributesText === 'string' ? variant.attributesText : attrs;
-    return `<section class='purchase-line-card' data-product-variant-row><div class='purchase-line-head'><strong>Biến thể ${S.fn.number(index + 1)}</strong><button class='link-button' type='button' data-action='remove-product-variant' ${disabled || rowCount <= 2 ? 'disabled' : ''}>Xóa dòng</button></div><div class='form-grid'><div class='form-field'><label class='input-label'>SKU *</label><input class='input' data-variant-sku value='${S.fn.esc(variant?.sku || '')}' maxlength='80' required ${disabled ? 'disabled' : ''}/></div><div class='form-field'><label class='input-label'>Mã vạch</label><div class='input-action-row'><input class='input' data-variant-barcode value='${S.fn.esc(variant?.barcode || '')}' maxlength='80' placeholder='Quét hoặc tạo tự động' ${disabled ? 'disabled' : ''}/><button class='btn btn-secondary' type='button' data-action='generate-variant-barcode' ${disabled ? 'disabled' : ''}>Tạo mã</button></div></div><div class='form-field full'><label class='input-label'>Thuộc tính *</label><input class='input' data-variant-attributes value='${S.fn.esc(attrValue)}' placeholder='Màu=Đỏ; Kích cỡ=M' required ${disabled ? 'disabled' : ''}/><small>Nhập cặp Tên=Giá trị, phân tách bằng dấu chấm phẩy.</small></div><div class='form-field'><label class='input-label'>Giá bán (VND) *</label><input class='input' data-variant-price type='number' min='0' step='1' value='${S.fn.esc(variant?.salePriceVnd ?? '')}' required ${disabled ? 'disabled' : ''}/></div><div class='form-field'><label class='input-label'>Giá vốn (VND)</label><input class='input' data-variant-cost type='number' min='0' step='1' value='${S.fn.esc(variant?.costVnd ?? '0')}' ${disabled ? 'disabled' : ''}/></div><div class='form-field'><label class='input-label'>Nhắc khi còn</label><input class='input' data-variant-threshold type='number' min='0' step='0.001' value='${S.fn.esc(variant?.lowStockThreshold ?? '5')}' ${disabled ? 'disabled' : ''}/></div><label class='install-hint' style='display:flex;align-items:flex-start;gap:9px'><input data-variant-tracked type='checkbox' ${variant?.inventoryTracked === false ? '' : 'checked'} ${disabled ? 'disabled' : ''} style='margin-top:2px;flex:none'/><span><strong>Theo dõi tồn kho</strong></span></label></div></section>`;
+    return `<section class='purchase-line-card' data-product-variant-row><div class='purchase-line-head'><strong>Biến thể ${S.fn.number(index + 1)}</strong><button class='link-button' type='button' data-action='remove-product-variant' ${disabled || rowCount <= 2 ? 'disabled' : ''}>Xóa dòng</button></div><div class='form-grid'><div class='form-field'><label class='input-label'>SKU *</label><input class='input' data-variant-sku value='${S.fn.esc(variant?.sku || '')}' maxlength='80' required ${disabled ? 'disabled' : ''}/></div><div class='form-field'><label class='input-label'>Mã vạch</label><div class='input-action-row'><input class='input' data-variant-barcode value='${S.fn.esc(variant?.barcode || '')}' maxlength='80' placeholder='Quét hoặc tạo tự động' ${disabled ? 'disabled' : ''}/><button class='btn btn-secondary' type='button' data-action='generate-variant-barcode' ${disabled ? 'disabled' : ''}>Tạo mã</button></div></div><div class='form-field full'><label class='input-label'>Thuộc tính *</label><input class='input' data-variant-attributes value='${S.fn.esc(attrValue)}' placeholder='Màu=Đỏ; Kích cỡ=M' required ${disabled ? 'disabled' : ''}/><small>Nhập cặp Tên=Giá trị, phân tách bằng dấu chấm phẩy.</small></div><div class='form-field'><label class='input-label'>Giá bán (VND) *</label><input class='input' data-variant-price type='number' min='0' step='1' value='${S.fn.esc(variant?.salePriceVnd ?? '')}' required ${disabled ? 'disabled' : ''}/></div><div class='form-field'><label class='input-label'>Giá vốn (VND)</label><input class='input' data-variant-cost type='number' min='0' step='1' value='${S.fn.esc(variant?.costVnd ?? '0')}' ${disabled ? 'disabled' : ''}/></div><div class='form-field'><label class='input-label'>Tồn đầu (tùy chọn)</label><input class='input' data-variant-opening type='number' min='0' step='0.001' value='${S.fn.esc(variant?.openingQuantity ?? '0')}' placeholder='0' ${disabled ? 'disabled' : ''}/></div><div class='form-field'><label class='input-label'>Nhắc khi còn</label><input class='input' data-variant-threshold type='number' min='0' step='0.001' value='${S.fn.esc(variant?.lowStockThreshold ?? '5')}' ${disabled ? 'disabled' : ''}/></div><label class='install-hint' style='display:flex;align-items:flex-start;gap:9px'><input data-variant-tracked type='checkbox' ${variant?.inventoryTracked === false ? '' : 'checked'} ${disabled ? 'disabled' : ''} style='margin-top:2px;flex:none'/><span><strong>Theo dõi tồn kho</strong></span></label></div></section>`;
+  }
+
+
+  S.fn.updateVariantMatrixSummary = function updateVariantMatrixSummary(form) {
+    const out = form?.querySelector('#variant-matrix-summary');
+    if (!out) return;
+    const rows = Array.from(form.querySelectorAll('[data-product-variant-row]'));
+    const totalOpening = rows.reduce((sum, row) => sum + Math.max(0, Number(row.querySelector('[data-variant-opening]')?.value || 0)), 0);
+    out.textContent = `Tổng số biến thể: ${S.fn.number(rows.length)} · Tổng tồn đầu: ${S.fn.number(Math.round(totalOpening * 1000) / 1000)}`;
   }
 
 
@@ -1671,12 +1685,22 @@
     const pending = S.fn.loadPendingProductVariantGroup();
     const payload = pending?.payload || initialPayload || null;
     const disabled = Boolean(pending);
+    const activeWarehouses = (S.state.warehouses || []).filter(w => w.status === 'active');
+    const selectedWh = payload?.warehouseId || S.state.selectedWarehouseId || activeWarehouses[0]?.id || '';
+    const whOpts = activeWarehouses.map(w => `<option value='${S.fn.esc(w.id)}' ${w.id === selectedWh ? 'selected' : ''}>${S.fn.esc(S.fn.warehouseOptionName ? S.fn.warehouseOptionName(w) : w.name)}</option>`).join('');
     const rows = payload
       ? payload.variants.map(function (variant, index) { return S.fn.productVariantRow(variant, index, disabled, payload.variants.length); }).join('')
       : S.fn.productVariantRow(null, 0, false, 2) + S.fn.productVariantRow(null, 1, false, 2);
     const batchBar = disabled ? '' : `<div class='purchase-line-card' style='margin-bottom:10px'><div class='purchase-line-head'><strong>Tạo nhanh ma trận Màu × Size</strong></div><div class='form-grid'><div class='form-field'><label class='input-label'>Màu sắc (cách dấu phẩy)</label><input class='input' id='variant-matrix-colors' placeholder='Đen, Trắng'/></div><div class='form-field'><label class='input-label'>Kích cỡ (cách dấu phẩy)</label><input class='input' id='variant-matrix-sizes' placeholder='S, M, L'/></div><div class='form-field'><label class='input-label'>Giá bán chung (VND)</label><input class='input' id='variant-matrix-price' type='number' min='0' step='1' placeholder='199000'/></div><div class='form-field' style='display:flex;align-items:flex-end'><button class='btn btn-secondary' type='button' data-action='generate-variant-matrix'>Tạo các dòng Màu/Size</button></div></div></div><div class='import-barcode-bar'><span>Quét hoặc tự sinh EAN-13 cho ô trống.</span><button class='btn btn-secondary' type='button' data-action='fill-variant-barcodes'>Tự tạo mã</button></div>`;
-    const form = `<form id='entity-form' data-form='product-variants' data-pending='${disabled ? 'true' : 'false'}'><div class='form-grid'><div class='form-field full'><label class='input-label'>Tên nhóm sản phẩm *</label><input class='input' name='name' value='${S.fn.esc(payload?.name || '')}' maxlength='200' placeholder='Ví dụ: Áo thun cotton' required ${disabled ? 'disabled' : ''}/></div><div class='form-field'><label class='input-label'>Danh mục</label><input class='input' name='category' value='${S.fn.esc(payload?.category || 'Chưa phân loại')}' maxlength='120' ${disabled ? 'disabled' : ''}/></div><div class='form-field'><label class='input-label'>Đơn vị</label><input class='input' name='unit' value='${S.fn.esc(payload?.unit || 'cái')}' maxlength='40' ${disabled ? 'disabled' : ''}/></div></div>${batchBar}<div id='product-variant-rows'>${rows}</div><button class='btn btn-secondary' type='button' data-action='add-product-variant' ${disabled ? 'disabled' : ''}>＋ Thêm biến thể</button>${disabled ? `<div class='modal-note'>Lần lưu này đang chờ máy chủ xác nhận. Gửi lại để dùng đúng nội dung và mã thao tác cũ.</div>` : ''}</form>`;
+    const warehouseField = activeWarehouses.length ? `<div class='form-field full'><label class='input-label' for='variant-opening-warehouse'>Kho nhận tồn đầu (nếu có nhập tồn đầu)</label><div class='select-wrap'><select class='input' id='variant-opening-warehouse' name='warehouseId' ${disabled ? 'disabled' : ''}>${whOpts}</select></div></div>` : '';
+    const form = `<form id='entity-form' data-form='product-variants' data-pending='${disabled ? 'true' : 'false'}'><div class='form-grid'><div class='form-field full'><label class='input-label'>Tên nhóm sản phẩm *</label><input class='input' name='name' value='${S.fn.esc(payload?.name || '')}' maxlength='200' placeholder='Ví dụ: Áo thun cotton' required ${disabled ? 'disabled' : ''}/></div><div class='form-field'><label class='input-label'>Danh mục</label><input class='input' name='category' value='${S.fn.esc(payload?.category || 'Chưa phân loại')}' maxlength='120' ${disabled ? 'disabled' : ''}/></div><div class='form-field'><label class='input-label'>Đơn vị</label><input class='input' name='unit' value='${S.fn.esc(payload?.unit || 'cái')}' maxlength='40' ${disabled ? 'disabled' : ''}/></div>${warehouseField}</div>${batchBar}<div class='modal-note' id='variant-matrix-summary' style='margin-bottom:8px'></div><div id='product-variant-rows'>${rows}</div><button class='btn btn-secondary' type='button' data-action='add-product-variant' ${disabled ? 'disabled' : ''}>＋ Thêm biến thể</button>${disabled ? `<div class='modal-note'>Lần lưu này đang chờ máy chủ xác nhận. Gửi lại để dùng đúng nội dung và mã thao tác cũ.</div>` : ''}</form>`;
     S.fn.showModal(disabled ? 'Xác nhận nhóm biến thể đang chờ' : 'Tạo nhóm biến thể', '', form, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Đóng</button><button class='btn btn-primary' type='submit' form='entity-form'>${disabled ? 'Gửi lại cùng nhóm' : 'Tạo nhóm'}</button>`, true);
+    const modalForm = S.dom.modal?.querySelector('[data-form="product-variants"]');
+    if (modalForm) {
+      modalForm.addEventListener('input', () => S.fn.updateVariantMatrixSummary(modalForm));
+      modalForm.addEventListener('change', () => S.fn.updateVariantMatrixSummary(modalForm));
+      S.fn.updateVariantMatrixSummary(modalForm);
+    }
   }
 
 
@@ -1817,7 +1841,7 @@
 
 
   S.fn.openWarrantyLookupModal = function openWarrantyLookupModal(initialCode = '') {
-    const body = `<form id='entity-form' data-form='warranty-lookup'>
+    const body = `<form id='entity-form' data-form='warranty-lookup' data-no-dirty-confirm='true'>
       <div class='editor-input-action'>
         <input class='input' id='warranty-lookup-code' name='code' maxlength='120' value='${S.fn.esc(initialCode)}' placeholder='Nhập hoặc quét Serial / IMEI…' autocomplete='off' required/>
         <button class='btn btn-primary' type='submit'>Tra cứu</button>
@@ -2244,8 +2268,10 @@
       const rows = Array.from(form.querySelectorAll('[data-product-variant-row]'));
       if (rows.length < 2 || rows.length > 50) return S.fn.toast('Số biến thể chưa hợp lệ', 'Mỗi nhóm cần từ 2 đến 50 biến thể.', 'error');
       try {
+        const warehouseId = value('warehouseId');
         payload = {
           name: value('name'), category: value('category') || 'Chưa phân loại', unit: value('unit') || 'cái',
+          ...(warehouseId ? { warehouseId } : {}),
           variants: rows.map(function (row, index) {
             return {
               sku: String(row.querySelector('[data-variant-sku]').value || '').trim(),
@@ -2253,6 +2279,7 @@
               attributes: S.fn.parseVariantAttributesText(row.querySelector('[data-variant-attributes]').value, index),
               salePriceVnd: Number(S.fn.moneyInputRaw(row.querySelector('[data-variant-price]').value)),
               costVnd: Number(S.fn.moneyInputRaw(row.querySelector('[data-variant-cost]').value || '0')),
+              openingQuantity: String(row.querySelector('[data-variant-opening]')?.value || '0').trim() || '0',
               lowStockThreshold: Number(row.querySelector('[data-variant-threshold]').value || 0),
               inventoryTracked: row.querySelector('[data-variant-tracked]').checked,
             };
@@ -2270,7 +2297,7 @@
       });
       S.fn.clearPendingProductVariantGroup();
       S.fn.closeModal();
-      S.fn.emitSyncDomains(['products'], { source: 'variant-group' });
+      S.fn.emitSyncDomains(['products', 'stock'], { source: 'variant-group' });
       S.fn.toast('Đã tạo nhóm biến thể', `${result.count} SKU · ${result.name}`);
       await S.fn.loadProductsPage(S.state.searchTerms.products, S.state.productOffset);
     } catch (error) {

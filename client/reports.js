@@ -233,11 +233,22 @@
     if (S.state.analyticsLoading && !report.summary) {
       bodyHtml = `<section class='panel empty-state'><strong>Đang tổng hợp số liệu báo cáo…</strong></section>`;
     } else if (activeTab === 'eod') {
+      const cashOnlyIn = eod.cashOnlyInflowVnd ?? eod.cashInflowVnd ?? '0';
+      const cashOnlyOut = eod.cashOnlyOutflowVnd ?? eod.cashOutflowVnd ?? '0';
+      const bankOut = eod.bankOutflowVnd ?? '0';
+      const totalOut = eod.totalOutflowVnd ?? eod.cashOutflowVnd ?? '0';
+      const shiftCount = Number(eod.closedShiftCount || 0);
+      const shiftVarNum = Number(eod.shiftVarianceVnd || '0');
+      const shiftVarText = shiftCount === 0
+        ? 'Chưa chốt ca'
+        : (shiftVarNum > 0 ? `+${S.fn.moneyVndText(String(shiftVarNum))}` : (shiftVarNum < 0 ? `−${S.fn.moneyVndText(String(Math.abs(shiftVarNum)))}` : S.fn.moneyVndText('0')));
+      const shiftVarColor = shiftCount > 0 && shiftVarNum < 0 ? " style='color:var(--danger)'" : (shiftCount > 0 && shiftVarNum > 0 ? " style='color:var(--primary)'" : '');
       const eodCards = `<div class='report-grid' data-tour-target='reports-summary'>
         <article class='panel report-card'><small>Hóa đơn hoàn tất</small><strong>${S.fn.number(eod.completedOrders ?? summary.orderCount ?? 0)} đơn</strong><span>Doanh thu thuần: ${S.fn.moneyVndText(summary.netSalesVnd || '0')}</span></article>
-        <article class='panel report-card'><small>Thu tiền mặt trong kỳ</small><strong style='color:var(--primary)'>+${S.fn.moneyVndText(eod.cashInflowVnd || '0')}</strong><span>Tổng thu các kênh: ${S.fn.moneyVndText(summary.collectedVnd || '0')}</span></article>
-        <article class='panel report-card'><small>Chi tiền mặt / Trả hàng</small><strong style='color:var(--danger)'>−${S.fn.moneyVndText(eod.cashOutflowVnd || '0')}</strong><span>${S.fn.number(eod.returnedOrders || 0)} phiếu trả (${S.fn.moneyVndText(eod.returnedVnd || '0')}) · ${S.fn.number(eod.voidedOrders || 0)} hủy</span></article>
-        <article class='panel report-card'><small>Chênh lệch két tiền mặt</small><strong>${S.fn.moneyVndText(eod.netCashflowVnd || '0')}</strong><span>Phát sinh phải thu mới: ${S.fn.moneyVndText(summary.receivableVnd || '0')}</span></article>
+        <article class='panel report-card'><small>Thu tiền mặt trong kỳ</small><strong style='color:var(--primary)'>+${S.fn.moneyVndText(cashOnlyIn)}</strong><span>Tổng thu các kênh: ${S.fn.moneyVndText(summary.collectedVnd || '0')}</span></article>
+        <article class='panel report-card'><small>Chi tiền &amp; Trả hàng</small><strong style='color:var(--danger)'>−${S.fn.moneyVndText(totalOut)}</strong><span>Chi tiền mặt: ${S.fn.moneyVndText(cashOnlyOut)}</span><span>Chi ngân hàng: ${S.fn.moneyVndText(bankOut)}</span><span>Tổng chi: ${S.fn.moneyVndText(totalOut)} · ${S.fn.number(eod.returnedOrders || 0)} phiếu trả (${S.fn.moneyVndText(eod.returnedVnd || '0')}) · ${S.fn.number(eod.voidedOrders || 0)} hủy</span></article>
+        <article class='panel report-card'><small>Dòng tiền thuần (Sổ quỹ)</small><strong>${S.fn.moneyVndText(eod.netCashflowVnd || '0')}</strong><span>Phát sinh phải thu mới: ${S.fn.moneyVndText(summary.receivableVnd || '0')}</span></article>
+        <article class='panel report-card'><small>Chênh lệch khi chốt ca</small><strong${shiftVarColor}>${shiftVarText}</strong><span>${shiftCount > 0 ? `${S.fn.number(shiftCount)} ca đã chốt trong kỳ` : 'Không có ca chốt trong kỳ này'}</span></article>
       </div>`;
       const donutHtml = S.charts?.renderPaymentDonutChart ? S.charts.renderPaymentDonutChart(report.paymentBreakdown) : '';
       bodyHtml = `${eodCards}<section class='panel'><div class='panel-header'><div><h2>Cơ cấu phương thức thanh toán</h2><p>${report.range ? `${S.fn.esc(report.range.from)} đến ${S.fn.esc(report.range.to)}` : ''}</p></div></div>${donutHtml}</section>`;

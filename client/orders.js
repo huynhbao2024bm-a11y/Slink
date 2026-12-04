@@ -824,31 +824,43 @@
     const out = form.querySelector('[data-exchange-preview]');
     if (!out || !window.SlinkReturnsExchangeUI) return;
     let returnTotal = 0n;
+    let returnQtyTotal = 0;
+    const returnedNames = [];
     form.querySelectorAll('[data-exchange-ret-row]').forEach(function (row) {
       const qty = Math.max(0, Number(row.querySelector('[name="retQty"]')?.value) || 0);
       const maxQty = Math.max(0.001, Number(row.dataset.maxQty) || 1);
       const remainingTotal = BigInt(row.dataset.remainingTotal || '0');
       if (qty > 0) {
+        returnQtyTotal += qty;
+        if (row.dataset.itemLabel) returnedNames.push(`${row.dataset.itemLabel} × ${S.fn.number(qty)}`);
         const retMilli = BigInt(Math.round(Math.min(qty, maxQty) * 1000));
         const maxMilli = BigInt(Math.round(maxQty * 1000));
         returnTotal += maxMilli > 0n ? (remainingTotal * retMilli + maxMilli / 2n) / maxMilli : 0n;
       }
     });
     const repProd = form.querySelector('#exchange-rep-product');
+    const repOpt = repProd?.selectedOptions?.[0];
+    const hasRep = Boolean(repProd?.value);
     const repQty = Math.max(0, Number(form.querySelector('#exchange-rep-qty')?.value) || 0);
-    const repPrice = BigInt(repProd?.selectedOptions[0]?.dataset.price || '0');
-    const replacementTotal = (repPrice * BigInt(Math.round(repQty * 1000)) + 500n) / 1000n;
+    const repPrice = BigInt(repOpt?.dataset.price || '0');
+    const replacementTotal = hasRep ? (repPrice * BigInt(Math.round(repQty * 1000)) + 500n) / 1000n : 0n;
     const preview = window.SlinkReturnsExchangeUI.computeExchangePreview({
       returnTotalVnd: returnTotal.toString(),
       replacementTotalVnd: replacementTotal.toString(),
     });
-    out.innerHTML = window.SlinkReturnsExchangeUI.renderExchangeSummaryHtml(preview);
+    const whSelect = form.querySelector('#exchange-warehouse');
+    const whLabel = whSelect?.selectedOptions?.[0]?.textContent || '';
+    const newSummary = hasRep ? `${repOpt.dataset.name || repOpt.textContent} × ${S.fn.number(repQty)}` : 'Chưa chọn sản phẩm đổi mới';
+    const routeHtml = `<div class='modal-note' style='margin-bottom:8px'><div><strong>Đổi:</strong> ${S.fn.esc(returnedNames.join(', ') || 'Chưa chọn hàng trả')} → <strong>${S.fn.esc(newSummary)}</strong></div>${whLabel ? `<div class='muted'>Kho: ${S.fn.esc(whLabel)}</div>` : ''}</div>`;
+    out.innerHTML = routeHtml + (hasRep ? window.SlinkReturnsExchangeUI.renderExchangeSummaryHtml(preview) : '');
+    const submitBtn = S.dom.modal?.querySelector('button[type="submit"][form="entity-form"]');
+    if (submitBtn) submitBtn.disabled = !hasRep || !(repQty > 0) || !(returnQtyTotal > 0);
     const collectBox = form.querySelector('[data-exchange-collect]');
     const refundBox = form.querySelector('[data-exchange-refund]');
     const collectInput = form.querySelector('#exchange-collect-amount');
-    if (collectBox) collectBox.hidden = preview.direction !== 'collect';
-    if (refundBox) refundBox.hidden = preview.direction !== 'refund';
-    if (collectInput && preview.direction === 'collect' && collectInput.dataset.userEdited !== 'true') {
+    if (collectBox) collectBox.hidden = !hasRep || preview.direction !== 'collect';
+    if (refundBox) refundBox.hidden = !hasRep || preview.direction !== 'refund';
+    if (collectInput && hasRep && preview.direction === 'collect' && collectInput.dataset.userEdited !== 'true') {
       collectInput.value = preview.netDeltaVnd;
       window.SlinkMoneyFields?.enhance(form);
     }
@@ -869,14 +881,27 @@
       const fullMilli = BigInt(Math.max(1, Math.round(item.qty * 1000)));
       const remMilli = BigInt(Math.round(maxRet * 1000));
       const remainingTotal = ((totalVnd * remMilli + fullMilli / 2n) / fullMilli).toString();
-      return `<div class='exchange-ret-row' data-exchange-ret-row data-line-id='${S.fn.esc(item.orderLineId)}' data-max-qty='${maxRet}' data-remaining-total='${S.fn.esc(remainingTotal)}'>
+      return `<div class='exchange-ret-row' data-exchange-ret-row data-line-id='${S.fn.esc(item.orderLineId)}' data-item-label='${S.fn.esc(item.name)}' data-max-qty='${maxRet}' data-remaining-total='${S.fn.esc(remainingTotal)}'>
         <span><strong>${S.fn.esc(item.name)}</strong><small>Còn có thể đổi: ${S.fn.number(maxRet)} · Giá trị còn ${S.fn.moneyVndText(remainingTotal)}</small></span>
         <input class='input' type='number' name='retQty' min='0' max='${maxRet}' step='0.001' value='${maxRet}' aria-label='SL trả ${S.fn.esc(item.name)}'/>
       </div>`;
     }).join('');
-    const eligibleCatalog = catalog.filter(p => !p.serialTracked).sort((a, b) => ((b.inventoryTracked ? b.stock : 1) > 0 ? 1 : 0) - ((a.inventoryTracked ? a.stock : 1) > 0 ? 1 : 0));
+    const returnedGroupIds = new Set(order.items.filter(i => i.returnedQty < i.qty).map(i => catalog.find(c => c.id === i.productId)?.variantGroupId).filter(Boolean));
+    const eligibleCatalog = catalog.filter(p => !p.serialTracked).sort((a, b) => {
+      const aInStock = (!a.inventoryTracked || a.stock > 0) ? 1 : 0;
+      const bInStock = (!b.inventoryTracked || b.stock > 0) ? 1 : 0;
+      const aSameGroup = (a.variantGroupId && returnedGroupIds.has(a.variantGroupId)) ? 1 : 0;
+      const bSameGroup = (b.variantGroupId && returnedGroupIds.has(b.variantGroupId)) ? 1 : 0;
+      const aScore = aSameGroup * 2 + aInStock;
+      const bScore = bSameGroup * 2 + bInStock;
+      return bScore - aScore;
+    });
     if (!eligibleCatalog.length) return S.fn.toast('Chưa có sản phẩm đổi', 'Sản phẩm quản lý theo từng mã riêng cần trả hàng và bán mới tại quầy.', 'error');
-    const repOpts = eligibleCatalog.map(p => `<option value='${S.fn.esc(p.id)}' data-price='${p.price}'>${S.fn.esc(p.name)} · ${S.fn.money(p.price)} (còn ${S.fn.number(p.stock)})</option>`).join('');
+    const repOpts = `<option value='' selected disabled>— Chọn sản phẩm đổi mới —</option>` + eligibleCatalog.map(p => {
+      const sameGroup = Boolean(p.variantGroupId && returnedGroupIds.has(p.variantGroupId));
+      const stockLabel = p.inventoryTracked ? `còn ${S.fn.number(p.stock)}` : 'không giới hạn';
+      return `<option value='${S.fn.esc(p.id)}' data-price='${p.price}' data-name='${S.fn.esc(p.name)}'>${sameGroup ? '[Cùng nhóm] ' : ''}${S.fn.esc(p.name)} · ${S.fn.money(p.price)} (${stockLabel})</option>`;
+    }).join('');
     const exKeyStorage = `slink-ex-key:${S.state.store.id}:${order.id}`;
     const form = `<form id='entity-form' data-form='order-exchange' data-id='${S.fn.esc(order.id)}' data-key-storage='${S.fn.esc(exKeyStorage)}' data-idempotency-key='${S.fn.esc(S.fn.readOrCreatePendingKey(exKeyStorage))}'>
       <div class='form-grid'>

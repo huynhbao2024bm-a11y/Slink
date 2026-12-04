@@ -313,12 +313,16 @@
     active.redeemPointsActive = Boolean(S.state.posRedeemPointsActive);
     active.bundlePriorDebtActive = Boolean(S.state.posBundlePriorDebtActive);
     active.prebillEventId = S.state.activePosPrebillId || '';
+    active.warehouseId = S.state.selectedWarehouseId || active.warehouseId || '';
     active.note = S.state.posStandardNote || '';
     active.method = S.state.posStandardMethod || 'cash';
   }
 
 
   S.fn.loadPosBillIntoCart = function loadPosBillIntoCart(bill) {
+    if (bill.warehouseId && S.state.warehouses.some(row => row.id === bill.warehouseId)) {
+      S.state.selectedWarehouseId = bill.warehouseId;
+    }
     const nextCart = (bill.items || []).map(item => ({
       id: item.id,
       qty: item.qty,
@@ -359,7 +363,7 @@
     if (S.state.checkoutPendingPayload) return S.fn.toast('Đang chờ xác nhận đơn', 'Hoàn tất đơn đang chờ trước khi mở đơn mới.', 'error');
     if (S.state.posBills.length >= 5) return S.fn.toast('Tối đa 5 đơn chờ', 'Hoàn tất hoặc đóng bớt một đơn đang mở.', 'error');
     S.fn.syncActivePosBillFromCart();
-    const bill = { id: S.state.nextPosBillNumber, label: `Đơn ${S.state.nextPosBillNumber}`, items: [], discount: 0, customerId: '', customerInlineText: '', assistantData: null, redeemPointsActive: false, bundlePriorDebtActive: false, prebillEventId: '', note: '', method: 'cash' };
+    const bill = { id: S.state.nextPosBillNumber, label: `Đơn ${S.state.nextPosBillNumber}`, warehouseId: S.state.selectedWarehouseId || '', items: [], discount: 0, customerId: '', customerInlineText: '', assistantData: null, redeemPointsActive: false, bundlePriorDebtActive: false, prebillEventId: '', note: '', method: 'cash' };
     S.state.nextPosBillNumber += 1;
     S.state.posBills.push(bill);
     S.fn.loadPosBillIntoCart(bill);
@@ -393,12 +397,13 @@
     S.state.posRedeemPointsActive = false;
     S.state.posBundlePriorDebtActive = false;
     S.state.activePosPrebillId = '';
+    S.state.posDraftRestored = false;
     if (S.state.posBills.length > 1) {
       S.state.posBills = S.state.posBills.filter(b => b.id !== S.state.activePosBillId);
       S.fn.loadPosBillIntoCart(S.state.posBills[0]);
       S.state.posMode = 'standard';
     } else {
-      S.state.posBills = [{ id: 1, label: 'Đơn 1', items: [], discount: 0, customerId: '', customerInlineText: '', assistantData: null, redeemPointsActive: false, bundlePriorDebtActive: false, prebillEventId: '', note: '', method: 'cash' }];
+      S.state.posBills = [{ id: 1, label: 'Đơn 1', warehouseId: S.state.selectedWarehouseId || '', items: [], discount: 0, customerId: '', customerInlineText: '', assistantData: null, redeemPointsActive: false, bundlePriorDebtActive: false, prebillEventId: '', note: '', method: 'cash' }];
       S.state.nextPosBillNumber = 2;
       S.fn.loadPosBillIntoCart(S.state.posBills[0]);
     }
@@ -411,7 +416,7 @@
       const active = bill.id === S.state.activePosBillId;
       const count = active ? S.state.cart.reduce((sum, item) => sum + item.qty, 0) : (bill.items || []).reduce((sum, item) => sum + item.qty, 0);
       return `<div class='pos-bill-tab ${active ? 'active' : ''}'><button type='button' role='tab' aria-selected='${active}' data-action='pos-bill-switch' data-bill-id='${bill.id}' ${disabled}>${S.fn.esc(bill.label)}${count > 0 ? ` <span class='pos-bill-badge'>${S.fn.number(count)}</span>` : ''}</button>${S.state.posBills.length > 1 ? `<button type='button' class='pos-bill-close' data-action='pos-bill-close' data-bill-id='${bill.id}' aria-label='Đóng ${S.fn.esc(bill.label)}' ${disabled}>×</button>` : ''}</div>`;
-    }).join('')}${S.state.posBills.length < 5 ? `<button type='button' class='pos-bill-add' data-action='pos-bill-add' aria-label='Mở thêm đơn mới' title='Mở thêm đơn' ${disabled}>＋</button>` : ''}</div>`;
+    }).join('')}${S.state.posBills.length < 5 ? `<button type='button' class='pos-bill-add' data-action='pos-bill-add' aria-label='Mở thêm đơn mới' title='Mở thêm đơn' ${disabled}>＋</button>` : ''}${S.state.posDraftRestored ? `<span class='pos-draft-restored-badge' role='status'>Đang tiếp tục đơn nháp</span>` : ''}</div>`;
   }
 
 
@@ -1574,8 +1579,48 @@
   }
 
 
+  S.fn.serializePosBill = function serializePosBill(bill) {
+    const isActive = bill.id === S.state.activePosBillId;
+    const rawItems = isActive ? S.state.cart : (bill.items || []);
+    return {
+      id: Number(bill.id) || 1,
+      label: String(bill.label || `Đơn ${bill.id || 1}`),
+      warehouseId: String((isActive ? S.state.selectedWarehouseId : bill.warehouseId) || S.state.selectedWarehouseId || ''),
+      items: rawItems.map(item => ({
+        id: item.id,
+        qty: item.qty,
+        unitPriceVnd: S.fn.cartUnitPrice(item),
+        ...(Number(item.discountVnd) > 0 ? { discountVnd: Math.round(Number(item.discountVnd)) } : {}),
+        ...(Array.isArray(item.serialCodes) && item.serialCodes.length ? { serialCodes: item.serialCodes.slice() } : {}),
+        ...(item.batchId ? { batchId: item.batchId, batchCode: item.batchCode || '' } : {}),
+      })),
+      customerId: String((isActive ? S.state.cartCustomerId : bill.customerId) || ''),
+      customerInlineText: String((isActive ? S.state.posCustomerInlineText : bill.customerInlineText) || ''),
+      discount: Number((isActive ? S.state.cart.discount : bill.discount) || 0),
+      note: String((isActive ? S.state.posStandardNote : bill.note) || ''),
+      method: String((isActive ? S.state.posStandardMethod : bill.method) || 'cash'),
+      redeemPointsActive: Boolean(isActive ? S.state.posRedeemPointsActive : bill.redeemPointsActive),
+      bundlePriorDebtActive: Boolean(isActive ? S.state.posBundlePriorDebtActive : bill.bundlePriorDebtActive),
+      prebillEventId: String((isActive ? S.state.activePosPrebillId : bill.prebillEventId) || ''),
+    };
+  }
+
   S.fn.cartDraftValue = function cartDraftValue() {
-    return { items: S.state.cart.map(item => ({ id: item.id, qty: item.qty, unitPriceVnd: S.fn.cartUnitPrice(item), ...(Number(item.discountVnd) > 0 ? { discountVnd: Math.round(Number(item.discountVnd)) } : {}), ...(Array.isArray(item.serialCodes) && item.serialCodes.length ? { serialCodes: item.serialCodes.slice() } : {}) })), customerId: S.state.cartCustomerId, discount: S.state.cart.discount || 0, warehouseId: S.state.selectedWarehouseId };
+    const bills = (Array.isArray(S.state.posBills) && S.state.posBills.length
+      ? S.state.posBills
+      : [{ id: 1, label: 'Đơn 1', items: [] }]
+    ).slice(0, 5).map(S.fn.serializePosBill);
+    const activeBill = bills.find(b => b.id === S.state.activePosBillId) || bills[0];
+    return {
+      version: 2,
+      bills,
+      activePosBillId: activeBill.id,
+      nextPosBillNumber: Math.max(Number(S.state.nextPosBillNumber) || 2, ...bills.map(b => b.id + 1)),
+      items: activeBill.items,
+      customerId: activeBill.customerId,
+      discount: activeBill.discount,
+      warehouseId: activeBill.warehouseId || S.state.selectedWarehouseId,
+    };
   }
 
   S.fn.saveCartDraft = function saveCartDraft() {
@@ -1593,16 +1638,42 @@
     if (!scope) return;
     const value = await S.state.offlineDisk.getMeta('cart|' + scope);
     if (scope !== S.fn.activeOfflineScope()) return;
-    if (!S.state.checkoutPendingPayload && value?.items?.length && S.state.warehouses.some(row => row.id === value.warehouseId)) {
-      S.state.selectedWarehouseId = value.warehouseId;
+    const rawBills = Array.isArray(value?.bills) && value.bills.length
+      ? value.bills
+      : (value?.items?.length ? [{ id: 1, label: 'Đơn 1', warehouseId: value.warehouseId, items: value.items, customerId: value.customerId || '', discount: value.discount || 0 }] : []);
+    if (!S.state.checkoutPendingPayload && rawBills.length) {
       const snapshot = await S.state.offlineDisk.snapshot(scope), state = window.SlinkOfflineLedger.derive(snapshot.responses, snapshot.operations);
-      for (const item of value.items) {
-        const row = state.products.get(window.SlinkOfflineLedger.productKey(S.state.selectedWarehouseId, item.id));
-        if (row) S.fn.mapProduct(row);
-      }
-      S.state.cart = value.items.filter(item => S.fn.productById(item.id) && item.qty > 0).map(item => ({ ...item, unitPriceVnd: S.fn.cartUnitPrice(item) }));
-      S.state.cartCustomerId = value.customerId || ''; S.state.cart.discount = value.discount || 0;
-      const customer = state.customers.get(S.state.cartCustomerId); if (customer) S.fn.mapCustomer(customer);
+      const validWarehouse = id => id && S.state.warehouses.some(row => row.id === id);
+      const restoredBills = rawBills.slice(0, 5).map((bill, idx) => {
+        const whId = validWarehouse(bill.warehouseId) ? bill.warehouseId : (validWarehouse(value?.warehouseId) ? value.warehouseId : S.state.selectedWarehouseId);
+        for (const item of (bill.items || [])) {
+          const row = state.products.get(window.SlinkOfflineLedger.productKey(whId, item.id));
+          if (row) S.fn.mapProduct(row);
+        }
+        const customer = bill.customerId ? state.customers.get(bill.customerId) : null;
+        if (customer) S.fn.mapCustomer(customer);
+        const items = (bill.items || []).filter(item => S.fn.productById(item.id) && Number(item.qty) > 0).map(item => ({ ...item, unitPriceVnd: S.fn.cartUnitPrice(item) }));
+        return {
+          id: Number(bill.id) || (idx + 1),
+          label: String(bill.label || `Đơn ${Number(bill.id) || (idx + 1)}`),
+          warehouseId: whId || '',
+          items,
+          discount: Number(bill.discount || 0),
+          customerId: bill.customerId || '',
+          customerInlineText: bill.customerInlineText || '',
+          assistantData: null,
+          redeemPointsActive: Boolean(bill.redeemPointsActive),
+          bundlePriorDebtActive: Boolean(bill.bundlePriorDebtActive),
+          prebillEventId: bill.prebillEventId || '',
+          note: bill.note || '',
+          method: bill.method || 'cash',
+        };
+      });
+      S.state.posBills = restoredBills;
+      const activeTarget = restoredBills.find(b => b.id === Number(value?.activePosBillId)) || restoredBills[0];
+      S.state.nextPosBillNumber = Math.max(Number(value?.nextPosBillNumber) || 2, ...restoredBills.map(b => b.id + 1));
+      S.fn.loadPosBillIntoCart(activeTarget);
+      S.state.posDraftRestored = restoredBills.some(b => b.items.length > 0);
       if (S.state.page === 'pos') await S.fn.loadProductsPage('', 0);
     }
     S.state.cartDraftReady = scope; S.state.cartDraftLast = '';

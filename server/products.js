@@ -355,8 +355,14 @@ function normalizeVariantAttributes(entries, line = 1) {
 
 function validateVariantGroup(input, { minVariants = 2 } = {}) {
   const source = input || {};
-  const extraField = Object.keys(source).find((key) => !['name', 'category', 'unit', 'variants'].includes(key));
+  const extraField = Object.keys(source).find((key) => !['name', 'category', 'unit', 'warehouseId', 'variants'].includes(key));
   if (extraField) throw new ApiError(400, 'validation_error', `Trường ${extraField} chưa được hỗ trợ khi tạo nhóm biến thể.`);
+  const warehouseId = source.warehouseId === undefined || source.warehouseId === null || source.warehouseId === ''
+    ? null
+    : String(source.warehouseId).trim();
+  if (warehouseId !== null && !UUID_PATTERN.test(warehouseId)) {
+    throw new ApiError(400, 'validation_error', 'Kho nhận tồn đầu không hợp lệ.');
+  }
   const groupName = typeof source.name === 'string' ? source.name.trim() : '';
   if ((source.category !== undefined && typeof source.category !== 'string') || (source.unit !== undefined && typeof source.unit !== 'string')) {
     throw new ApiError(400, 'validation_error', 'Danh mục hoặc đơn vị không hợp lệ.');
@@ -376,12 +382,13 @@ function validateVariantGroup(input, { minVariants = 2 } = {}) {
     name: groupName,
     category,
     unit,
+    warehouseId,
     variants: source.variants.map((row, index) => {
       const line = index + 1;
       if (!row || typeof row !== 'object' || Array.isArray(row)) {
         throw new ApiError(400, 'validation_error', `Biến thể ${line}: cần có từ 1 đến 8 thuộc tính.`);
       }
-      const extraVariantField = Object.keys(row).find((key) => !['sku', 'barcode', 'attributes', 'salePriceVnd', 'costVnd', 'lowStockThreshold', 'inventoryTracked', 'warrantyMonths'].includes(key));
+      const extraVariantField = Object.keys(row).find((key) => !['sku', 'barcode', 'attributes', 'salePriceVnd', 'costVnd', 'lowStockThreshold', 'inventoryTracked', 'warrantyMonths', 'openingQuantity'].includes(key));
       if (extraVariantField) throw new ApiError(400, 'validation_error', `Biến thể ${line}: trường ${extraVariantField} chưa được hỗ trợ.`);
       const { attributes: canonicalAttributes, signature: canonicalKey } = normalizeVariantAttributes(row.attributes, line);
       if (seenAttributes.has(canonicalKey)) throw new ApiError(400, 'duplicate_variant_attributes', `Biến thể ${line}: tổ hợp thuộc tính bị trùng.`);
@@ -393,6 +400,20 @@ function validateVariantGroup(input, { minVariants = 2 } = {}) {
       } catch (error) {
         throw new ApiError(400, 'validation_error', `Biến thể ${line}: ${error.message}`);
       }
+      const rawOpening = row.openingQuantity === undefined || row.openingQuantity === null || row.openingQuantity === ''
+        ? '0'
+        : String(row.openingQuantity).trim();
+      const qtyMatch = /^(\d{1,10})(?:\.(\d{1,3}))?$/.exec(rawOpening);
+      const openingQuantity = Number(rawOpening);
+      if (!qtyMatch || !Number.isFinite(openingQuantity) || openingQuantity < 0 || openingQuantity > 9999999999) {
+        throw new ApiError(400, 'validation_error', `Biến thể ${line}: tồn đầu kỳ phải là số không âm tối đa 3 chữ số thập phân.`);
+      }
+      if (!product.inventoryTracked && openingQuantity !== 0) {
+        throw new ApiError(400, 'validation_error', `Biến thể ${line}: không theo dõi tồn kho nên tồn đầu phải bằng 0.`);
+      }
+      const wholeQty = qtyMatch[1].replace(/^0+(?=\d)/, '') || '0';
+      const fracQty = (qtyMatch[2] || '').replace(/0+$/, '');
+      const openingQuantityText = wholeQty + (fracQty ? `.${fracQty}` : '');
       const normalizedSku = product.sku.toLocaleLowerCase('vi');
       if (seenSkus.has(normalizedSku)) throw new ApiError(400, 'duplicate_import_sku', `Biến thể ${line}: SKU bị trùng với biến thể ${seenSkus.get(normalizedSku)}.`);
       seenSkus.set(normalizedSku, line);
@@ -400,7 +421,7 @@ function validateVariantGroup(input, { minVariants = 2 } = {}) {
         if (seenBarcodes.has(product.barcode)) throw new ApiError(400, 'duplicate_import_barcode', `Biến thể ${line}: mã vạch bị trùng với biến thể ${seenBarcodes.get(product.barcode)}.`);
         seenBarcodes.set(product.barcode, line);
       }
-      return { ...product, variantAttributes: canonicalAttributes };
+      return { ...product, variantAttributes: canonicalAttributes, openingQuantity, openingQuantityText };
     }),
   };
 }
@@ -413,6 +434,10 @@ function registerProductRoutes(app, { pool, env }) {
     const limit = Math.min(Math.max(Number.parseInt(request.query?.limit || '50', 10) || 50, 1), 100);
     const offset = Math.min(Math.max(Number.parseInt(request.query?.offset || '0', 10) || 0, 0), 10000);
     const search = typeof request.query?.q === 'string' ? request.query.q.trim().slice(0, 120) : '';
+    const searchFolded = search.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase();
+    const viFrom = 'áàảãạăắằẳẵặâấầẩẫậđéèẻẽẹêếềểễệíìỉĩịóòỏõọôốồổỗộơớờởỡợúùủũụưứừửữựýỳỷỹỵ';
+    const viTo = 'aaaaaaaaaaaaaaaaadeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyy';
+    const viFold = (expr) => `translate(lower(${expr}), '${viFrom}', '${viTo}')`;
     const status = request.query?.status === 'archived' ? 'archived' : 'active';
     const requestedWarehouseId = request.query?.warehouseId;
     if (requestedWarehouseId !== undefined && (typeof requestedWarehouseId !== 'string' || !UUID_PATTERN.test(requestedWarehouseId))) throw new ApiError(400, 'validation_error', 'Kho không hợp lệ.');
@@ -439,11 +464,11 @@ function registerProductRoutes(app, { pool, env }) {
                   MAX(b.version) FILTER (WHERE ($6::uuid IS NULL OR b.warehouse_id = $6) AND ($7::uuid[] IS NULL OR b.warehouse_id = ANY($7))) AS version
            FROM inventory_balances b WHERE b.store_id = p.store_id AND b.product_id = p.id
          ) i ON true
-         WHERE p.store_id = $9 AND p.status = $1 AND ($8::uuid IS NULL OR p.id = $8) AND ($2 = '' OR p.name ILIKE '%' || $2 || '%' OR p.category ILIKE '%' || $2 || '%' OR p.variant_group_name ILIKE '%' || $2 || '%'
-           OR p.variant_attributes::text ILIKE '%' || $2 || '%' OR p.sku_normalized LIKE '%' || lower($2) || '%' OR p.barcode = $2 OR $2 = ANY(p.extra_barcodes)
+         WHERE p.store_id = $9 AND p.status = $1 AND ($8::uuid IS NULL OR p.id = $8) AND ($2 = '' OR p.name ILIKE '%' || $2 || '%' OR ${viFold('p.name')} LIKE '%' || $10 || '%' OR p.category ILIKE '%' || $2 || '%' OR ${viFold("COALESCE(p.category, '')")} LIKE '%' || $10 || '%' OR p.variant_group_name ILIKE '%' || $2 || '%' OR ${viFold("COALESCE(p.variant_group_name, '')")} LIKE '%' || $10 || '%'
+           OR p.variant_attributes::text ILIKE '%' || $2 || '%' OR ${viFold('p.variant_attributes::text')} LIKE '%' || $10 || '%' OR p.sku_normalized LIKE '%' || lower($2) || '%' OR p.barcode = $2 OR $2 = ANY(p.extra_barcodes)
            OR EXISTS (SELECT 1 FROM product_serial_codes sc WHERE sc.store_id = p.store_id AND sc.product_id = p.id AND (sc.code = $2 OR lower(sc.code) = lower($2))))
          ORDER BY p.name, p.id LIMIT $3 OFFSET $4`,
-        [status, search, limit + 1, offset, canViewCost, requestedWarehouseId || null, warehouseIds, requestedProductId || null, storeId]
+        [status, search, limit + 1, offset, canViewCost, requestedWarehouseId || null, warehouseIds, requestedProductId || null, storeId, searchFolded]
       );
       const hasMore = result.rows.length > limit;
       return { products: result.rows.slice(0, limit), total: Number(result.rows[0]?.total_count || 0), nextOffset: hasMore ? offset + limit : null, productPackDefaultsSupported: true, purchasePacksSupported: true };
@@ -1153,6 +1178,24 @@ async function assertBarcodeAllowed(client, storeId, barcode, excludeProductId =
         if (conflictVariant) throw new ApiError(409, 'product_conflict', `SKU ${conflictVariant.sku} hoặc mã vạch đã có trong cửa hàng. Không có biến thể nào được tạo.`);
       }
 
+      let openingWarehouse = null;
+      if (group.variants.some((item) => item.openingQuantity > 0)) {
+        if (group.warehouseId) {
+          openingWarehouse = await findAccessibleWarehouse(client, storeId, membership, group.warehouseId);
+          if (!openingWarehouse) throw new ApiError(404, 'warehouse_not_found', 'Không tìm thấy kho nhận tồn đầu đang hoạt động.');
+        } else {
+          const whRes = await client.query(
+            `SELECT id, name FROM warehouses WHERE store_id = $1 AND status = 'active' ORDER BY is_default DESC, created_at ASC LIMIT 1`,
+            [storeId]
+          );
+          openingWarehouse = whRes.rows[0] || null;
+          if (!openingWarehouse) throw new ApiError(404, 'warehouse_not_found', 'Không tìm thấy kho nhận tồn đầu đang hoạt động.');
+          if (!await findAccessibleWarehouse(client, storeId, membership, openingWarehouse.id)) {
+            throw new ApiError(403, 'forbidden', 'Tài khoản không có quyền nhập tồn đầu vào kho mặc định.');
+          }
+        }
+      }
+
       const products = [];
       for (const variant of group.variants) {
         const inserted = await client.query(
@@ -1174,11 +1217,21 @@ async function assertBarcodeAllowed(client, storeId, barcode, excludeProductId =
            VALUES ($1, $2, NULL, $3, 'created', $4)`,
           [storeId, product.id, variant.salePriceVnd, auth.userId]
         );
+        const openingQtyText = variant.openingQuantity > 0 && openingWarehouse ? variant.openingQuantityText : '0';
         await client.query(
           `INSERT INTO inventory_balances (store_id, warehouse_id, product_id, on_hand)
-           SELECT $1, w.id, $2, 0 FROM warehouses w WHERE w.store_id = $1 AND w.status = 'active'`,
-          [storeId, product.id]
+           SELECT $1, w.id, $2, CASE WHEN $3::uuid IS NOT NULL AND w.id = $3 THEN $4::numeric ELSE 0 END
+           FROM warehouses w WHERE w.store_id = $1 AND w.status = 'active'`,
+          [storeId, product.id, openingWarehouse?.id || null, openingQtyText]
         );
+        if (variant.openingQuantity > 0 && openingWarehouse) {
+          await client.query(
+            `INSERT INTO inventory_movements (store_id, product_id, movement_type, quantity_delta, quantity_after,
+                                               reason, source_type, source_id, actor_user_id, warehouse_id)
+             VALUES ($1, $2, 'opening', $3::numeric, $3::numeric, 'Tồn đầu kỳ khi tạo nhóm biến thể', 'opening_import', $4, $5, $6)`,
+            [storeId, product.id, openingQtyText, groupId, auth.userId, openingWarehouse.id]
+          );
+        }
         if (variant.costVnd > 0) {
           await client.query(
             `INSERT INTO product_cost_history (store_id, product_id, unit_cost_vnd, source_type, actor_user_id)
@@ -1188,10 +1241,10 @@ async function assertBarcodeAllowed(client, storeId, barcode, excludeProductId =
         }
         await client.query(
           `INSERT INTO audit_events (store_id, actor_user_id, action, entity_type, entity_id, metadata)
-           VALUES ($1, $2, 'product.variant_created', 'product', $3, jsonb_build_object('groupId', $4::text, 'sku', $5::text, 'attributes', $6::jsonb))`,
-          [storeId, auth.userId, product.id, groupId, product.sku, JSON.stringify(variant.variantAttributes)]
+           VALUES ($1, $2, 'product.variant_created', 'product', $3, jsonb_build_object('groupId', $4::text, 'sku', $5::text, 'openingQuantity', $6::text, 'warehouseId', $7::text, 'attributes', $8::jsonb))`,
+          [storeId, auth.userId, product.id, groupId, product.sku, openingQtyText, openingWarehouse?.id || null, JSON.stringify(variant.variantAttributes)]
         );
-        products.push({ ...maskProductCost(product, canViewCost), on_hand: '0', reserved: '0' });
+        products.push({ ...maskProductCost(product, canViewCost), on_hand: openingQtyText, reserved: '0' });
       }
       await client.query(
         `INSERT INTO audit_events (store_id, actor_user_id, action, entity_type, entity_id, metadata)

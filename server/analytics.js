@@ -255,18 +255,33 @@ function registerAnalyticsRoutes(app, { pool }) {
              SELECT COALESCE(SUM(CASE WHEN c.movement_kind = 'reversal' THEN -c.amount_vnd ELSE c.amount_vnd END)
                              FILTER (WHERE COALESCE(orig.direction, c.direction) = 'in'), 0)::text AS cash_inflow_vnd,
                     COALESCE(SUM(CASE WHEN c.movement_kind = 'reversal' THEN -c.amount_vnd ELSE c.amount_vnd END)
-                             FILTER (WHERE COALESCE(orig.direction, c.direction) = 'out'), 0)::text AS cash_outflow_vnd
+                             FILTER (WHERE COALESCE(orig.direction, c.direction) = 'in' AND COALESCE(orig.method, c.method) = 'cash'), 0)::text AS cash_only_inflow_vnd,
+                    COALESCE(SUM(CASE WHEN c.movement_kind = 'reversal' THEN -c.amount_vnd ELSE c.amount_vnd END)
+                             FILTER (WHERE COALESCE(orig.direction, c.direction) = 'out'), 0)::text AS cash_outflow_vnd,
+                    COALESCE(SUM(CASE WHEN c.movement_kind = 'reversal' THEN -c.amount_vnd ELSE c.amount_vnd END)
+                             FILTER (WHERE COALESCE(orig.direction, c.direction) = 'out' AND COALESCE(orig.method, c.method) = 'cash'), 0)::text AS cash_only_outflow_vnd,
+                    COALESCE(SUM(CASE WHEN c.movement_kind = 'reversal' THEN -c.amount_vnd ELSE c.amount_vnd END)
+                             FILTER (WHERE COALESCE(orig.direction, c.direction) = 'out' AND COALESCE(orig.method, c.method) <> 'cash'), 0)::text AS bank_outflow_vnd
              FROM cash_movements c CROSS JOIN bounds b
              LEFT JOIN cash_movements orig ON orig.store_id = c.store_id AND orig.id = c.reverses_movement_id
              WHERE c.store_id = $1 AND c.movement_kind <> 'transfer'
                AND c.transfer_group_id IS NULL
                AND c.occurred_at >= (b.start_date::timestamp AT TIME ZONE b.timezone)
                AND c.occurred_at < ((b.end_date + 1)::timestamp AT TIME ZONE b.timezone)${cashWhClause}
+           ), shift_stats AS (
+             SELECT COUNT(*)::int AS closed_shift_count,
+                    COALESCE(SUM(s.variance_vnd), 0)::text AS shift_variance_vnd
+             FROM cash_register_sessions s CROSS JOIN bounds b
+             WHERE s.store_id = $1 AND s.status = 'closed'
+               AND s.closed_at >= (b.start_date::timestamp AT TIME ZONE b.timezone)
+               AND s.closed_at < ((b.end_date + 1)::timestamp AT TIME ZONE b.timezone)
            )
            SELECT o.completed_orders, o.voided_orders,
                   r.returned_orders, r.returned_vnd,
-                  c.cash_inflow_vnd, c.cash_outflow_vnd
-           FROM order_stats o, return_stats r, cash_stats c`,
+                  c.cash_inflow_vnd, c.cash_only_inflow_vnd,
+                  c.cash_outflow_vnd, c.cash_only_outflow_vnd, c.bank_outflow_vnd,
+                  sh.closed_shift_count, sh.shift_variance_vnd
+           FROM order_stats o, return_stats r, cash_stats c, shift_stats sh`,
           orderParams
         ),
         () => client.query(
@@ -357,7 +372,12 @@ function registerAnalyticsRoutes(app, { pool }) {
         returned_orders: 0,
         returned_vnd: '0',
         cash_inflow_vnd: '0',
+        cash_only_inflow_vnd: '0',
         cash_outflow_vnd: '0',
+        cash_only_outflow_vnd: '0',
+        bank_outflow_vnd: '0',
+        closed_shift_count: 0,
+        shift_variance_vnd: '0',
       };
       const netCashflowVnd = (BigInt(eodRow.cash_inflow_vnd || '0') - BigInt(eodRow.cash_outflow_vnd || '0')).toString();
 
@@ -388,8 +408,14 @@ function registerAnalyticsRoutes(app, { pool }) {
           returnedOrders: Number(eodRow.returned_orders),
           returnedVnd: eodRow.returned_vnd,
           cashInflowVnd: eodRow.cash_inflow_vnd,
+          cashOnlyInflowVnd: eodRow.cash_only_inflow_vnd ?? eodRow.cash_inflow_vnd,
           cashOutflowVnd: eodRow.cash_outflow_vnd,
+          cashOnlyOutflowVnd: eodRow.cash_only_outflow_vnd ?? eodRow.cash_outflow_vnd,
+          bankOutflowVnd: eodRow.bank_outflow_vnd ?? '0',
+          totalOutflowVnd: eodRow.cash_outflow_vnd,
           netCashflowVnd,
+          closedShiftCount: Number(eodRow.closed_shift_count || 0),
+          shiftVarianceVnd: eodRow.shift_variance_vnd || '0',
         },
         expenseBreakdown: expenseBreakdown.rows.map((item) => ({ category: item.category, amountVnd: item.amount_vnd })),
         days: daily.rows.map((item) => ({ date: item.day, salesVnd: item.sales_vnd, orderCount: Number(item.order_count) })),
