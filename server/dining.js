@@ -6,6 +6,7 @@ const {getMenu,saveMenu,snapshotMenu,picks,billProducts,publicLine}=require('./d
 const {remedyStates,previewRemedy,applyRemedy,listRemedies}=require('./dining-remedy');
 const {listWaste,recordWaste}=require('./dining-waste');
 const {recipeProduct,saveRecipe,collectRecipe}=require('./dining-recipes');
+const {registerDiningExtraRoutes}=require('./dining-extra');
 const roles=new Set(['owner','manager','cashier']);
 const manager=new Set(['owner','manager']);
 const ROOT='/api/stores/:storeId/dining';
@@ -110,10 +111,10 @@ function registerDiningRoutes(app,{pool,env}){
   add('POST','/waste',(c,s,u,req,m)=>recordWaste(c,s,u,m,req));
   add('GET','',async(c,s)=>{
     const tables=await c.query("SELECT id,area,label,capacity FROM dining_tables WHERE store_id=$1 ORDER BY area,label",[s]);
-    const services=await c.query(`SELECT ds.id,ds.table_id,ds.service_kind,ds.counter_label,ds.party_size,ds.state,ds.opened_at,ds.order_id,o.order_number,ds.version,ds.merged_into_id
+    const services=await c.query(`SELECT ds.id,ds.table_id,ds.service_kind,ds.counter_label,ds.queue_number,ds.service_fee_vnd::text,ds.packaging_fee_vnd::text,ds.qr_token,ds.party_size,ds.state,ds.opened_at,ds.order_id,o.order_number,ds.version,ds.merged_into_id
       FROM dining_services ds LEFT JOIN orders o ON o.store_id=ds.store_id AND o.id=ds.order_id
       WHERE ds.store_id=$1 AND (ds.state='open' OR ds.closed_at>now()-interval '24 hours') ORDER BY ds.opened_at DESC`,[s]);
-    const lines=await c.query(`SELECT l.id,l.service_id,l.product_id,l.item_name,l.quantity,l.unit_vnd::text,l.station,l.note,l.seat_label,l.state,l.cancel_reason,l.paid_quantity,l.refunded_quantity,l.original_service_id,l.recipe_version,l.menu_snapshot,l.remake_count, jsonb_array_length(l.recipe_snapshot)>0 AS has_recipe
+    const lines=await c.query(`SELECT l.id,l.service_id,l.product_id,l.item_name,l.quantity,l.unit_vnd::text,l.station,l.note,l.seat_label,l.allergy_note,l.course_name,l.weight_grams,l.state,l.cancel_reason,l.paid_quantity,l.refunded_quantity,l.original_service_id,l.recipe_version,l.menu_snapshot,l.remake_count, jsonb_array_length(l.recipe_snapshot)>0 AS has_recipe
       FROM dining_service_lines l JOIN dining_services a ON a.store_id=l.store_id AND a.id=l.service_id
       WHERE a.store_id=$1 AND a.state='open' ORDER BY l.created_at,l.id`,[s]);
     const settlements=await c.query(`SELECT x.id,x.service_id,x.order_id,x.settled_at,o.order_number,o.total_vnd::text,o.status
@@ -175,7 +176,8 @@ function registerDiningRoutes(app,{pool,env}){
     const b=req.body||{};
     if(b.serviceKind==='takeaway'){
       const counterLabel=txt(b.counterLabel||'Mang đi',1,40,'Nhãn mang đi'), party=count(b.partySize??1,100,'Số khách');
-      const q=await c.query("INSERT INTO dining_services(store_id,table_id,service_kind,counter_label,party_size) VALUES($1,NULL,'takeaway',$2,$3) RETURNING id,table_id,service_kind,counter_label,party_size,state",[s,counterLabel,party]);
+      const nextQ=(await c.query("SELECT COALESCE(MAX(queue_number),0)+1 AS q FROM dining_services WHERE store_id=$1 AND opened_at>=date_trunc('day',now())",[s])).rows[0].q;
+      const q=await c.query("INSERT INTO dining_services(store_id,table_id,service_kind,counter_label,queue_number,party_size) VALUES($1,NULL,'takeaway',$2,$3,$4) RETURNING id,table_id,service_kind,counter_label,queue_number,party_size,state",[s,counterLabel,nextQ,party]);
       await audit(c,s,u,'opened_takeaway','dining_service',q.rows[0].id,counterLabel);
       return {code:201,data:{service:q.rows[0]}};
     }
@@ -261,6 +263,14 @@ function registerDiningRoutes(app,{pool,env}){
     const sid=id(req.params.id), b=req.body||{}, product=id(b.productId), submission=id(b.submissionId);
     const selection=picks(b.menuSelection);
     const qty=count(b.quantity,999,'Số lượng'),note=txt(b.note,0,240,'Ghi chú'),seatLabel=txt(b.seatLabel||'',0,30,'Ghế'),station=b.station;
+    const allergyNote=txt(b.allergyNote||'',0,160,'Ghi chú dị ứng');
+    const courseName=['starter','main','dessert','drink'].includes(b.courseName)?b.courseName:'main';
+    let weightGrams=null;
+    if(b.weightGrams!==undefined&&b.weightGrams!==null&&String(b.weightGrams).trim()!==''){
+      const ws=String(b.weightGrams).trim();
+      if(!/^[1-9]\d{0,5}$/.test(ws)||Number(ws)>500000)bad('Trọng lượng (gram) không hợp lệ.');
+      weightGrams=Number(ws);
+    }
     if(!['bar','kitchen'].includes(station))bad('Trạm chế biến không hợp lệ.');
     await lockService(c,s,sid);
     const existing=await c.query('SELECT id,service_id,product_id,quantity,station,note,menu_snapshot FROM dining_service_lines WHERE store_id=$1 AND submission_id=$2',[s,submission]);
@@ -293,10 +303,11 @@ function registerDiningRoutes(app,{pool,env}){
     }
     if(new Set([...prices.keys(),base.id,...snapshot.addOns.map(x=>x.productId)]).size>100)
       bad('Tối đa 100 SKU tính tiền trong một phiên.');
+    const effectivePrice=weightGrams?((BigInt(price)*BigInt(weightGrams)+500n)/1000n).toString():price;
     const q=await c.query(`INSERT INTO dining_service_lines
-      (store_id,service_id,product_id,submission_id,item_name,quantity,unit_vnd,station,note,seat_label,recipe_snapshot,recipe_version,menu_snapshot)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13::jsonb) ON CONFLICT DO NOTHING RETURNING id`,
-      [s,sid,base.id,submission,base.name,qty,price,station,note,seatLabel,JSON.stringify(base.dining_recipe),base.dining_recipe_version,JSON.stringify(snapshot)]);
+      (store_id,service_id,product_id,submission_id,item_name,quantity,unit_vnd,station,note,seat_label,allergy_note,course_name,weight_grams,recipe_snapshot,recipe_version,menu_snapshot)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16::jsonb) ON CONFLICT DO NOTHING RETURNING id`,
+      [s,sid,base.id,submission,base.name,qty,effectivePrice,station,note,seatLabel,allergyNote,courseName,weightGrams,JSON.stringify(base.dining_recipe),base.dining_recipe_version,JSON.stringify(snapshot)]);
     if(!q.rowCount)conflict('dining_submission_conflict','Mã lưu món đã được sử dụng.');
     await bump(c,s,sid);
     return {code:201,data:{line:q.rows[0]}};
@@ -380,5 +391,6 @@ function registerDiningRoutes(app,{pool,env}){
     await audit(c,s,u,'line_'+b.state,'dining_line',lid);
     return {data:{state:b.state}};
   });
+  registerDiningExtraRoutes(app,{pool,add,lockService,bump,audit});
 }
 module.exports={registerDiningRoutes,readDiningAllocation,checkDiningSale,closeDiningSale};

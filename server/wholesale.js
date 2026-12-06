@@ -6,10 +6,11 @@ const {canAccessWarehouse}=require('./warehouse-access');
 const {getPosMaxDiscountPct}=require('./rbac');
 const {getPolicy,savePolicy,resolvePricing}=require('./wholesale-pricing');
 const {createAdvance,applyAdvance,refundAdvance,returnWholesaleDelivery}=require('./wholesale-advances');
+const {registerWholesaleB2bRoutes}=require('./wholesale-b2b');
 const roles=new Set(['owner','manager']);
 const ROOT='/api/stores/:storeId/wholesale';
 const qCols='id,customer_id,warehouse_id,reference,valid_until::text,payment_terms_days,submission_id,issued_at,state,note,previous_quote_id';
-const oCols='id,quote_id,state,due_date::text,created_at,cancel_reason';
+const oCols='id,quote_id,state,picking_status,billing_basis,dropship_supplier_id,price_override_approved_by,contract_id,sales_route,due_date::text,created_at,cancel_reason';
 const pCols='id,name,status,inventory_tracked,serial_tracked,sale_price_vnd::text,cost_vnd::text,wholesale_pricing,wholesale_pricing_version';
 function err(s,c,m){throw new ApiError(s,c,m);}
 function invalid(m){err(400,'validation_error',m);}
@@ -94,8 +95,8 @@ async function releaseWholesaleReservation(c,s,warehouse,items){
 }
 async function closeWholesaleDelivery(c,s,u,ctx,items,saleId){
   const o=ctx.order;
-  const d=await c.query('INSERT INTO wholesale_deliveries(store_id,wholesale_order_id,sale_order_id,reference) VALUES($1,$2,$3,$4) RETURNING id',
-    [s,o.id,saleId,ctx.reference]);
+  const d=await c.query('INSERT INTO wholesale_deliveries(store_id,wholesale_order_id,sale_order_id,reference,warehouse_id) VALUES($1,$2,$3,$4,$5) RETURNING id',
+    [s,o.id,saleId,ctx.reference,ctx.order?.warehouse_id||null]);
   for(const i of items)await c.query('INSERT INTO wholesale_delivery_lines(store_id,delivery_id,product_id,quantity) VALUES($1,$2,$3,$4)',[s,d.rows[0].id,i.productId,i.quantityMilli/1000]);
   await c.query('UPDATE wholesale_orders SET state=$3 WHERE store_id=$1 AND id=$2',[s,o.id,ctx.done?'delivered':'partial']);
   await audit(c,s,u,'delivery_confirmed','wholesale_delivery',d.rows[0].id,ctx.reference);
@@ -117,7 +118,7 @@ function registerWholesaleRoutes(app,{pool,env}){
     const offset=req.query?.offset===undefined?0:number(req.query.offset,0,1000000,'Vị trí trang');
     const today=await nowDate(c,m.timezone);
     const r=await c.query(`SELECT q.id,q.reference,q.valid_until::text,q.payment_terms_days,q.issued_at,q.state,q.customer_id,q.warehouse_id,q.note,
-     cust.name AS customer_name,w.name AS warehouse_name,o.id AS order_id,o.state AS order_state,o.due_date::text,o.cancel_reason,
+     cust.name AS customer_name,w.name AS warehouse_name,o.id AS order_id,o.state AS order_state,o.picking_status,o.billing_basis,o.contract_id,o.sales_route,o.due_date::text,o.cancel_reason,
      previous.reference AS previous_reference
      FROM wholesale_quotes q JOIN customers cust ON cust.store_id=q.store_id AND cust.id=q.customer_id
      JOIN warehouses w ON w.store_id=q.store_id AND w.id=q.warehouse_id
@@ -293,7 +294,11 @@ function registerWholesaleRoutes(app,{pool,env}){
     const today=await nowDate(c,m.timezone);
     const reqDue=req.body?.dueDate?date(req.body.dueDate):null;
     const dueDate=reqDue||(q.payment_terms_days>0?new Date(Date.parse(today+'T00:00:00Z')+q.payment_terms_days*86400000).toISOString().slice(0,10):null);
-    const o=await c.query(`INSERT INTO wholesale_orders(store_id,quote_id,due_date) VALUES($1,$2,$3) RETURNING ${oCols}`,[s,qid,dueDate]);
+    const billingBasis=req.body?.billingBasis==='ordered'?'ordered':'delivered';
+    const dropshipSupplierId=req.body?.dropshipSupplierId?id(req.body.dropshipSupplierId):null;
+    const contractId=req.body?.contractId?id(req.body.contractId):null;
+    const salesRoute=req.body?.salesRoute?text(req.body.salesRoute,0,60,'Tuyến bán'):'';
+    const o=await c.query(`INSERT INTO wholesale_orders(store_id,quote_id,due_date,billing_basis,dropship_supplier_id,contract_id,sales_route) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING ${oCols}`,[s,qid,dueDate,billingBasis,dropshipSupplierId,contractId,salesRoute]);
     await c.query("UPDATE wholesale_quotes SET state='converted' WHERE store_id=$1 AND id=$2",[s,qid]);
     await audit(c,s,u,'order_reserved','wholesale_order',o.rows[0].id,q.reference);
     return {status:201,data:{order:o.rows[0]}};
@@ -315,5 +320,6 @@ function registerWholesaleRoutes(app,{pool,env}){
   add('POST','/advances/:id/apply',(c,s,u,req)=>applyAdvance(c,s,u,req.params.id,req.body));
   add('POST','/advances/:id/refund',(c,s,u,req)=>refundAdvance(c,s,u,req.params.id,req.body));
   add('POST','/orders/:id/return',(c,s,u,req,m)=>returnWholesaleDelivery(c,s,u,m,req.params.id,req.body));
+  registerWholesaleB2bRoutes(app,{add,id,text,number,date,audit,err,conflict});
 }
 module.exports={registerWholesaleRoutes,readShipment,prepareWholesaleSale,closeWholesaleDelivery,releaseWholesaleReservation};

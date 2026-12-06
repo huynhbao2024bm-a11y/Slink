@@ -6,11 +6,12 @@ const {lockLodging}=require('./lodging-night-close');
 const {buildRatePlan,configureRates,confirmRates,priceOf}=require('./lodging-rates');
 const {queueRoom,activeJob}=require('./lodging-housekeeping');
 const {moveReplay}=require('./lodging-room-history');
+const {registerLodgingExtraRoutes}=require('./lodging-extra');
 const DAY = 86400000;
 const roles = new Set(['owner', 'manager']);
 const ROOT = '/api/stores/:storeId/lodging';
-const bookingCols = 'id,room_id,requested_room_type,stay_mode,planned_hours,group_code,payer_name,guest_name,guest_count,arrival::text,departure::text,nightly_vnd::text,status,reason,version,checked_in_day::text,checked_out_day::text,nightly_prices';
-const roomCols = 'id,room_code,room_type,capacity,nightly_vnd::text,hourly_base_vnd::text,hourly_extra_vnd::text,hourly_base_hours,condition,version';
+const bookingCols = 'id,room_id,requested_room_type,stay_mode,planned_hours,group_code,payer_name,guest_name,guest_count,arrival::text,departure::text,nightly_vnd::text,status,reason,version,checked_in_day::text,checked_out_day::text,nightly_prices,deposit_vnd::text,card_auth_vnd::text,card_auth_ref,rate_plan_code,channel_source,commission_bps,checkout_debt_vnd::text,hold_expires_at';
+const roomCols = 'id,room_code,room_type,capacity,nightly_vnd::text,hourly_base_vnd::text,hourly_extra_vnd::text,hourly_base_hours,condition,assigned_housekeeper,version';
 
 function fail(status, code, message) { throw new ApiError(status, code, message); }
 function invalid(message) { fail(400,'validation_error',message); }
@@ -157,6 +158,11 @@ function registerLodgingRoutes(app,{pool,env}) {
     const requestedType=!rid?text(b.roomType,80,'Loại phòng'):null;
     const groupCode=b.groupCode!==undefined?text(b.groupCode,40,'Mã đoàn',0):'';
     const payerName=b.payerName!==undefined?text(b.payerName,120,'Người thanh toán',0):'';
+    const channelSource=text(b.channelSource||'direct',40,'Nguồn đặt');
+    const commissionBps=num(b.commissionBps??0,0,10000,'Hoa hồng OTA (bps)');
+    const ratePlanCode=b.ratePlanCode!==undefined?text(b.ratePlanCode,40,'Mã gói giá',0):'';
+    const holdExpiresAt=b.holdExpiresAt?text(b.holdExpiresAt,40,'Hạn giữ chỗ'):null;
+    if(holdExpiresAt&&Number.isNaN(Date.parse(holdExpiresAt))) invalid('Hạn giữ chỗ không hợp lệ.');
     const submission=id(b.submissionId), arrival=date(b.arrival), departure=date(b.departure);
     const dates=stayMode==='hourly'&&arrival===departure?[]:nights(arrival,departure,stayMode==='hourly'?2:90);
     const guest=text(b.guestName,120,'Tên khách'), count=num(b.guestCount,1,50,'Số khách');
@@ -193,9 +199,9 @@ function registerLodgingRoutes(app,{pool,env}) {
       }
       nightlyVnd=poolRooms[0].nightly_vnd;
     }
-    const q=await c.query(`INSERT INTO lodging_reservations(store_id,room_id,requested_room_type,stay_mode,planned_hours,group_code,payer_name,submission_id,guest_name,guest_count,arrival,departure,nightly_vnd,nightly_prices)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb) ON CONFLICT(store_id,submission_id) DO NOTHING RETURNING ${bookingCols}`,
-      [s,rid,requestedType,stayMode,plannedHours,groupCode,payerName,submission,guest,count,arrival,departure,nightlyVnd,JSON.stringify(nightlyPrices)]);
+    const q=await c.query(`INSERT INTO lodging_reservations(store_id,room_id,requested_room_type,stay_mode,planned_hours,group_code,payer_name,channel_source,commission_bps,rate_plan_code,hold_expires_at,submission_id,guest_name,guest_count,arrival,departure,nightly_vnd,nightly_prices)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::timestamptz,$12,$13,$14,$15,$16,$17,$18::jsonb) ON CONFLICT(store_id,submission_id) DO NOTHING RETURNING ${bookingCols}`,
+      [s,rid,requestedType,stayMode,plannedHours,groupCode,payerName,channelSource,commissionBps,ratePlanCode,holdExpiresAt,submission,guest,count,arrival,departure,nightlyVnd,JSON.stringify(nightlyPrices)]);
     if(!q.rowCount) {
       const again=await c.query(`SELECT ${bookingCols} FROM lodging_reservations WHERE store_id=$1 AND submission_id=$2`,[s,submission]);
       if(!again.rowCount) conflict('submission_conflict','Không thể đối chiếu yêu cầu; hãy tải lại.');
@@ -365,5 +371,6 @@ function registerLodgingRoutes(app,{pool,env}) {
     await audit(c,s,u,'lodging.'+next,'lodging_reservation',bookingId); // Reasons stay in the authorized lodging record.
     return {data:{reservation:updated.rows[0]}};
   });
+  registerLodgingExtraRoutes(app,{add,lockRoom,audit,today,nights});
 }
 module.exports={registerLodgingRoutes};

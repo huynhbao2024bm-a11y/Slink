@@ -326,17 +326,22 @@
         ${served.map(x=>`<label>${e(x.item_name)}${menuText(x)?' · '+e(menuText(x)):''} (còn ${e(x.quantity-x.paid_quantity)} phần)<input type='number' name='portion.${e(x.id)}' data-unit='${e(unitPrice(x))}' min='0' max='${e(x.quantity-x.paid_quantity)}' step='1' value='0' required></label>`).join('')}
         <p data-dining-split-total>Tổng phần chọn: 0 ₫</p>`+tenderFields(0)+btn('Thu phần món đã chọn',true))}</details>`:'';
       const equalSplit=subtotal>0n?`<details><summary>Chia đều tiền bàn</summary><div class='lodging-form'><label>Số người chia<input type='number' min='2' max='50' value='2' data-equal-split-ways data-total='${e(subtotal)}'></label><p data-equal-split-output>${e('2 người: '+money(subtotal/2n)+(subtotal%2n?' (lẻ '+money(subtotal%2n)+')':''))}</p></div></details>`:'';
-      return `<article class='lodging-room'>${title}<p>${e(a.party_size)} khách · Đang phục vụ</p>${move}${merge}
+      const extraTools=`<details><summary>Tạm tính · Phụ thu · In bar · QR</summary>
+        ${form('fees',a.id,`<label>Phụ thu phục vụ/phòng (₫)<input name='serviceFeeVnd' type='number' min='0' value='${e(a.service_fee_vnd||0)}'></label><label>Phí bao bì/cốc (₫)<input name='packagingFeeVnd' type='number' min='0' value='${e(a.packaging_fee_vnd||0)}'></label>`+btn('Lưu phụ thu'))}
+        <div class='lodging-form'>${form('proforma',a.id,btn('Xem phiếu tạm tính'))}${form('reprint-bar',a.id,btn('In lại phiếu bar'))}${form('qr-token',a.id,btn('Tạo link QR gọi món'))}</div>
+        ${a.qr_token?`<p class='muted'>QR khách: <code>/api/public/dining-qr/${e(a.qr_token)}</code></p>`:''}
+      </details>`;
+      return `<article class='lodging-room'>${title}<p>${e(a.party_size)} khách · Đang phục vụ${a.queue_number?' · Số thứ tự #'+e(a.queue_number):''}</p>${move}${merge}
       ${form('search',a.id,`<label>Tìm món đã có trong danh mục<input name='query' value='${e(s.query||'')}' maxlength='80'></label>`+btn('Tìm món'))}
-      ${options?form('line-add',a.id,`<label>Món<select name='productId' required><option value=''>Chọn món</option>${options}</select></label><div data-menu-picks></div><label>Số phần<input type='number' name='quantity' value='1' required min='1' max='999'></label><label>Trạm<select name='station'><option value='kitchen'>Bếp</option><option value='bar'>Bar</option></select></label><label>Ghế / vị trí (tùy chọn)<input name='seatLabel' maxlength='40'></label><label>Ghi chú (tùy chọn)<input name='note' maxlength='240'></label>`+btn('Thêm món',true)):(s.queried?"<p>Không tìm thấy món phù hợp.</p>":"")}
-      <ul>${lines.map(x=>`<li><strong>${e(x.item_name)} × ${x.quantity}</strong> · ${e(stations[x.station])} · ${e(status[x.state])}${x.seat_label?' · Ghế '+e(x.seat_label):''}${x.remake_count?' · Làm lại lần '+e(x.remake_count):''}${x.has_recipe?' · Định lượng v'+e(x.recipe_version):''}${menuText(x)?' · '+e(menuText(x)):''}${x.note?' · '+e(x.note):''}${x.cancel_reason?' · '+e(x.cancel_reason):''}${x.paid_quantity?' · Đã thu '+e(x.paid_quantity)+'/'+e(x.quantity):''}${x.refunded_quantity?' · Đã hoàn '+e(x.refunded_quantity):''}
+      ${options?form('line-add',a.id,`<label>Món<select name='productId' required><option value=''>Chọn món</option>${options}</select></label><div data-menu-picks></div><label>Số phần<input type='number' name='quantity' value='1' required min='1' max='999'></label><label>Trạm<select name='station'><option value='kitchen'>Bếp</option><option value='bar'>Bar</option></select></label><label>Đợt món<select name='courseName'><option value='main'>Món chính</option><option value='starter'>Khai vị</option><option value='dessert'>Tráng miệng</option><option value='drink'>Đồ uống</option></select></label><label>Ghế / vị trí (tùy chọn)<input name='seatLabel' maxlength='40'></label><label>Dị ứng / lưu ý (tùy chọn)<input name='allergyNote' maxlength='160'></label><label>Trọng lượng gram (nếu bán theo cân)<input name='weightGrams' type='number' min='1' max='500000'></label><label>Ghi chú (tùy chọn)<input name='note' maxlength='240'></label>`+btn('Thêm món',true)):(s.queried?"<p>Không tìm thấy món phù hợp.</p>":"")}
+      <ul>${lines.map(x=>`<li><strong>${e(x.item_name)} × ${x.quantity}</strong> · ${e(stations[x.station])} · ${e(status[x.state])}${x.course_name&&x.course_name!=='main'?' · '+e(x.course_name):''}${x.seat_label?' · Ghế '+e(x.seat_label):''}${x.allergy_note?' · Dị ứng: '+e(x.allergy_note):''}${x.weight_grams?' · '+e(x.weight_grams)+'g':''}${x.remake_count?' · Làm lại lần '+e(x.remake_count):''}${x.has_recipe?' · Định lượng v'+e(x.recipe_version):''}${menuText(x)?' · '+e(menuText(x)):''}${x.note?' · '+e(x.note):''}${x.cancel_reason?' · '+e(x.cancel_reason):''}${x.paid_quantity?' · Đã thu '+e(x.paid_quantity)+'/'+e(x.quantity):''}${x.refunded_quantity?' · Đã hoàn '+e(x.refunded_quantity):''}
         ${lineControls(x,a.id)}</li>`).join('')}</ul>
       ${sell.some(x=>x.state==='draft')?form('send',a.id,btn('Gửi món mới',true)):''}
       ${!sell.some(x=>x.state!=='draft')?form('cancel',a.id,btn('Hủy phiên bàn')):''}
       <p><strong>Còn phải thu: ${e(money(subtotal))}</strong></p>
       ${ready?form('pay',a.id,`<input type='hidden' name='version' value='${e(a.version)}'>`+tenderFields(subtotal)+btn('Thu tiền và đóng bàn',true)):
         (!pending.length&&bills.length?form('close-paid',a.id,`<input type='hidden' name='version' value='${e(a.version)}'>`+btn('Đóng bàn không thu thêm',true)):'<p>Phục vụ xong món để đóng bàn.</p>')}
-      ${equalSplit}${split}
+      ${equalSplit}${split}${extraTools}
       </article>`;
     };
     const cards=d.tables.map(t=>{
@@ -357,7 +362,12 @@
       return renderServiceCard(a,title,move,merge);
     }).join('');
     const takeawayOpen=d.services.filter(v=>v.state==='open'&&v.service_kind==='takeaway');
-    const takeawayBox=`<section class='panel lodging-box'><h2>Mang đi / Quầy</h2>${form('open-takeaway','',"<label>Tên quầy / khách<input name='counterLabel' required maxlength='60' value='Mang đi'></label><label>Số khách<input name='partySize' type='number' min='1' max='20' value='1' required></label>"+btn('Mở đơn mang đi',true))}<div class='lodging-rooms'>${takeawayOpen.map(a=>renderServiceCard(a,`<h3>Mang đi · ${e(a.counter_label||'Quầy')}</h3>`,'','')).join('')}</div></section>`;
+    const takeawayBox=`<section class='panel lodging-box'><h2>Mang đi / Quầy</h2>${form('open-takeaway','',"<label>Tên quầy / khách<input name='counterLabel' required maxlength='60' value='Mang đi'></label><label>Số khách<input name='partySize' type='number' min='1' max='20' value='1' required></label>"+btn('Mở đơn mang đi',true))}<div class='lodging-rooms'>${takeawayOpen.map(a=>renderServiceCard(a,`<h3>Mang đi${a.queue_number?' #'+e(a.queue_number):''} · ${e(a.counter_label||'Quầy')}</h3>`,'','')).join('')}</div></section>`;
+    const resPanel=`<section class='panel lodging-box'><details><summary>Đặt bàn theo giờ · Danh sách chờ · Cọc bàn</summary>
+      ${form('res-create','',`<label>Tên khách<input name='customerName' required maxlength='80'></label><label>SĐT<input name='customerPhone' maxlength='30'></label><label>Số khách<input name='partySize' type='number' min='1' max='100' value='2' required></label><label>Bàn dự kiến<select name='tableId'><option value=''>Chờ / chưa chọn bàn</option>${d.tables.map(t=>`<option value='${e(t.id)}'>${e(t.area)} · ${e(t.label)}</option>`).join('')}</select></label><label>Cọc (₫)<input name='depositVnd' type='number' min='0' value='0'></label>`+btn('Tạo lịch đặt bàn',true))}
+      ${form('res-load','',btn('Tải danh sách đặt bàn'))}
+      ${s.resData?`<ul>${(s.resData.reservations||[]).map(r=>`<li><strong>${e(r.customer_name)}</strong> (${e(r.party_size)} khách) · ${e(r.status)}${r.deposit_vnd&&r.deposit_vnd!=='0'?' · Cọc '+e(money(r.deposit_vnd)):''}</li>`).join('')}</ul>`:''}
+    </details></section>`;
     const queues=Object.keys(stations).map(k=>`<section class='lodging-room'><h3>${e(stations[k])}</h3><ul>${
       d.lines.filter(l=>l.station===k&&['sent','preparing','ready'].includes(l.state)).map(x=>{
         const svc=d.services.find(v=>v.id===x.service_id);
@@ -374,7 +384,7 @@
       return `<li><strong>${e(place)} · ${e(v.order_number)}</strong> · ${e(money(v.total_vnd))} · ${text}${v.status==='voided'?' · Đơn đã hủy':''}</li>`;
     }).join('')+d.services.filter(v=>v.state==='closed'&&!settled.has(v.id)).map(v=>`<li>${e(tableView.get(v.table_id)?.label||v.counter_label||'Mang đi')} · ${e(v.order_number)}</li>`).join('');
     const remedyHistory=(d.remedies||[]).map(x=>`<li><strong>${x.action==='remake'?'Làm lại':'Hủy'} · ${e(x.itemName)} × ${e(x.quantity)}</strong> · ${e(x.reason)} · ${x.wasteId?'Phiếu hao hụt '+e(x.wasteId.slice(0,8)):'Không ghi hao hụt'} · ${e(S.fn.humanDate(x.occurredAt,true))}</li>`).join('');
-    return head+`<p role='status'>${e(s.error)}</p>${form('reload','',btn('Làm mới bàn và trạm'))}${areas}${takeawayBox}${renderRecipes(s)}${renderMenus(s)}${renderWaste(s)}
+    return head+`<p role='status'>${e(s.error)}</p>${form('reload','',btn('Làm mới bàn và trạm'))}${areas}${resPanel}${takeawayBox}${renderRecipes(s)}${renderMenus(s)}${renderWaste(s)}
       <section class='panel lodging-box'><h2>Bàn theo khu vực</h2><div class='lodging-rooms'>${cards||'<p>Chưa có bàn. Quản lý có thể thêm bàn.</p>'}</div></section>
       <section class='panel lodging-box'><h2>Hàng đợi chế biến</h2><div class='lodging-rooms'>${queues}</div></section>
       ${remedyHistory?`<section class='panel lodging-box'><h2>Xử lý món gần đây</h2><ul>${remedyHistory}</ul></section>`:''}
@@ -514,12 +524,29 @@
         if(state()===s&&S.state.page==='dining'){s.product=(v.products||[]).filter(x=>!x.serial_tracked);s.query=d.query;s.queried=true;S.fn.render();}
         return;
       }
+      if(k==='proforma'){
+        const p=await S.fn.apiRequest(base(s)+'/dining/services/'+sid+'/proforma');
+        S.fn.toast('Phiếu tạm tính',p.proforma.place+' · '+money(p.proforma.totalVnd),'info');
+        return;
+      }
+      if(k==='res-load'){
+        s.resData=await S.fn.apiRequest(base(s)+'/dining/reservations');
+        S.fn.render();return;
+      }
+      if(k==='res-create'){
+        await S.fn.apiRequest(base(s)+'/dining/reservations',{method:'POST',body:{customerName:d.customerName,customerPhone:d.customerPhone,partySize:Number(d.partySize),tableId:d.tableId||undefined,depositVnd:d.depositVnd||'0'}});
+        s.resData=await S.fn.apiRequest(base(s)+'/dining/reservations');
+        S.fn.toast('Đã tạo lịch đặt bàn',d.customerName,'success');S.fn.render();return;
+      }
       let url=base(s)+'/dining';
       let headers;
       if(k==='table')url+='/tables';
       else if(k==='open')url+='/services';
       else if(k==='open-takeaway'){url+='/services';d.serviceKind='takeaway';d.partySize=Number(d.partySize||1);}
       else if(k==='refund-paid'){url+='/services/'+sid+'/lines/'+f.dataset.line+'/refund-paid';d.quantity=Number(d.quantity);}
+      else if(k==='fees'){url+='/services/'+sid+'/fees';}
+      else if(k==='reprint-bar'){url+='/services/'+sid+'/reprint-ticket';d.station='bar';}
+      else if(k==='qr-token'){url+='/services/'+sid+'/qr-token';}
       else if(k==='line-add'){
         if(f.dataset.menuVersion===undefined)throw Error('Chờ tải tùy chọn của món.');
         for(const group of f.querySelectorAll('[data-order-group]')){

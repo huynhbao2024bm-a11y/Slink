@@ -38,7 +38,8 @@
   }
   function shipment(q){
     if(!['reserved','partial'].includes(q.order_state))return '';
-    return `<details open><summary>Xác nhận giao hàng</summary>${fm('ship',q.order_id,`<label>Mã phiếu giao<input name='reference' required maxlength='40' placeholder='PG-001'></label>
+    const pickForm=fm('picking',q.order_id,`<label>Trạng thái soạn<select name='pickingStatus'><option value='picking'>Đang soạn</option><option value='packed'>Đã đóng gói</option><option value='handed_over'>Đã bàn giao</option></select></label>`+btn('Lưu soạn hàng'));
+    return `${pickForm}<details open><summary>Xác nhận giao hàng</summary>${fm('ship',q.order_id,`<label>Mã phiếu giao<input name='reference' required maxlength='40' placeholder='PG-001'></label>
       ${q.lines.filter(l=>l.quantity>l.delivered).map(l=>`<label>Giao ${e(l.product_name)} (còn ${e(l.quantity-l.delivered)})<input type='number' name='deliver.${e(l.product_id)}' min='0' max='${e(l.quantity-l.delivered)}' value='0' step='1' required></label>`).join('')}`+btn('Ghi nhận đã giao và tạo khoản phải thu',true))}
       </details><details><summary>Hủy phần còn lại</summary>${fm('cancel',q.order_id,"<label>Lý do<input required name='reason' maxlength='240'></label>"+btn('Giải phóng tồn chưa giao'))}</details>`;
   }
@@ -140,7 +141,11 @@
           ${fm('export',q.id,btn('Tải thông tin báo giá'))}${approval(q,d.today)}${shipment(q)}${deliveries(q)}</article>`;
        }).join(''):'<p>Chưa có báo giá.</p>'}
        ${d.offset>0?fm('page',Math.max(0,d.offset-25),btn('Trang trước')):''}
-       ${d.nextOffset===null?'':fm('page',d.nextOffset,btn('Trang sau'))}</section>`;
+       ${d.nextOffset===null?'':fm('page',d.nextOffset,btn('Trang sau'))}</section>
+       <section class='panel lodging-box'><details><summary>B2B mở rộng (Hợp đồng khung · Điểm nhận · Thưởng &amp; Công nợ đại lý)</summary>
+         <div class='lodging-form'>${fm('b2b-load','',btn('Tải hợp đồng & báo cáo đại lý'))}</div>
+         ${s.b2b?`<p>Hợp đồng khung: ${e((s.b2b.contracts||[]).length)} · Báo cáo đại lý: ${e((s.b2b.agencies||[]).length)} đối tác.</p>`:''}
+       </details></section>`;
   };
   function showError(f,err){
     if(!f.isConnected)return;
@@ -240,6 +245,11 @@
         S.fn.render();S.dom.root.querySelector("form[data-ws='quote'] [name='reference']")?.focus();return;
       }
       if(k==='export')return download(s.data.quotes.find(q=>q.id===key));
+      if(k==='b2b-load'){
+        const [ct,rep]=await Promise.all([S.fn.apiRequest(base(s)+'/wholesale/contracts'),S.fn.apiRequest(base(s)+'/wholesale/reports')]);
+        s.b2b={contracts:ct.contracts||[],agencies:rep.agencies||[]};
+        return S.fn.render();
+      }
       let url=base(s)+'/wholesale',body=d,headers;
       if(k==='quote'){
         url+='/quotes';body={customerId:d.customerId,warehouseId:d.warehouseId,reference:d.reference,validUntil:d.validUntil,paymentTermsDays:d.paymentTermsDays||'0',note:d.note,
@@ -263,7 +273,8 @@
         if(!items.length)throw Error('Nhập số lượng trả cho ít nhất một mặt hàng.');
         url+='/orders/'+orderId+'/return';
         body={deliveryId,reason:d.reason,refundMethod:d.refundMethod,items};body.submissionId=token(body);
-      }else if(k==='convert'||k==='quote-cancel'){url+='/quotes/'+key+(k==='convert'?'/convert':'/cancel');}
+      }else if(k==='picking'){url+='/orders/'+key+'/picking-status';}
+      else if(k==='convert'||k==='quote-cancel'){url+='/quotes/'+key+(k==='convert'?'/convert':'/cancel');}
       else if(k==='cancel')url+='/orders/'+key+'/cancel-remainder';
       else if(k==='ship'){
         const q=s.data.quotes.find(x=>x.order_id===key);

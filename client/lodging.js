@@ -207,10 +207,15 @@
         controls.push(stateForm(b,'cancelled'));
         if(d.today>b.arrival) controls.push(stateForm(b,'no_show'));
       }
+      if(['reserved','in_house'].includes(b.status)){
+        controls.push(`<form data-lodging='deposit' data-record='${e(b.id)}' class='lodging-form'><input name='amountVnd' type='number' min='1' required placeholder='Cọc (₫)'><select name='method'><option value='cash'>Tiền mặt</option><option value='bank_transfer'>Chuyển khoản</option></select><button type='submit' class='btn btn-secondary'>Thu cọc</button></form>`);
+        controls.push(`<form data-lodging='guest-add' data-record='${e(b.id)}' class='lodging-form'><input name='fullName' required maxlength='100' placeholder='Khách đi cùng'><input name='idNumber' maxlength='40' placeholder='CCCD/Hộ chiếu'><button type='submit' class='btn btn-secondary'>Thêm khách</button></form>`);
+      }
       if(b.status==='in_house'){
         if(b.checked_in_day){
           controls.push(extendForm(b,d.today));
           if(b.departure>d.today)controls.push(moveForm(b,d.rooms.filter(x=>x.id!==b.room_id&&x.condition==='clean'&&x.capacity>=b.guest_count&&!occupied.has(x.id))));
+          controls.push(`<form data-lodging='checkout-debt' data-record='${e(b.id)}' class='lodging-form'><input name='reason' required maxlength='240' value='Trả phòng ghi nợ công ty'><button type='submit' class='btn btn-secondary'>Trả phòng ghi nợ</button></form>`);
         }
         else controls.push(stateForm(b,'departed'));
       }
@@ -269,7 +274,22 @@
       ${S.fn.renderLodgingFolioTools(d)}
       <section class='panel lodging-box'><h2>Khách và đặt chỗ</h2>
         ${rows ? `<div class='lodging-scroll'><table class='data-table'><thead><tr><th>Phòng</th><th>Khách</th><th>Kỳ ở</th><th>Giá đã giữ</th><th>Trạng thái</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p>Chưa có kỳ ở trong khoảng này.</p>'}
-      </section>`;
+      </section>
+      <section class='panel lodging-box'><details><summary>Quản lý mở rộng (Công suất/ADR · Đoàn · Bảo trì · Lưu trú CA)</summary>
+        <div class='lodging-form'>
+          <form data-lodging='kpi-load'><button class='btn btn-secondary' type='submit'>Xem KPI &amp; OTA</button></form>
+          <form data-lodging='residence-load'><button class='btn btn-secondary' type='submit'>Xuất danh sách lưu trú</button></form>
+          <form data-lodging='expire-holds'><button class='btn btn-secondary' type='submit'>Nhả giữ chỗ quá hạn</button></form>
+        </div>
+        ${s.kpi?`<p>Công suất: ${e((s.kpi.occupancyBps/100).toFixed(1))}% (${e(s.kpi.occupiedRooms)}/${e(s.kpi.roomsTotal)}) · ADR: ${e(price(s.kpi.adrVnd))} · RevPAR: ${e(price(s.kpi.revParVnd))}</p>`:''}
+        ${s.residence?`<p>Khách đang lưu trú khai báo: ${e(s.residence.length)} dòng hồ sơ.</p>`:''}
+        <form data-lodging='ticket-create' class='lodging-form'>
+          <label>Loại phiếu<select name='ticketKind'><option value='maintenance'>Bảo trì phòng</option><option value='lost_found'>Thất lạc đồ</option></select></label>
+          <label>Tiêu đề<input name='title' required maxlength='120'></label>
+          <label>Phòng<select name='roomId'><option value=''>Chung</option>${d.rooms.map(x=>`<option value='${e(x.id)}'>${e(x.room_code)}</option>`).join('')}</select></label>
+          <button class='btn btn-primary' type='submit'>Tạo phiếu</button>
+        </form>
+      </details></section>`;
   };
   function note(form, message) {
     let p=form.querySelector('[role=alert]');
@@ -308,7 +328,15 @@
       finally{delete form.dataset.pending;if(submitter)submitter.disabled=false;}
       return;
     }
-    const suffix={room:'/rooms',condition:'/rooms/'+encodeURIComponent(form.dataset.record)+'/condition',booking:'/reservations','assign-room':'/reservations/'+encodeURIComponent(form.dataset.record)+'/assign-room','booking-edit':'/reservations/'+encodeURIComponent(form.dataset.record)+'/edit','booking-extend':'/reservations/'+encodeURIComponent(form.dataset.record)+'/extend','room-move':'/reservations/'+encodeURIComponent(form.dataset.record)+'/move-room','reservation-status':'/reservations/'+encodeURIComponent(form.dataset.record)+'/status'}[kind];
+    if(kind==='kpi-load'){
+      try{s.kpi=await S.fn.apiRequest(path('/kpi',s.store));S.fn.render();}catch(err){note(form,err.message);}
+      return;
+    }
+    if(kind==='residence-load'){
+      try{const r=await S.fn.apiRequest(path('/residence-report',s.store));s.residence=r.entries||[];S.fn.render();}catch(err){note(form,err.message);}
+      return;
+    }
+    const suffix={room:'/rooms',condition:'/rooms/'+encodeURIComponent(form.dataset.record)+'/condition',booking:'/reservations','assign-room':'/reservations/'+encodeURIComponent(form.dataset.record)+'/assign-room','booking-edit':'/reservations/'+encodeURIComponent(form.dataset.record)+'/edit','booking-extend':'/reservations/'+encodeURIComponent(form.dataset.record)+'/extend','room-move':'/reservations/'+encodeURIComponent(form.dataset.record)+'/move-room','reservation-status':'/reservations/'+encodeURIComponent(form.dataset.record)+'/status',deposit:'/reservations/'+encodeURIComponent(form.dataset.record)+'/deposit','guest-add':'/reservations/'+encodeURIComponent(form.dataset.record)+'/guests','checkout-debt':'/reservations/'+encodeURIComponent(form.dataset.record)+'/checkout-debt','expire-holds':'/reservations/expire-holds','ticket-create':'/tickets'}[kind];
     if(!suffix)return;
     form.dataset.pending='yes'; const button=event.submitter||form.querySelector('button[type=submit]'); if(button)button.disabled=true;
     if(kind==='booking'||kind==='room-move'){
