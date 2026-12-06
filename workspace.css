@@ -5882,3 +5882,18 @@ body.pos-fullscreen .view {
   .topbar .icon-button, .topbar .topbar-avatar { min-width: 44px; min-height: 44px; flex-shrink: 0; }
   .topbar .topbar-font-controls { flex-shrink: 0; }
 }
+
+/* Lodging operations: only the calendar and reservation list scroll horizontally. */
+.lodging-box { margin-block: 1rem; padding: 1rem; }
+.lodging-form, .lodging-actions { display: flex; flex-wrap: wrap; gap: .65rem; align-items: end; }
+.lodging-form label, .lodging-room label, .lodging-actions label { display: grid; gap: .25rem; }
+.lodging-scroll { max-width: 100%; overflow-x: auto; }
+.lodging-scroll table { min-width: 36rem; }
+.lodging-scroll th,.lodging-scroll td { white-space: nowrap; }
+.lodging-rooms { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 12rem),1fr)); gap: .75rem; }
+.lodging-room { display: grid; gap: .5rem; border: 1px solid var(--line, #cbd5e1); border-radius: .5rem; padding: .65rem; }
+[data-lodging] input:not([type=hidden]),[data-lodging] select { padding: .4rem .55rem; max-width: 100%; }
+[data-lodging] [role=alert], #lodging-global-message:not(:empty) { color: #a71a21; white-space: normal; }
+[data-ws] input:not([type=hidden]), [data-ws] select { padding:.4rem .55rem; max-width:100%; }
+[data-ws] fieldset { min-width:0; display:flex; flex-wrap:wrap; gap:.5rem; border:1px solid var(--border,#cbd5e1); border-radius:.45rem; padding:.6rem; }
+[data-ws] [role=alert] { color:#a71a21; }

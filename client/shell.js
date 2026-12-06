@@ -18,6 +18,9 @@
     { id: 'staff', label: 'Nhân viên', icon: 'users' },
     { id: 'audit', label: 'Nhật ký', icon: 'clock' },
     { id: 'settings', label: 'Cài đặt', icon: 'settings' },
+    { id: 'lodging', label: 'Lưu trú', icon: 'home' },
+    { id: 'dining', label: 'Phục vụ bàn', icon: 'cart' },
+    { id: 'wholesale', label: 'Bán sỉ / đại lý', icon: 'receipt' },
     { id: 'channels', label: 'Kênh bán', icon: 'shop' },
     { id: 'workspace', label: 'Quản lý', icon: 'layers' },
     { id: 'affiliate', label: 'Link của tôi', icon: 'tag' },
@@ -26,10 +29,10 @@
   S.state.sidebarGroups = [
     { title: '', routes: ['dashboard'] },
     { title: 'Hàng hóa', routes: ['products', 'inventory', 'inventory-count', 'inventory-transfer'] },
-    { title: 'Giao dịch', routes: ['orders', 'inventory-receive', 'promotions'] },
+    { title: 'Giao dịch', routes: ['orders', 'inventory-receive', 'promotions', 'dining', 'wholesale'] },
     { title: 'Đối tác', routes: ['customers', 'suppliers'] },
     { title: 'Tài chính & Báo cáo', routes: ['finance', 'reports'] },
-    { title: 'Hệ thống', routes: ['staff', 'audit', 'settings'] },
+    { title: 'Hệ thống', routes: ['staff', 'audit', 'settings', 'lodging'] },
   ];
 
   S.state.iconPaths = {
@@ -241,10 +244,10 @@
   ];
 
   S.state.businessProfileNavigation = {
-    retail: ['dashboard', 'pos', 'products', 'orders', 'inventory', 'inventory-count', 'inventory-transfer', 'inventory-receive', 'promotions', 'customers', 'suppliers', 'finance', 'reports', 'staff', 'audit', 'settings'],
+    retail: ['dashboard', 'pos', 'products', 'orders', 'inventory', 'inventory-count', 'inventory-transfer', 'inventory-receive', 'promotions', 'customers', 'suppliers', 'finance', 'reports', 'staff', 'audit', 'settings', 'lodging'],
     online: ['dashboard', 'pos', 'products', 'orders', 'inventory', 'customers', 'suppliers', 'finance', 'reports', 'settings'],
     warehouse: ['dashboard', 'inventory', 'inventory-count', 'inventory-transfer', 'inventory-receive', 'products', 'orders', 'pos', 'suppliers', 'finance', 'reports', 'settings'],
-    large_business: ['dashboard', 'pos', 'products', 'orders', 'inventory', 'inventory-count', 'inventory-transfer', 'inventory-receive', 'promotions', 'customers', 'suppliers', 'finance', 'reports', 'staff', 'audit', 'settings'],
+    large_business: ['dashboard', 'pos', 'products', 'orders', 'inventory', 'inventory-count', 'inventory-transfer', 'inventory-receive', 'promotions', 'customers', 'suppliers', 'finance', 'reports', 'staff', 'audit', 'settings', 'lodging'],
     unsure: ['dashboard', 'pos', 'products', 'orders', 'inventory', 'customers', 'finance', 'reports', 'settings'],
   };
 
@@ -258,6 +261,7 @@
 
 
   S.fn.isProfileRouteEnabled = function isProfileRouteEnabled(routeId) {
+    if(routeId==='lodging'&&S.state.store.workspaceWorkflow?.lodging)return true;
     const profileRoutes = S.state.businessProfileNavigation[S.state.store.businessProfile] || S.state.businessProfileNavigation.unsure;
     return profileRoutes.includes(routeId) || ['finance', 'settings'].includes(routeId);
   }
@@ -1043,6 +1047,7 @@
     S.state.dashboardState = { data: null, loading: false, error: '', fallback: false, loadedAt: 0 };
     if (window.SlinkSyncBus) window.SlinkSyncBus.setContext({ storeId: activeStore.id, userId: session.user.id });
     S.state.store.businessProfile = activeStore.business_profile || '';
+    S.fn.applyWorkflowProfile(activeStore);
     S.state.store.onboardingCompletedAt = activeStore.onboarding_completed_at || null;
     S.state.taskFocusRoute = S.fn.readTaskFocusRoute();
     S.fn.updatePendingCompatibilityWarning(S.state.store.id);
@@ -1412,7 +1417,7 @@
       inventory: 'Kho hàng', suppliers: 'Nhà cung cấp', orders: 'Đơn hàng',
       customers: 'Khách hàng', promotions: 'Khuyến mãi', finance: 'Thu chi',
       reports: 'Báo cáo', staff: 'Nhân viên', audit: 'Nhật ký hoạt động',
-      channels: 'Kênh bán', settings: 'Cài đặt', affiliate: 'Cộng tác viên',
+      channels: 'Kênh bán', settings: 'Cài đặt', lodging: 'Lưu trú', dining: 'Phục vụ bàn', wholesale: 'Bán sỉ / đại lý', affiliate: 'Cộng tác viên',
     };
     document.title = `${pageTitles[S.state.page] || 'Slink'} — Slink`;
     const previousDrawer = S.dom.root.querySelector('#drawer-cart');
@@ -1431,7 +1436,7 @@
     const editing = S.dom.root.dataset.page === S.state.page && S.dom.root.contains(active) && active.matches('input[id],textarea[id]') ? { id: active.id, page: S.state.page, start: active.selectionStart, end: active.selectionEnd } : null;
     S.dom.root.dataset.page = S.state.page;
     S.fn.renderShell();
-    const renderers = { workspace: S.fn.renderWorkspace, affiliate: S.fn.renderAffiliate, dashboard: S.fn.renderDashboard, products: S.fn.renderProducts, pos: S.fn.renderPOS, orders: S.fn.renderOrders, promotions: S.fn.renderPromotions, customers: S.fn.renderCustomers, suppliers: S.fn.renderSuppliers, inventory: S.fn.renderInventory, finance: S.fn.renderFinance, reports: S.fn.renderReports, settings: S.fn.renderSettings, channels: S.fn.renderChannelMappings, staff: S.fn.renderStaff, audit: S.fn.renderAudit };
+    const renderers = { workspace: S.fn.renderWorkspace, affiliate: S.fn.renderAffiliate, dashboard: S.fn.renderDashboard, products: S.fn.renderProducts, pos: S.fn.renderPOS, orders: S.fn.renderOrders, promotions: S.fn.renderPromotions, customers: S.fn.renderCustomers, suppliers: S.fn.renderSuppliers, inventory: S.fn.renderInventory, finance: S.fn.renderFinance, reports: S.fn.renderReports, settings: S.fn.renderSettings, lodging: S.fn.renderLodging, dining: S.fn.renderDining, wholesale: S.fn.renderWholesale, channels: S.fn.renderChannelMappings, staff: S.fn.renderStaff, audit: S.fn.renderAudit };
     const pageHtml = renderers[S.state.page] ? renderers[S.state.page]() : `<section class='panel locked-page'><div class='empty-icon'>${S.fn.icon('clock', 23)}</div><h2>Đang hoàn thiện</h2><p>Mục này hiện chưa khả dụng.</p><button class='btn btn-primary' data-route='products'>Mở danh mục sản phẩm</button></section>`;
     S.dom.root.innerHTML = pageHtml;
     S.fn.enhanceWorkspace();
@@ -1480,9 +1485,9 @@
   S.fn.openMoreDrawer = function openMoreDrawer() {
     const groups = [
       { title: 'Hàng hóa & Kho', routes: ['products', 'inventory', 'inventory-count', 'inventory-transfer', 'inventory-receive'] },
-      { title: 'Bán hàng & Đối tác', routes: ['pos', 'promotions', 'customers', 'suppliers'] },
+      { title: 'Bán hàng & Đối tác', routes: ['pos', 'promotions', 'customers', 'suppliers', 'dining', 'wholesale'] },
       { title: 'Tài chính & Báo cáo', routes: ['finance', 'reports'] },
-      { title: 'Hệ thống', routes: ['staff', 'audit', 'settings'] },
+      { title: 'Hệ thống', routes: ['staff', 'audit', 'settings', 'lodging'] },
     ];
     const sections = groups.map(function (group) {
       const items = group.routes.filter(S.fn.canAccessRoute).map(function (id) {
@@ -1504,12 +1509,12 @@
 
   S.fn.renderWorkspace = function renderWorkspace() {
     if (S.state.store.role === 'affiliate' || (!S.fn.hasPerm('viewReports') && !S.fn.hasPerm('manageInventory') && !S.fn.hasPerm('recordCashbook') && !S.fn.hasPerm('manageSettings') && !S.fn.hasPerm('viewAudit'))) {
-      return S.fn.pageHeading('Tài khoản', '', '') + S.fn.renderWorkspaceLinks([{ title: '', routes: ['settings'] }]);
+      return S.fn.pageHeading('Tài khoản', '', '') + S.fn.renderWorkspaceLinks([{ title: '', routes: ['settings','lodging'] }]);
     }
     const groups = [
       { title: 'Hàng hóa & Kho', routes: ['products', 'inventory', 'inventory-count', 'inventory-transfer', 'inventory-receive'] },
       { title: 'Bán hàng & Đối tác', routes: ['dashboard', 'orders', 'promotions', 'customers', 'suppliers'] },
-      { title: 'Tài chính & Hệ thống', routes: ['finance', 'reports', 'staff', 'channels', 'audit', 'settings'] },
+      { title: 'Tài chính & Hệ thống', routes: ['finance', 'reports', 'staff', 'channels', 'audit', 'settings', 'lodging'] },
     ];
     return S.fn.pageHeading('Tất cả chức năng', '', '') + S.fn.renderWorkspaceLinks(groups);
   }
@@ -1632,7 +1637,7 @@
       inventory: 'Kho hàng', suppliers: 'Nhà cung cấp', orders: 'Đơn hàng',
       customers: 'Khách hàng', promotions: 'Khuyến mãi', finance: 'Thu chi',
       reports: 'Báo cáo', staff: 'Nhân viên', audit: 'Nhật ký hoạt động',
-      channels: 'Kênh bán', settings: 'Cài đặt', affiliate: 'Cộng tác viên',
+      channels: 'Kênh bán', settings: 'Cài đặt', lodging: 'Lưu trú', dining: 'Phục vụ bàn', wholesale: 'Bán sỉ / đại lý', affiliate: 'Cộng tác viên',
     };
     document.title = `${pageTitles[S.state.page] || 'Slink'} — Slink`;
     window.scrollTo({ top: 0, behavior: 'instant' });
@@ -1656,6 +1661,9 @@
     else if (S.state.page === 'reports') S.fn.loadAnalytics();
     else if (S.state.page === 'settings') { if (S.state.store.id) { S.fn.loadStoreProfile(); S.fn.loadIntegrationStatus(true); S.fn.loadSupportTickets?.(); } S.fn.loadAccountSecurity(); }
     else if (S.state.page === 'affiliate') S.fn.loadAffiliateLinks(0);
+    else if (S.state.page === 'wholesale') S.fn.loadWholesale();
+    else if (S.state.page === 'dining') S.fn.loadDining();
+    else if (S.state.page === 'lodging') S.fn.loadLodging();
     else if (S.state.page === 'staff') S.fn.loadStaffPage();
     else if (S.state.page === 'channels') { S.fn.loadChannelCatalog(); if (S.state.channelState.view === 'orders') S.fn.loadChannelOrders(0); }
     else if (S.state.page === 'audit') S.fn.loadAuditEvents(null, 0);

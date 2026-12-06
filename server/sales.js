@@ -17,6 +17,10 @@ const {
   settleCustomerPriorDebtFifo,
 } = require('./hr-crm');
 
+const {validateRecipeSale,postRecipeUsage,stockMilli}=require('./dining-recipes');
+const { readDiningAllocation, checkDiningSale, closeDiningSale } = require('./dining');
+const { readShipment, prepareWholesaleSale, closeWholesaleDelivery, releaseWholesaleReservation } = require('./wholesale');
+
 const MAX_BIGINT = 9223372036854775807n;
 const SELL_ROLES = new Set(['owner', 'manager', 'cashier']);
 const METHODS = new Set(['cash', 'bank_transfer', 'bank_qr', 'card', 'other']);
@@ -189,6 +193,19 @@ function registerSalesRoutes(app, { pool, env }) {
     const sale = normalizeSale(request.body);
     const offline = normalizeOffline(request.body?.offline);
     const prices = expectedPrices(request.body?.items, offline);
+    const rawDining=request.body?.diningServiceId;
+    if(rawDining !== undefined && (typeof rawDining!=='string' || !UUID_PATTERN.test(rawDining))) throw new ApiError(400,'validation_error','Mã phiên bàn không hợp lệ.');
+    const diningId=typeof rawDining==='string'?rawDining.toLowerCase():null;
+    const diningAllocation=readDiningAllocation(request.body?.diningAllocation,diningId);
+    if(diningId && (offline || sale.customerId || sale.customerInline || sale.discountVnd>0n || sale.items.some(i=>i.lineDiscountVnd>0n) ||
+        sale.appliedPromotionCode || sale.redeemPoints || sale.pointsToRedeem || sale.settlePriorDebt || sale.prebillEventId))
+      throw new ApiError(400,'dining_unsupported_payment','Chốt bàn này chỉ hỗ trợ thu đủ, chưa kết hợp công nợ, điểm hoặc khuyến mại.');
+    const shipment = readShipment(request.body?.wholesaleShipment);
+    if (shipment && (diningId || offline || !sale.customerId || !sale.warehouseId || sale.customerInline ||
+        sale.sellerId || sale.prebillEventId || sale.tenders.length || sale.discountVnd > 0n ||
+        sale.items.some((i) => i.lineDiscountVnd > 0n) || sale.appliedPromotionCode || sale.redeemPoints ||
+        sale.pointsToRedeem || sale.settlePriorDebt)) throw new ApiError(400, 'wholesale_invalid_checkout',
+          'Giao lô theo báo giá đã duyệt không nhận tiền tại bước giao; thu nợ trên chứng từ sau khi đã giao.');
     const canonicalSale = {
       items: sale.items.map((line) => {
         const entry = { productId: line.productId, quantityMilli: line.quantityMilli };
@@ -203,6 +220,9 @@ function registerSalesRoutes(app, { pool, env }) {
       customerId: sale.customerId,
       note: sale.note,
     };
+    if (diningId) canonicalSale.diningServiceId = diningId;
+    if (diningAllocation) canonicalSale.diningAllocation = diningAllocation;
+    if (shipment) canonicalSale.wholesaleShipment = shipment;
     if (sale.appliedPromotionCode) canonicalSale.promotionCode = sale.appliedPromotionCode;
     if (sale.warehouseId) canonicalSale.warehouseId = sale.warehouseId;
     if (sale.customerInline) canonicalSale.customerInline = sale.customerInline;
@@ -224,6 +244,7 @@ function registerSalesRoutes(app, { pool, env }) {
     if (sale.tenders.length > 1) canonicalSale.tenders = sale.tenders;
     const canonicalHash = requestHash(canonicalSale);
     const result = await withStore(pool, auth.userId, storeId, async (client, membership) => {
+      if (shipment && !['owner','manager'].includes(membership.role)) throw new ApiError(403,'forbidden','Chỉ quản lý được giao đơn sỉ.');
       if (!SELL_ROLES.has(membership.role)) throw new ApiError(403, 'forbidden', 'Tài khoản này không có quyền tạo đơn hàng.');
       const reservedKey = await client.query(
         `INSERT INTO idempotency_records (store_id, actor_user_id, idempotency_key, request_hash)
@@ -246,6 +267,8 @@ function registerSalesRoutes(app, { pool, env }) {
         return { status: record.response_status, body: record.response_body, replayed: true };
       }
 
+      const diningQuote=diningId?await checkDiningSale(client,storeId,diningId,sale,diningAllocation):null;
+      const wholesale = shipment ? await prepareWholesaleSale(client, storeId, membership, shipment, sale) : null;
       await beginOffline(client, offline);
       if (offline) {
         await client.query(`SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, [storeId, idempotencyKey]);
@@ -317,39 +340,47 @@ function registerSalesRoutes(app, { pool, env }) {
       const warehouseId = warehouseResult.rows[0].id;
 
       const productIds = sale.items.map((line) => line.productId).sort();
+      const lockedProductIds=[...new Set([...productIds,...(diningQuote?.ingredients.keys()||[])])].sort();
       const productResult = await client.query(
         `SELECT id, sku, name, unit, sale_price_vnd::text AS sale_price_vnd,
-                cost_vnd::text AS cost_vnd, inventory_tracked, serial_tracked, batch_tracked, warranty_months, status
+                cost_vnd::text AS cost_vnd, inventory_tracked, serial_tracked, batch_tracked, warranty_months, status, dining_recipe, dining_menu
          FROM products WHERE store_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR UPDATE`,
-        [storeId, productIds]
+        [storeId, lockedProductIds]
       );
-      const productMap = new Map(productResult.rows.map((product) => [product.id, product]));
-      if (offline && (sale.items.some((item) => item.serialCodes?.length) || productResult.rows.some((product) => product.serial_tracked))) {
+      const soldProducts=productResult.rows.filter(p=>productIds.includes(p.id));
+      const productMap = new Map(soldProducts.map((product) => [product.id, product]));
+      if (offline && (sale.items.some((item) => item.serialCodes?.length) || soldProducts.some((product) => product.serial_tracked))) {
         throw new ApiError(400, 'offline_serial_requires_network', 'Hàng quản lý theo từng mã riêng cần kết nối mạng để khóa mã, không lưu đơn ngoại tuyến.');
       }
-      if (offline && productResult.rows.some(product => prices[product.id] !== product.sale_price_vnd)) {
+      if (offline && soldProducts.some(product => prices[product.id] !== product.sale_price_vnd)) {
         throw new ApiError(409, 'offline_price_changed', 'Giá trên máy chủ đã đổi. Đơn trên thiết bị vẫn được giữ để kiểm tra, chưa tự đổi số tiền đã thu.');
       }
-      if (productMap.size !== productIds.length || productResult.rows.some((product) => product.status !== 'active')) {
+      if (productMap.size !== productIds.length || soldProducts.some((product) => product.status !== 'active')) {
         throw new ApiError(409, 'product_unavailable', 'Có sản phẩm đã ngừng bán hoặc không còn trong cửa hàng. Hãy tải lại giỏ hàng.');
       }
 
-      for (const productId of productIds) {
-        const product = productMap.get(productId);
-        if (!product.inventory_tracked) continue;
+      validateRecipeSale(soldProducts,new Map(productResult.rows.map(p=>[p.id,p])),diningQuote);
+      if (wholesale) {
+        if (soldProducts.some((p) => !p.inventory_tracked || p.serial_tracked))
+          throw new ApiError(409, 'wholesale_product_unavailable', 'Hàng không còn đủ điều kiện xuất bán sỉ.');
+        await releaseWholesaleReservation(client, storeId, warehouseId, sale.items);
+      }
+      const recipeUsage=diningQuote?.ingredients||new Map();
+      const stockNeeds=new Map([...recipeUsage].map(([id,x])=>[id,x.milli]));
+      for(const line of sale.items){
+        if(productMap.get(line.productId).inventory_tracked)
+          stockNeeds.set(line.productId,(stockNeeds.get(line.productId)||0n)+BigInt(line.quantityMilli));
+      }
+      for(const productId of [...stockNeeds.keys()].sort()) {
         const balance = await client.query(
           `SELECT on_hand::text AS on_hand, reserved::text AS reserved
            FROM inventory_balances WHERE store_id = $1 AND product_id = $2 AND warehouse_id = $3
-           FOR UPDATE`,
-          [storeId, productId, warehouseId]
-        );
-        if (!balance.rowCount) throw new ApiError(409, 'inventory_unavailable', 'Chưa có số dư tồn kho cho một sản phẩm. Hãy cập nhật danh mục.');
-        const line = sale.items.find((item) => item.productId === productId);
-        const requested = BigInt(line.quantityMilli);
-        const onHandMilli = BigInt(Math.round(Number(balance.rows[0].on_hand) * 1000));
-        const reservedMilli = BigInt(Math.round(Number(balance.rows[0].reserved) * 1000));
-        if (requested > onHandMilli - reservedMilli) {
-          throw new ApiError(409, 'insufficient_stock', `${product.name} không đủ tồn kho để hoàn tất đơn.`);
+           FOR UPDATE`,[storeId,productId,warehouseId]);
+        if(!balance.rowCount)throw new ApiError(409,'inventory_unavailable','Chưa có số dư tồn kho tại kho bán. Hãy cập nhật danh mục.');
+        const {on_hand,reserved}=balance.rows[0];
+        if(stockNeeds.get(productId)>stockMilli(on_hand)-stockMilli(reserved)){
+          const product=productResult.rows.find(p=>p.id===productId);
+          throw new ApiError(409,'insufficient_stock',product.name+' không đủ tồn kho để hoàn tất đơn.');
         }
       }
 
@@ -405,7 +436,7 @@ function registerSalesRoutes(app, { pool, env }) {
 
       const lines = sale.items.map((line) => {
         const product = productMap.get(line.productId);
-        const price = BigInt(product.sale_price_vnd);
+        const price = BigInt(wholesale ? wholesale.remaining.get(line.productId).unit_vnd : product.sale_price_vnd);
         const cost = BigInt(product.cost_vnd);
         const grossVnd = (price * BigInt(line.quantityMilli) + 500n) / 1000n;
         if (line.lineDiscountVnd > grossVnd) {
@@ -419,6 +450,8 @@ function registerSalesRoutes(app, { pool, env }) {
       const lineDiscountTotalVnd = lines.reduce((sum, line) => sum + line.lineDiscountVnd, 0n);
       const manualDiscountTotalVnd = lineDiscountTotalVnd + sale.discountVnd;
       const totalCostVnd = lines.reduce((sum, line) => sum + line.lineCostVnd, 0n);
+      if (wholesale && membership.role !== 'owner' && lines.some((l) => l.price < l.cost))
+        throw new ApiError(403, 'wholesale_below_cost', 'Giá đã báo thấp hơn giá vốn hiện tại; chỉ chủ cửa hàng có thể xác nhận giao.');
       const appliedPromotion = sale.appliedPromotionCode
         ? await calculatePromotion(client, {
           storeId, code: sale.appliedPromotionCode, customerId: effectiveCustomerId, subtotalVnd: subtotal, lock: true,
@@ -570,6 +603,7 @@ function registerSalesRoutes(app, { pool, env }) {
         ? Number((paid + creditUsed) / loyaltyEarnUnitVnd)
         : 0;
 
+      if (diningId && (diningQuote.subtotal!==total || paid!==total || lines.some(l=>diningQuote.prices.get(l.product.id)!==l.price))) throw new ApiError(409,'dining_total_mismatch','Giá món đã thay đổi hoặc chưa thu đủ. Phiên bàn vẫn mở, không lưu đơn.');
       const sequenceResult = await client.query(
         `UPDATE store_sequences SET next_order_number = next_order_number + 1
          WHERE store_id = $1 RETURNING next_order_number - 1 AS order_number`,
@@ -663,6 +697,8 @@ function registerSalesRoutes(app, { pool, env }) {
           }
         }
       }
+
+      await postRecipeUsage(client,{storeId,warehouseId,ingredients:recipeUsage,orderId:order.id,orderNumber,userId:auth.userId});
 
       for (const tender of appliedTenders) {
         if (tender.amountVnd <= 0n) continue;
@@ -872,6 +908,8 @@ function registerSalesRoutes(app, { pool, env }) {
           }),
         },
       };
+      if (diningId) body.diningSettlement=await closeDiningSale(client,storeId,auth.userId,diningId,order.id,diningQuote);
+      if (wholesale) body.wholesaleDelivery = await closeWholesaleDelivery(client,storeId,auth.userId,wholesale,sale.items,order.id);
       await recordOffline(client, { storeId, userId: auth.userId, key: idempotencyKey, kind: 'sale', entityId: order.id, metadata: offline });
       await client.query(
         `UPDATE idempotency_records SET response_status = 201, response_body = $4::jsonb, completed_at = now()

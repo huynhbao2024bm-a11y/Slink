@@ -1960,6 +1960,9 @@
     if (route === 'workspace') return Boolean(S.state.authSession);
     if (route === 'affiliate') return S.state.store.role === 'affiliate';
     if (S.state.store.role === 'affiliate') return ['affiliate', 'settings'].includes(route);
+    if (route === 'wholesale') return S.state.store.workspaceWorkflow?.model === 'wholesale' && ['owner','manager'].includes(S.state.store.role);
+    if (route === 'dining') return S.state.store.workspaceWorkflow?.dining === true && ['owner','manager','cashier'].includes(S.state.store.role) && S.fn.hasPerm('posSell');
+    if (route === 'lodging') return S.state.store.workspaceWorkflow?.lodging === true && ['owner','manager','cashier','stockkeeper'].includes(S.state.store.role);
     if (route === 'staff') return S.state.store.role === 'owner';
     if (route === 'settings') return true;
     if (route === 'pos') return S.fn.hasPerm('posSell');

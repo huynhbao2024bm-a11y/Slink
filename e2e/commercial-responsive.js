@@ -46,6 +46,7 @@ async function bootTempApp({ aiClient = null } = {}) {
   await app.listen({ port, host: '127.0.0.1' });
   return {
     origin,
+    pool: runtime.pool,
     async close() {
       await app.close();
       await fs.rm(dataDir, { recursive: true, force: true }).catch(() => {});

@@ -44,6 +44,12 @@ const { registerChannelMappingRoutes } = require('./channel-mappings');
 const { registerChannelOrderRoutes } = require('./channel-orders');
 const { registerIntegrationRoutes } = require('./integrations');
 const { registerHrCrmRoutes } = require('./hr-crm');
+const { registerWorkflowProfileRoutes } = require('./workflow-profile');
+const { registerWholesaleRoutes } = require('./wholesale');
+const { registerDiningRoutes } = require('./dining');
+const { registerHousekeepingRoutes } = require('./lodging-housekeeping');
+const { registerLodgingFolioRoutes } = require('./lodging-folio');
+const { registerLodgingRoutes } = require('./lodging');
 const { registerBatchRoutes } = require('./batches');
 const { registerShiftRoutes } = require('./shifts');
 const { registerPrivacyRoutes } = require('./platform-privacy');
@@ -114,6 +120,11 @@ const ASSETS = new Map([
   ['/client/reports.js', 'client/reports.js'],
   ['/client/staff.js', 'client/staff.js'],
   ['/client/settings.js', 'client/settings.js'],
+  ['/client/lodging.js', 'client/lodging.js'],
+  ['/client/lodging-folio.js', 'client/lodging-folio.js'],
+  ['/client/dining.js', 'client/dining.js'],
+  ['/client/wholesale.js', 'client/wholesale.js'],
+  ['/client/workflow-profile.js', 'client/workflow-profile.js'],
   ['/client/actions.js', 'client/actions.js'],
   ['/register-sw.js', 'register-sw.js'],
   ['/guides.js', 'guides.js'],
@@ -630,6 +641,12 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
     registerIntegrationRoutes(app, { pool, env });
     registerHrCrmRoutes(app, { pool, env });
     registerBatchRoutes(app, { pool, env });
+    registerLodgingRoutes(app, { pool, env });
+    registerLodgingFolioRoutes(app, { pool, env });
+    registerHousekeepingRoutes(app, { pool, env });
+    registerDiningRoutes(app, { pool, env });
+    registerWorkflowProfileRoutes(app, { pool, env });
+    registerWholesaleRoutes(app, { pool, env });
     registerShiftRoutes(app, { pool, env });
   }
 
