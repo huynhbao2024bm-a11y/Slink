@@ -305,10 +305,11 @@ function registerChannelOrderRoutes(app, { pool, env }) {
     const { storeId } = request.params;
     if (!UUID_PATTERN.test(storeId)) throw new ApiError(400, 'validation_error', 'Cửa hàng không hợp lệ.');
     const profileId = request.body?.channelProfileId;
-    const warehouseId = request.body?.warehouseId;
-    if (typeof profileId !== 'string' || !UUID_PATTERN.test(profileId) || typeof warehouseId !== 'string' || !UUID_PATTERN.test(warehouseId)) {
+    const warehouseIdRaw = request.body?.warehouseId;
+    if (typeof profileId !== 'string' || !UUID_PATTERN.test(profileId) || typeof warehouseIdRaw !== 'string' || !UUID_PATTERN.test(warehouseIdRaw)) {
       throw new ApiError(400, 'validation_error', 'Hãy chọn gian hàng và kho giao đúng.');
     }
+    const warehouseId = warehouseIdRaw.toLowerCase();
     const externalOrderRef = text(request.body?.externalOrderRef, 'Mã đơn trên kênh', 120);
     const externalOrderRefNormalized = externalOrderRef.normalize('NFKC').toLocaleLowerCase('en-US');
     const paymentStatus = request.body?.paymentStatusSnapshot ?? 'unknown';

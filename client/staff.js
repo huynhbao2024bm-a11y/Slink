@@ -40,14 +40,15 @@
 
   S.fn.loadStaffPayroll = async function loadStaffPayroll(monthOverride) {
     if (!S.state.authSession || !S.state.store.id || S.state.store.role !== 'owner') return;
+    const storeId = S.state.store.id;
     if (monthOverride) S.state.payrollState.periodMonth = monthOverride;
     const reqNum = ++S.state.payrollState.requestNumber;
     S.state.payrollState.loading = true;
     S.state.payrollState.error = '';
     if (S.state.page === 'staff') S.fn.render();
     try {
-      const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/payroll?month=${encodeURIComponent(S.state.payrollState.periodMonth)}`);
-      if (reqNum !== S.state.payrollState.requestNumber) return;
+      const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(storeId)}/payroll?month=${encodeURIComponent(S.state.payrollState.periodMonth)}`);
+      if (reqNum !== S.state.payrollState.requestNumber || S.state.store.id !== storeId) return;
       S.state.payrollState.periodMonth = res.periodMonth || S.state.payrollState.periodMonth;
       S.state.payrollState.rows = Array.isArray(res.staffPayroll) ? res.staffPayroll : (Array.isArray(res.rows) ? res.rows : []);
       S.state.payrollState.totalEstimatedPayableVnd = res.totalEstimatedPayableVnd || '0';
@@ -63,13 +64,14 @@
 
   S.fn.loadLossPreventionRadar = async function loadLossPreventionRadar() {
     if (!S.state.authSession || !S.state.store.id || S.state.store.role !== 'owner') return;
+    const storeId = S.state.store.id;
     const reqNum = ++S.state.radarState.requestNumber;
     S.state.radarState.loading = true;
     S.state.radarState.error = '';
     if (S.state.page === 'staff') S.fn.render();
     try {
-      const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/loss-prevention-radar`);
-      if (reqNum !== S.state.radarState.requestNumber) return;
+      const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(storeId)}/loss-prevention-radar`);
+      if (reqNum !== S.state.radarState.requestNumber || S.state.store.id !== storeId) return;
       S.state.radarState.prebillAlerts = Array.isArray(res.prebillAlerts) ? res.prebillAlerts : [];
       S.state.radarState.refundAlerts = Array.isArray(res.refundAlerts) ? res.refundAlerts : [];
       S.state.radarState.shortageAlerts = Array.isArray(res.shortageAlerts) ? res.shortageAlerts : [];

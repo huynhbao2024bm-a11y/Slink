@@ -3,6 +3,7 @@
 const { randomUUID } = require('node:crypto');
 const { authenticate, requireCsrf, ApiError } = require('./auth');
 const { UUID_PATTERN, withStore } = require('./db');
+const { canAccessWarehouse } = require('./warehouse-access');
 
 const ROOT = '/api/stores/:storeId/ops';
 const roles = new Set(['owner', 'manager', 'cashier']);
@@ -306,9 +307,10 @@ function registerOpsExtensionsRoutes(app, { pool, env }) {
   }, true);
 
   // 5. No-receipt & Cross-branch retail returns (TT-15, TT-16, TT-17)
-  add('POST', '/returns/unlinked', async (c, s, u, req) => {
+  add('POST', '/returns/unlinked', async (c, s, u, req, m) => {
     const b = req.body || {};
     const warehouseId = id(b.warehouseId), productId = id(b.productId);
+    if (!canAccessWarehouse(m, warehouseId)) fail(403, 'warehouse_forbidden', 'Bạn không có quyền trả hàng về kho này.');
     const qty = intRange(b.quantity, 1, 10000, 'Số lượng trả');
     const refundVnd = vnd(b.refundVnd, 'Số tiền hoàn');
     const method = ['cash', 'bank_transfer', 'store_credit'].includes(b.method) ? b.method : 'cash';
@@ -325,6 +327,16 @@ function registerOpsExtensionsRoutes(app, { pool, env }) {
     }
     let cmId = null;
     if (BigInt(refundVnd) > 0n && method !== 'store_credit') {
+      if (method === 'cash') {
+        const bal = await c.query(
+          `SELECT COALESCE(SUM(CASE WHEN COALESCE(orig.direction, cm.direction) = 'in' THEN (CASE WHEN cm.movement_kind = 'reversal' THEN -cm.amount_vnd ELSE cm.amount_vnd END)
+                                    ELSE -(CASE WHEN cm.movement_kind = 'reversal' THEN -cm.amount_vnd ELSE cm.amount_vnd END) END), 0)::text AS cash_balance
+           FROM cash_movements cm LEFT JOIN cash_movements orig ON orig.store_id = cm.store_id AND orig.id = cm.reverses_movement_id
+           WHERE cm.store_id = $1 AND COALESCE(orig.method, cm.method) = 'cash'`,
+          [s]
+        );
+        if (BigInt(bal.rows[0].cash_balance) < BigInt(refundVnd)) fail(409, 'insufficient_cash_drawer', 'Quỹ tiền mặt không đủ để hoàn tiền.');
+      }
       const shift = method === 'cash' ? await c.query("SELECT id FROM cash_register_sessions WHERE store_id=$1 AND status='open' FOR UPDATE", [s]) : { rows: [] };
       cmId = (await c.query(
         `INSERT INTO cash_movements(store_id, direction, category, amount_vnd, method, source_type, source_id, note, actor_user_id, cash_session_id)
@@ -446,7 +458,7 @@ function registerOpsExtensionsRoutes(app, { pool, env }) {
     const ltv = (await c.query(
       `SELECT c.id, c.name, COUNT(o.id)::int AS order_count, COALESCE(SUM(o.total_vnd), 0)::text AS lifetime_value_vnd
        FROM customers c LEFT JOIN orders o ON o.store_id=c.store_id AND o.customer_id=c.id AND o.status='completed'
-       WHERE c.store_id=$1 AND c.status='active' GROUP BY c.id, c.name ORDER BY lifetime_value_vnd DESC LIMIT 50`,
+       WHERE c.store_id=$1 AND c.status='active' GROUP BY c.id, c.name ORDER BY COALESCE(SUM(o.total_vnd), 0) DESC LIMIT 50`,
       [s]
     )).rows;
     const totalActive = ltv.length;

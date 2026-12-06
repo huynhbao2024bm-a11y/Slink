@@ -245,7 +245,7 @@ function registerLodgingRoutes(app,{pool,env}) {
     const before=(await c.query(`SELECT ${bookingCols} FROM lodging_reservations WHERE store_id=$1 AND id=$2`,[s,bookingId])).rows[0];
     if(!before) fail(404,'reservation_not_found','Không tìm thấy đặt phòng.');
     const roomMap=new Map();
-    for(const r of [...new Set([before.room_id,toRoom])].sort()) roomMap.set(r,await lockRoom(c,s,r));
+    for(const r of [...new Set([before.room_id,toRoom].filter(Boolean))].sort()) roomMap.set(r,await lockRoom(c,s,r));
     const booking=(await c.query(`SELECT ${bookingCols} FROM lodging_reservations WHERE store_id=$1 AND id=$2 FOR UPDATE`,[s,bookingId])).rows[0];
     if(booking.version!==providedVersion || booking.room_id!==before.room_id) conflict('stale_record','Đặt phòng đã thay đổi; hãy tải lại.');
     if(booking.status!=='reserved') conflict('invalid_transition','Chỉ sửa đặt phòng chưa nhận khách.');
@@ -263,7 +263,7 @@ function registerLodgingRoutes(app,{pool,env}) {
     const placed=await c.query(`INSERT INTO lodging_room_nights(store_id,room_id,night,reservation_id)
       SELECT $1,$2,night,$3 FROM unnest($4::date[]) AS x(night) ON CONFLICT DO NOTHING RETURNING night`,[s,toRoom,bookingId,dates]);
     if(placed.rowCount!==dates.length) conflict('room_already_reserved','Một hoặc nhiều đêm đã được đặt. Không thay đổi đặt phòng cũ.');
-    const fromCode=roomMap.get(booking.room_id).room_code;
+    const fromCode=booking.room_id?roomMap.get(booking.room_id).room_code:'Chưa gán phòng';
     await audit(c,s,u,'lodging.reservation_edited','lodging_reservation',bookingId,
        fromCode+' '+booking.arrival+' → '+booking.departure+' | '+room.room_code+' '+arrival+' → '+departure);
     return {data:{reservation:updated.rows[0]}};

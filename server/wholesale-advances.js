@@ -1,5 +1,6 @@
 'use strict';
 
+const { createHash } = require('node:crypto');
 const { ApiError } = require('./auth');
 const { UUID_PATTERN } = require('./db');
 const { canAccessWarehouse } = require('./warehouse-access');
@@ -158,6 +159,17 @@ async function applyAdvance(c, s, u, advIdRaw, body) {
   return { status: 201, data: { application: appRow, remainingAdvanceVnd: (remainingAdv - BigInt(amt)).toString() } };
 }
 
+async function assertCashDrawerBalance(c, s, amtStr, errorMsg) {
+  const bal = await c.query(
+    `SELECT COALESCE(SUM(CASE WHEN COALESCE(orig.direction, c.direction) = 'in' THEN (CASE WHEN c.movement_kind = 'reversal' THEN -c.amount_vnd ELSE c.amount_vnd END)
+                              ELSE -(CASE WHEN c.movement_kind = 'reversal' THEN -c.amount_vnd ELSE c.amount_vnd END) END), 0)::text AS cash_balance
+     FROM cash_movements c LEFT JOIN cash_movements orig ON orig.store_id = c.store_id AND orig.id = c.reverses_movement_id
+     WHERE c.store_id = $1 AND COALESCE(orig.method, c.method) = 'cash'`,
+    [s]
+  );
+  if (BigInt(bal.rows[0].cash_balance) < BigInt(amtStr)) err(409, 'insufficient_cash_drawer', errorMsg);
+}
+
 async function refundAdvance(c, s, u, advIdRaw, body) {
   const advId = id(advIdRaw, 'Khoản cọc');
   const b = body || {};
@@ -165,6 +177,25 @@ async function refundAdvance(c, s, u, advIdRaw, body) {
   const amt = amountStr(b.amountVnd, 'Số tiền hoàn cọc');
   const method = ['cash', 'bank_transfer'].includes(b.method) ? b.method : 'bank_transfer';
   const reason = cleanText(b.reason, 2, 240, 'Lý do hoàn cọc');
+
+  const requestHash = createHash('sha256').update(JSON.stringify({ op: 'wholesale.advance.refund', advId, amt, method, reason })).digest();
+  const idem = await c.query(
+    `INSERT INTO idempotency_records (store_id, actor_user_id, idempotency_key, request_hash)
+     VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING idempotency_key`,
+    [s, u, submissionId, requestHash]
+  );
+  if (!idem.rowCount) {
+    const prior = (await c.query(
+      `SELECT request_hash, response_status, response_body FROM idempotency_records
+       WHERE store_id = $1 AND actor_user_id = $2 AND idempotency_key = $3 FOR UPDATE`,
+      [s, u, submissionId]
+    )).rows[0];
+    if (!prior || !Buffer.from(prior.request_hash).equals(requestHash)) {
+      err(409, 'idempotency_conflict', 'Mã gửi hoàn cọc đã dùng cho nội dung khác.');
+    }
+    if (!prior.response_body) err(409, 'request_in_progress', 'Yêu cầu hoàn cọc đang được xử lý.');
+    return { status: prior.response_status || 200, data: prior.response_body };
+  }
 
   const advRes = await c.query(
     `SELECT id, amount_vnd::text, applied_vnd::text, refunded_vnd::text, status
@@ -178,14 +209,7 @@ async function refundAdvance(c, s, u, advIdRaw, body) {
 
   let cashSessionId = null;
   if (method === 'cash') {
-    const bal = await c.query(
-      `SELECT COALESCE(SUM(CASE WHEN COALESCE(orig.direction, c.direction) = 'in' THEN (CASE WHEN c.movement_kind = 'reversal' THEN -c.amount_vnd ELSE c.amount_vnd END)
-                                ELSE -(CASE WHEN c.movement_kind = 'reversal' THEN -c.amount_vnd ELSE c.amount_vnd END) END), 0)::text AS cash_balance
-       FROM cash_movements c LEFT JOIN cash_movements orig ON orig.store_id = c.store_id AND orig.id = c.reverses_movement_id
-       WHERE c.store_id = $1 AND COALESCE(orig.method, c.method) = 'cash'`,
-      [s]
-    );
-    if (BigInt(bal.rows[0].cash_balance) < BigInt(amt)) err(409, 'insufficient_cash_drawer', 'Quỹ tiền mặt không đủ để hoàn cọc.');
+    await assertCashDrawerBalance(c, s, amt, 'Quỹ tiền mặt không đủ để hoàn cọc.');
     const shift = await c.query(`SELECT id FROM cash_register_sessions WHERE store_id = $1 AND status = 'open' FOR UPDATE`, [s]);
     if (shift.rowCount) cashSessionId = shift.rows[0].id;
   }
@@ -208,7 +232,13 @@ async function refundAdvance(c, s, u, advIdRaw, body) {
      VALUES ($1, $2, 'wholesale.advance_refunded', 'wholesale_advance', $3, $4)`,
     [s, u, advId, `${amt} VND: ${reason}`]
   );
-  return { data: { refunded: true, status: nextStatus, remainingAdvanceVnd: (remainingAdv - BigInt(amt)).toString() } };
+  const resData = { refunded: true, status: nextStatus, remainingAdvanceVnd: (remainingAdv - BigInt(amt)).toString() };
+  await c.query(
+    `UPDATE idempotency_records SET response_status = 200, response_body = $4::jsonb, completed_at = now()
+     WHERE store_id = $1 AND actor_user_id = $2 AND idempotency_key = $3`,
+    [s, u, submissionId, JSON.stringify(resData)]
+  );
+  return { data: resData };
 }
 
 async function returnWholesaleDelivery(c, s, u, m, orderIdRaw, body) {
@@ -286,6 +316,7 @@ async function returnWholesaleDelivery(c, s, u, m, orderIdRaw, body) {
 
   let cashSessionId = null;
   if (excessRefund > 0n && refundMethod === 'cash') {
+    await assertCashDrawerBalance(c, s, excessRefund.toString(), 'Quỹ tiền mặt không đủ để hoàn tiền trả hàng sỉ.');
     const shift = await c.query(`SELECT id FROM cash_register_sessions WHERE store_id = $1 AND status = 'open' FOR UPDATE`, [s]);
     if (shift.rowCount) cashSessionId = shift.rows[0].id;
   }

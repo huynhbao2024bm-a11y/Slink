@@ -1,6 +1,7 @@
 'use strict';
 
 const { randomUUID } = require('node:crypto');
+const { canAccessWarehouse } = require('./warehouse-access');
 
 function registerWholesaleB2bRoutes(app, { add, id, text, number, date, audit, err, conflict }) {
   add('GET', '/buyers', async (c, s, u, req) => {
@@ -108,13 +109,19 @@ function registerWholesaleB2bRoutes(app, { add, id, text, number, date, audit, e
     return { data: { order: q.rows[0] } };
   });
 
-  add('POST', '/deliveries/:id/status', async (c, s, u, req) => {
+  add('POST', '/deliveries/:id/status', async (c, s, u, req, m) => {
     const did = id(req.params.id), b = req.body || {};
     const status = b.deliveryStatus;
     if (!['dispatched', 'delivered', 'failed_retry', 'returned'].includes(status)) err(400, 'validation_error', 'Trạng thái giao hàng không hợp lệ.');
     const address = b.deliveryAddress !== undefined ? text(b.deliveryAddress, 0, 200, 'Địa chỉ giao') : undefined;
     const failedReason = b.failedReason !== undefined ? text(b.failedReason, 0, 240, 'Lý do giao thất bại') : '';
     const whId = b.warehouseId ? id(b.warehouseId) : undefined;
+    if (whId && !canAccessWarehouse(m, whId)) err(403, 'warehouse_forbidden', 'Bạn không có quyền thao tác trên kho này.');
+    const cur = await c.query('SELECT warehouse_id FROM wholesale_deliveries WHERE store_id=$1 AND id=$2 FOR UPDATE', [s, did]);
+    if (!cur.rowCount) err(404, 'wholesale_delivery_not_found', 'Không tìm thấy phiếu giao sỉ.');
+    if (cur.rows[0].warehouse_id && !canAccessWarehouse(m, cur.rows[0].warehouse_id)) {
+      err(403, 'warehouse_forbidden', 'Bạn không có quyền thao tác trên kho của phiếu giao này.');
+    }
     const q = await c.query(
       `UPDATE wholesale_deliveries
        SET delivery_status=$3,
@@ -125,7 +132,6 @@ function registerWholesaleB2bRoutes(app, { add, id, text, number, date, audit, e
        RETURNING id, reference, delivery_status, delivery_address, failed_reason, warehouse_id`,
       [s, did, status, address ?? null, failedReason, whId ?? null]
     );
-    if (!q.rowCount) err(404, 'wholesale_delivery_not_found', 'Không tìm thấy phiếu giao sỉ.');
     await audit(c, s, u, 'delivery_status_' + status, 'wholesale_delivery', did, failedReason);
     return { data: { delivery: q.rows[0] } };
   });
@@ -203,7 +209,7 @@ function registerWholesaleB2bRoutes(app, { add, id, text, number, date, audit, e
        LEFT JOIN wholesale_deliveries d ON d.store_id=wo.store_id AND d.wholesale_order_id=wo.id
        LEFT JOIN orders o ON o.store_id=d.store_id AND o.id=d.sale_order_id AND o.status<>'voided'
        WHERE cust.store_id=$1 AND cust.customer_type IN ('agency','wholesale')
-       GROUP BY cust.id, cust.name, cust.customer_type ORDER BY revenue_vnd DESC`,
+       GROUP BY cust.id, cust.name, cust.customer_type ORDER BY COALESCE(SUM(o.total_vnd), 0) DESC`,
       [s]
     )).rows;
     const rules = (await c.query('SELECT customer_group, min_revenue_vnd::text, rebate_bps, commission_bps FROM wholesale_rebate_rules WHERE store_id=$1 AND active=true ORDER BY min_revenue_vnd DESC', [s])).rows;
@@ -217,9 +223,10 @@ function registerWholesaleB2bRoutes(app, { add, id, text, number, date, audit, e
     return { data: { agencies: enriched } };
   });
 
-  add('POST', '/bulk-import', async (c, s, u, req) => {
+  add('POST', '/bulk-import', async (c, s, u, req, m) => {
     const b = req.body || {};
     const customerId = id(b.customerId), warehouseId = id(b.warehouseId);
+    if (!canAccessWarehouse(m, warehouseId)) err(403, 'warehouse_forbidden', 'Bạn không có quyền nhập đơn vào kho này.');
     const validUntil = date(b.validUntil), items = b.items;
     if (!Array.isArray(items) || !items.length || items.length > 50) err(400, 'validation_error', 'Danh sách nhập đơn sỉ cần từ 1 đến 50 dòng.');
     const ref = text(b.reference || 'B2B-' + randomUUID().slice(0, 6).toUpperCase(), 1, 40, 'Mã báo giá hàng loạt');

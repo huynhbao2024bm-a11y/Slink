@@ -123,15 +123,15 @@ async function postNights(c,s,u,r,d,isCheckout){
     ON CONFLICT DO NOTHING RETURNING id`,[s,r.id,r.checked_in_day,till,r.nightly_vnd,u,JSON.stringify(r.nightly_prices)]);
   return q.rowCount;
 }
-async function addMoney(c,s,u,r,d,kind,n,method,note){
+async function addMoney(c,s,u,r,d,kind,n,method,note,payerLabel=''){
   const eid=randomUUID(),refund=kind==='refund';
   const cashSessionId=method==='cash'?await lockActiveCashSession(c,s,{cashOutVnd:refund?n:0n}):null;
   const movement=await insertCashMovement(c,{
     storeId:s,direction:refund?'out':'in',category:moneyKinds[kind],amountVnd:n,method,sourceType:'lodging_folio',sourceId:eid,
     note:note||moneyKinds[kind],actorUserId:u,cashSessionId,includeInPnl:false,
   });
-  await c.query(`INSERT INTO lodging_folio_entries(id,store_id,reservation_id,kind,business_day,amount_vnd,description,method,cash_movement_id,actor_user_id)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[eid,s,r.id,kind,d,n.toString(),note||moneyKinds[kind],method,movement.id,u]);
+  await c.query(`INSERT INTO lodging_folio_entries(id,store_id,reservation_id,kind,business_day,amount_vnd,description,method,cash_movement_id,payer_label,actor_user_id)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,[eid,s,r.id,kind,d,n.toString(),note||moneyKinds[kind],method,movement.id,payerLabel,u]);
   return {id:eid,voucherNumber:movement.voucher_number};
 }
 function registerLodgingFolioRoutes(app,{pool,env}){
@@ -193,9 +193,9 @@ function registerLodgingFolioRoutes(app,{pool,env}){
             (await pendingNights(c,s,r,d,true)).amount:0n;
           if(n>BigInt(t.netReceived)-BigInt(t.charged)-potentialCharge)conflict('folio_refund_exceeds_credit','Tiền hoàn vượt phần thừa sau các phí phải tính.');
         }
-        entry=await addMoney(c,s,u,r,d,kind,n,method,note);
-        if(payerLabel&&entry?.id){
-          await c.query('UPDATE lodging_folio_entries SET payer_label=$3 WHERE store_id=$1 AND id=$2',[s,entry.id,payerLabel]);
+        entry=await addMoney(c,s,u,r,d,kind,n,method,note,payerLabel);
+        if(kind==='deposit'){
+          await c.query('UPDATE lodging_reservations SET deposit_vnd=COALESCE(deposit_vnd,0)+$3::bigint WHERE store_id=$1 AND id=$2',[s,id,n.toString()]);
         }
       }
       await audit(c,s,u,'folio_'+kind,id);

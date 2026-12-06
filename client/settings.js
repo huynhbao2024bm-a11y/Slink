@@ -50,7 +50,13 @@
     if (!S.state.authSession || !S.state.store.id) return;
     const storeId = S.state.store.id;
     const canViewOps = S.fn.hasPerm('manageSettings') || S.fn.hasPerm('viewFinance') || S.fn.hasPerm('manageCustomers');
-    if (!canViewOps) return;
+    if (!canViewOps) {
+      S.state.extendedSettingsState = {
+        storeId, loading: false, error: '',
+        hardwareProfiles: [], periodLocks: [], budgets: [], giftCards: [], duplicateGroups: [],
+      };
+      return;
+    }
     S.state.extendedSettingsState.loading = true;
     S.state.extendedSettingsState.storeId = storeId;
     const safeGet = async (suffix) => {
@@ -446,13 +452,16 @@
 
   S.fn.loadSupportTickets = async function loadSupportTickets() {
     if (!S.state.authSession || !S.state.store.id) return;
-    S.state.supportTicketsState = S.state.supportTicketsState || { items: [], loading: false, error: '' };
-    S.state.supportTicketsState.loading = true;
+    const storeId = S.state.store.id;
+    const prev = S.state.supportTicketsState?.storeId === storeId ? S.state.supportTicketsState.items : [];
+    S.state.supportTicketsState = { storeId, items: prev, loading: true, error: '' };
     try {
-      const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/support-tickets`);
-      S.state.supportTicketsState = { items: res.items || [], loading: false, error: '' };
+      const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(storeId)}/support-tickets`);
+      if (S.state.store.id !== storeId) return;
+      S.state.supportTicketsState = { storeId, items: res.items || [], loading: false, error: '' };
     } catch (err) {
-      S.state.supportTicketsState = { items: S.state.supportTicketsState?.items || [], loading: false, error: err.message || '' };
+      if (S.state.store.id !== storeId) return;
+      S.state.supportTicketsState = { storeId, items: [], loading: false, error: err.message || '' };
     }
     if (S.state.page === 'settings') S.fn.render();
   }

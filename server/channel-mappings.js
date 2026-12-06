@@ -365,7 +365,7 @@ function registerChannelMappingRoutes(app, { pool, env }) {
            RETURNING id, channel_profile_id, product_id, external_sku, external_product_ref, status, version, created_at, updated_at`,
           [storeId, mappingId, payload.externalSku, payload.externalProductRef, auth.userId]
         );
-        const mapping = { ...updated.rows[0], ...locked.rows[0] };
+        const mapping = { ...locked.rows[0], ...updated.rows[0] };
         await client.query(
           `INSERT INTO audit_events (store_id, actor_user_id, action, entity_type, entity_id, metadata)
            VALUES ($1, $2, 'channel.mapping_updated', 'channel_product_mapping', $3, $4::jsonb)`,

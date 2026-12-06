@@ -322,17 +322,20 @@ function registerDiningExtraRoutes(app, { pool, add, lockService, bump, audit })
       if (!svc.rowCount) fail(404, 'dining_qr_not_found', 'Phiên bàn QR đã đóng hoặc không tồn tại.');
       const sid = svc.rows[0].id;
       const prod = await c.query(
-        `SELECT id, name, sale_price_vnd::text, dining_unavailable FROM products WHERE store_id=$1 AND id=$2 AND status='active'`,
+        `SELECT id, name, sale_price_vnd::text, dining_unavailable, dining_recipe, dining_recipe_version
+         FROM products WHERE store_id=$1 AND id=$2 AND status='active'`,
         [storeId, productId]
       );
       if (!prod.rowCount) fail(404, 'product_not_found', 'Không tìm thấy món.');
       if (prod.rows[0].dining_unavailable) fail(409, 'dining_item_unavailable', 'Món tạm hết.');
+      const recipeSnapshot = Array.isArray(prod.rows[0].dining_recipe) ? prod.rows[0].dining_recipe : [];
+      const recipeVersion = Number(prod.rows[0].dining_recipe_version) || 1;
       const line = await c.query(
         `INSERT INTO dining_service_lines
-         (store_id, service_id, product_id, submission_id, item_name, quantity, unit_vnd, station, note, allergy_note, state)
-         VALUES($1,$2,$3,$4,$5,$6,$7::bigint,$8,$9,$10,'sent')
+         (store_id, service_id, product_id, submission_id, item_name, quantity, unit_vnd, station, note, allergy_note, recipe_snapshot, recipe_version, state)
+         VALUES($1,$2,$3,$4,$5,$6,$7::bigint,$8,$9,$10,$11::jsonb,$12,'sent')
          RETURNING id, item_name, quantity, unit_vnd::text, station, state`,
-        [storeId, sid, productId, randomUUID(), prod.rows[0].name, quantity, prod.rows[0].sale_price_vnd, station, note, allergyNote]
+        [storeId, sid, productId, randomUUID(), prod.rows[0].name, quantity, prod.rows[0].sale_price_vnd, station, note, allergyNote, JSON.stringify(recipeSnapshot), recipeVersion]
       );
       await bump(c, storeId, sid);
       return { ordered: true, line: line.rows[0] };

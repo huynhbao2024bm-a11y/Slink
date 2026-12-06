@@ -234,6 +234,7 @@
     const wf = store.workspaceWorkflow || {};
     const model = Object.hasOwn(MODEL_MAP, wf.model) && wf.model !== 'general' ? wf.model : 'cafe';
     const meta = MODEL_MAP[model];
+    const shouldKeepExisting = Boolean(wf.locked || (wf.model && wf.model !== 'general'));
     return {
       step: 1,
       model,
@@ -243,7 +244,7 @@
       businessScale: settings.businessScale || '',
       taxCode: settings.taxCode || '',
       receiptFooter: settings.receiptFooter || 'Cảm ơn quý khách!',
-      features: { ...meta.defaults, ...(wf.features || {}) },
+      features: shouldKeepExisting ? { ...meta.defaults, ...(wf.features || {}) } : { ...meta.defaults },
       confirmLock: false,
       error: '',
       submitting: false,

@@ -500,7 +500,8 @@ function registerFinanceRoutes(app, { pool, env }) {
         );
         const rec = previous.rows[0];
         if (!rec || !Buffer.from(rec.request_hash).equals(digest)) throw new ApiError(409, 'idempotency_conflict', 'Mã nhập đã được dùng cho tệp khác.');
-        return { status: rec.response_status || 200, body: rec.response_body || { count: 0 }, replayed: true };
+        if (!rec.response_body || !rec.response_status) throw new ApiError(409, 'request_in_progress', 'Yêu cầu nhập nhà cung cấp đang được xử lý.');
+        return { status: rec.response_status, body: rec.response_body, replayed: true };
       }
       const created = [];
       let skipped = 0;
@@ -518,7 +519,10 @@ function registerFinanceRoutes(app, { pool, env }) {
           [storeId, row.name, autoCode, row.details.phone || null, row.details.email || null,
             row.details.taxCode, row.details.address, row.details.contactName, row.details.groupName, row.details.note, auth.userId]
         );
-        if (row.openingPayable > 0n && hasPermission(membership, 'record_cashbook')) {
+        if (row.openingPayable > 0n) {
+          if (!hasPermission(membership, 'record_cashbook')) {
+            throw new ApiError(403, 'forbidden', 'Tài khoản này không có quyền ghi nhận công nợ đầu kỳ nhà cung cấp.');
+          }
           await client.query(
             `INSERT INTO supplier_ledger_entries (store_id, supplier_id, entry_type, increases_payable_vnd, source_type, source_id, note, actor_user_id)
              VALUES ($1, $2, 'manual_credit', $3, 'opening_balance', $4, 'Công nợ đầu kỳ từ nhập tệp NCC', $5)`,

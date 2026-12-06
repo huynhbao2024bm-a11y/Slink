@@ -3,6 +3,8 @@
 const { randomBytes, randomUUID } = require('node:crypto');
 const { authenticate, requireCsrf, ApiError } = require('./auth');
 const { UUID_PATTERN, withStore } = require('./db');
+const { canAccessWarehouse } = require('./warehouse-access');
+const { lockLodging } = require('./lodging-night-close');
 
 const ROOT = '/api/stores/:storeId/ops';
 const roles = new Set(['owner', 'manager', 'cashier']);
@@ -83,9 +85,10 @@ function registerOpsWave22Routes(app, { pool, env }) {
     return { data: { holds } };
   });
 
-  add('POST', '/holds', async (c, s, u, req) => {
+  add('POST', '/holds', async (c, s, u, req, m) => {
     const b = req.body || {};
     const warehouseId = id(b.warehouseId), productId = id(b.productId);
+    if (!canAccessWarehouse(m, warehouseId)) fail(403, 'warehouse_forbidden', 'Bạn không có quyền thao tác trên kho này.');
     const customerId = b.customerId ? id(b.customerId) : null;
     const qty = intRange(b.quantity ?? 1, 1, 10000, 'Số lượng giữ');
     const holdKind = b.holdKind === 'alteration' ? 'alteration' : 'hold';
@@ -179,12 +182,19 @@ function registerOpsWave22Routes(app, { pool, env }) {
 
     for (const b of bals) {
       if (Number(b.on_hand) > 0) {
-        await c.query(
+        const tgtBal = (await c.query(
           `INSERT INTO inventory_balances(store_id, warehouse_id, product_id, on_hand) VALUES($1,$2,$3,$4::numeric)
-           ON CONFLICT (store_id, warehouse_id, product_id) DO UPDATE SET on_hand=inventory_balances.on_hand+$4::numeric, version=inventory_balances.version+1, updated_at=now()`,
+           ON CONFLICT (store_id, warehouse_id, product_id) DO UPDATE SET on_hand=inventory_balances.on_hand+$4::numeric, version=inventory_balances.version+1, updated_at=now()
+           RETURNING on_hand::text`,
           [s, b.warehouse_id, targetId, b.on_hand]
-        );
+        )).rows[0];
         await c.query('UPDATE inventory_balances SET on_hand=0, version=version+1, updated_at=now() WHERE store_id=$1 AND warehouse_id=$2 AND product_id=$3', [s, b.warehouse_id, sourceId]);
+        await c.query(
+          `INSERT INTO inventory_movements(store_id, product_id, movement_type, quantity_delta, quantity_after, reason, source_type, source_id, actor_user_id, warehouse_id)
+           VALUES($1,$2,'adjustment',-$3::numeric,0,$4,'product_merge',$5,$6,$7),
+                 ($1,$8,'adjustment',$3::numeric,$9::numeric,$4,'product_merge',$5,$6,$7)`,
+          [s, sourceId, b.on_hand, `Hợp nhất sản phẩm -> ${targetId}`, targetId, u, b.warehouse_id, targetId, tgtBal.on_hand]
+        );
       }
     }
     await c.query('UPDATE product_extra_barcodes SET product_id=$3 WHERE store_id=$1 AND product_id=$2', [s, sourceId, targetId]);
@@ -243,11 +253,15 @@ function registerOpsWave22Routes(app, { pool, env }) {
       return { data: { webhook: { ...existing.rows[0], status: 'duplicate' }, matched: Boolean(existing.rows[0].matched_order_id) } };
     }
     const candidates = (await c.query(
-      `SELECT id, order_number, total_vnd::text FROM orders WHERE store_id=$1 AND total_vnd=$2::bigint AND status='completed' ORDER BY occurred_at DESC LIMIT 20`,
+      `SELECT o.id, o.order_number, o.total_vnd::text,
+              GREATEST(0, o.total_vnd - COALESCE((SELECT SUM(p.amount_vnd) FROM payments p WHERE p.store_id=o.store_id AND p.order_id=o.id AND p.status='succeeded'), 0))::text AS due_vnd
+       FROM orders o
+       WHERE o.store_id=$1 AND o.total_vnd=$2::bigint AND o.status='completed'
+       ORDER BY o.occurred_at DESC LIMIT 20 FOR UPDATE`,
       [s, amountVnd]
     )).rows;
     const normContent = content.toUpperCase();
-    const matched = candidates.find(o => normContent.includes(o.order_number.toUpperCase())) || null;
+    const matched = candidates.find(o => BigInt(o.due_vnd) >= BigInt(amountVnd) && normContent.includes(o.order_number.toUpperCase())) || null;
     const status = matched ? 'matched' : 'unmatched';
     const ins = await c.query(
       `INSERT INTO bank_credit_webhooks(store_id, provider, bank_tx_id, amount_vnd, transfer_content, matched_order_id, status)
@@ -277,8 +291,15 @@ function registerOpsWave22Routes(app, { pool, env }) {
     const authCode = txt(b.authCode || randomBytes(3).toString('hex').toUpperCase(), 1, 40, 'Mã chuẩn chi');
     const last4 = txt(b.last4 || '4242', 4, 4, '4 số cuối thẻ');
     const cardBrand = txt(b.cardBrand || 'VISA', 1, 20, 'Loại thẻ');
-    const ord = await c.query('SELECT id FROM orders WHERE store_id=$1 AND id=$2', [s, orderId]);
+    const ord = await c.query(
+      `SELECT o.id, o.status,
+              GREATEST(0, o.total_vnd - COALESCE((SELECT SUM(p.amount_vnd) FROM payments p WHERE p.store_id=o.store_id AND p.order_id=o.id AND p.status='succeeded'), 0))::text AS due_vnd
+       FROM orders o WHERE o.store_id=$1 AND o.id=$2 FOR UPDATE`,
+      [s, orderId]
+    );
     if (!ord.rowCount) fail(404, 'order_not_found', 'Không tìm thấy đơn hàng.');
+    if (ord.rows[0].status === 'voided') fail(409, 'order_voided', 'Không thể thanh toán cho đơn đã hủy.');
+    if (BigInt(amountVnd) > BigInt(ord.rows[0].due_vnd)) fail(409, 'overpayment_not_allowed', 'Số tiền quẹt thẻ vượt quá số tiền còn phải thu của đơn hàng.');
     const intent = await c.query(
       `INSERT INTO card_terminal_intents(store_id, order_id, terminal_id, amount_vnd, auth_code, card_brand, last4, status)
        VALUES($1,$2,$3,$4::bigint,$5,$6,$7,'approved')
@@ -357,11 +378,19 @@ function registerOpsWave22Routes(app, { pool, env }) {
 
     const existing = await c.query('SELECT id, reservation_id, status FROM lodging_ota_webhooks WHERE store_id=$1 AND ota_channel=$2 AND ota_booking_ref=$3', [s, otaChannel, otaBookingRef]);
     if (action === 'cancel') {
+      await lockLodging(c, s);
       if (!existing.rowCount || !existing.rows[0].reservation_id) fail(404, 'ota_booking_not_found', 'Không tìm thấy booking OTA.');
-      await c.query("UPDATE lodging_reservations SET status='cancelled', reason='Hủy từ OTA', version=version+1 WHERE store_id=$1 AND id=$2", [s, existing.rows[0].reservation_id]);
+      const resId = existing.rows[0].reservation_id;
+      const curRes = await c.query('SELECT status FROM lodging_reservations WHERE store_id=$1 AND id=$2 FOR UPDATE', [s, resId]);
+      if (!curRes.rowCount) fail(404, 'reservation_not_found', 'Không tìm thấy đặt phòng.');
+      if (curRes.rows[0].status !== 'reserved') {
+        fail(409, 'invalid_transition', 'Chỉ hủy được đặt phòng OTA ở trạng thái chờ nhận phòng (reserved).');
+      }
+      await c.query('DELETE FROM lodging_room_nights WHERE store_id=$1 AND reservation_id=$2', [s, resId]);
+      await c.query("UPDATE lodging_reservations SET status='cancelled', reason='Hủy từ OTA', version=version+1 WHERE store_id=$1 AND id=$2", [s, resId]);
       await c.query("UPDATE lodging_ota_webhooks SET status='cancelled' WHERE store_id=$1 AND id=$2", [s, existing.rows[0].id]);
-      await audit(c, s, u, 'ota_cancelled', 'lodging_reservation', existing.rows[0].reservation_id, otaBookingRef);
-      return { data: { status: 'cancelled', reservationId: existing.rows[0].reservation_id } };
+      await audit(c, s, u, 'ota_cancelled', 'lodging_reservation', resId, otaBookingRef);
+      return { data: { status: 'cancelled', reservationId: resId } };
     }
     if (existing.rowCount) {
       return { data: { status: 'duplicate', reservationId: existing.rows[0].reservation_id, deduplicated: true } };

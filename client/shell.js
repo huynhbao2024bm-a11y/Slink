@@ -784,12 +784,48 @@
   }
 
 
+  S.fn.resetStoreScopedStates = function resetStoreScopedStates() {
+    S.state.supportTicketsState = { items: [], loading: false, error: '' };
+    S.state.extendedSettingsState = {
+      storeId: '', loading: false, error: '',
+      hardwareProfiles: [], periodLocks: [], budgets: [], giftCards: [], duplicateGroups: [],
+    };
+    S.state.payrollState = {
+      periodMonth: new Date().toISOString().slice(0, 7),
+      rows: [], totalEstimatedPayableVnd: '0', loading: false, error: '',
+      requestNumber: (S.state.payrollState?.requestNumber || 0) + 1,
+    };
+    S.state.radarState = {
+      prebillAlerts: [], refundAlerts: [], shortageAlerts: [], loading: false, error: '',
+      requestNumber: (S.state.radarState?.requestNumber || 0) + 1,
+    };
+    if (S.state.shiftScheduleState) {
+      S.state.shiftScheduleState = {
+        ...S.state.shiftScheduleState,
+        shifts: [], loading: false, error: '',
+        requestNumber: (S.state.shiftScheduleState.requestNumber || 0) + 1,
+      };
+    }
+    if (S.state.batchState) {
+      S.state.batchState = {
+        ...S.state.batchState,
+        items: [], loading: false, error: '',
+      };
+    }
+    if (S.state.productCache?.clear) S.state.productCache.clear();
+    if (S.state.customerCache?.clear) S.state.customerCache.clear();
+    if (S.state.affiliateState) {
+      S.state.affiliateState = { links: [], total: 0, offset: 0, nextOffset: null, loading: false, error: '', requestNumber: (S.state.affiliateState.requestNumber || 0) + 1 };
+    }
+  };
+
   S.fn.showSignedOut = function showSignedOut(message, tone, notifyTabs = true) {
     if (S.dom.onboardingRoot) {
       S.dom.onboardingRoot.hidden = true;
       S.dom.onboardingRoot.innerHTML = '';
     }
     S.state.onboardingWizard = null;
+    S.fn.resetStoreScopedStates();
     const prevUserId = S.state.authSession?.user?.id || '';
     S.state.offlineSender?.close(); S.state.offlineSender = null; S.state.offlineSenderScope = ''; S.state.offlineState.pending = 0; S.state.offlineState.conflicts = 0; S.state.offlineState.issue = ''; S.state.cartDraftReady = '';
     if (prevUserId && notifyTabs) S.state.offlineChannel?.postMessage({ reason: 'signed-out', userId: prevUserId });
@@ -850,6 +886,7 @@
     S.state.pendingResetOobCode = '';
     S.state.authCaptcha = null;
     S.state.passwordChangeEmailState = null;
+    S.fn.resetStoreScopedStates();
     S.state.store = S.fn.emptyStore();
     S.state.dashboardState = { data: null, loading: false, error: '', fallback: false, loadedAt: 0 };
     S.state.posCatalogStale = false;
@@ -869,6 +906,7 @@
   S.fn.enterAffiliate = async function enterAffiliate(session) {
     S.state.offlineState.pending = 0; S.state.offlineState.conflicts = 0; S.state.offlineState.issue = '';
     S.state.authSession = { user: session.user, stores: session.stores || [] };
+    S.fn.resetStoreScopedStates();
     S.state.store = S.fn.emptyStore(); S.state.store.role = 'affiliate'; S.state.store.permissions = {}; S.state.store.effectivePermissions = S.fn.resolveEffectivePermissions('affiliate', null, null); S.state.store.settings.storeName = 'Không gian Affiliate';
     S.state.dashboardState = { data: null, loading: false, error: '', fallback: false, loadedAt: 0 };
     S.state.posCatalogStale = false;
@@ -952,7 +990,8 @@
     S.state.cartDraftReady = '';
     if (session?.user?.workspaceMode === 'affiliate' && !session.stores?.length) {
       S.state.authSession = { user: session.user, stores: [] };
-      S.state.store = S.fn.emptyStore();
+      S.fn.resetStoreScopedStates();
+    S.state.store = S.fn.emptyStore();
       S.state.store.role = 'affiliate';
       S.state.page = 'workspace';
       S.dom.authRoot.hidden = true; S.dom.appShell.hidden = false;
@@ -1040,6 +1079,7 @@
     if (preferredStoreId && requestedStore) {
       try { sessionStorage.setItem('slink-current-store:' + session.user.id, requestedStore.id); } catch (error) { /* Current selection still works. */ }
     }
+    S.fn.resetStoreScopedStates();
     S.state.store = S.fn.emptyStore();
     S.state.store.id = activeStore.id;
     S.fn.resetPosCatalog();
