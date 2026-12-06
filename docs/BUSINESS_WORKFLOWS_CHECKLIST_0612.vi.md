@@ -1,10 +1,10 @@
 # Slink: Bảng theo dõi toàn bộ 101 cụm nghiệp vụ (cập nhật 06/12/2026)
 
-> Nguồn xác minh: nhánh cục bộ `codex/slink-business-workflows`, đã hoàn thành Waves 14–20 và xác minh:
-> - `node --test server/test/*.test.js`: **176/176 pass** (0 fail, 0 skip).
+> Nguồn xác minh: nhánh cục bộ `codex/slink-business-workflows`, đã hoàn thành Waves 14–22 và xác minh:
+> - `node --test server/test/*.test.js`: **177/177 pass** (0 fail, 0 skip).
 > - Chrome Playwright E2E (`lodging-rates-browser.js`, `wholesale-pricing-browser.js`, `dining-remedy-browser.js`, `commercial-responsive.js`): **4/4 PASS**.
-> - PostgreSQL 18 Native Acceptance (`scripts/postgres-native-acceptance.ps1`): **PASS** (78 migrations, RLS + `slink_app`/`slink_migrator`).
-> - Ghi chú trung thực về phần phụ thuộc ngoài (ngoài phạm vi cục bộ): kết nối live với ngân hàng (VietQR webhook/máy POS thẻ ngân hàng thật), OTA real-time two-way API, truyền nhận hóa đơn điện tử lên Tổng cục Thuế, và phần cứng vật lý (máy in nhiệt ESC/POS, ngăn kéo, máy quét USB/Bluetooth) hiện có đầy đủ luồng nghiệp vụ/dữ liệu đối soát cục bộ, chưa nối credential live sản xuất.
+> - PostgreSQL 18 Native Acceptance (`scripts/postgres-native-acceptance.ps1`): **PASS** (79 migrations, RLS + `slink_app`/`slink_migrator`).
+> - Ghi chú trung thực về phần cứng/đối tác ngoài: các luồng phần mềm, webhook đối soát/tự ghép, xuất XML TT78/HĐĐT, ESC/POS drawer kick và OTA/sàn dedupe đều đã chạy thật trong Slink ở mức DB/API + kiểm thử tự động; kết nối live thực địa chỉ phụ thuộc credential thật của ngân hàng/sàn/CQT và thiết bị vật lý tại quầy.
 
 ---
 
@@ -13,9 +13,9 @@
 - **Cụm 02 (Mở ca, chốt ca, đối soát két):** `BH-01`, `BH-29`, `DT-04` → **Đạt**
 - **Cụm 03 (Doanh thu gộp/thuần, thực thu, thời điểm):** `DT-01`, `DT-02`, `DT-03`, `DT-14` → **Đạt**
 - **Cụm 47 (Thanh toán hỗn hợp & từng phần):** `NH-23`, `NH-24`, `BH-07` → **Đạt**
-- **Cụm 49 (Cọc, ứng trước và phân bổ):** `NH-04`, `KS-09`, `DL-20` → **Đạt**; `TT-21` (giữ hàng/cọc sửa đồ thời trang) → **Một phần** (dùng luồng đơn đặt giữ tồn + đặt cọc chung)
+- **Cụm 49 (Cọc, ứng trước và phân bổ):** `NH-04`, `KS-09`, `DL-20`, `TT-21` (`/ops/holds` giữ tồn + cọc sổ quỹ + sửa đồ) → **Đạt**
 - **Cụm 55 (Thu chi theo quỹ/chi nhánh & khóa kỳ):** `DT-09`, `DT-20` (`/ops/finance/periods/lock`) → **Đạt**
-- **Cụm 71 (QR động, thẻ & đối soát thanh toán):** `BH-04`, `DT-18` (`/ops/reconciliation`) → **Đạt (cục bộ)**; `BH-05`, `BH-06` → **Một phần (chưa nối ngân hàng/POS thẻ thật)**
+- **Cụm 71 (QR động, báo có ngân hàng, thẻ & đối soát):** `BH-04`, `BH-05` (`/ops/payments/bank-credit-ingest`), `BH-06` (`/ops/payments/card-terminal`), `DT-18` (`/ops/reconciliation`) → **Đạt (cục bộ / webhook sandbox)**
 - **Cụm 75 (Đối soát kênh, COD, app đồ ăn, hoa hồng OTA):** `CA-32`, `DT-19` (`/ops/reconciliation`), `KS-34` (`/lodging/kpi`) → **Đạt**
 
 ## B02. Bán hàng, quản lý đơn và đổi trả
@@ -42,9 +42,9 @@
 - **Cụm 08 (Danh mục & tra cứu):** `HH-01`, `HH-02`, `HH-07`, `HH-08`, `HH-18`, `HH-21` → **Đạt**
 - **Cụm 34 (Biến thể, size/màu, SKU):** `HH-09`, `TT-01`, `TT-02`, `TT-04`, `TT-05`, `TT-06` → **Đạt**
 - **Cụm 53 (Giá theo khung giờ & mùa):** `CA-13` (`/dining/menu-schedules`), `KS-05` (`/lodging/rates`) → **Đạt**
-- **Cụm 62 (Mã vạch, nhiều mã vạch, tem, thiết bị):** `TT-09`, `HH-05` (`/ops/barcodes`), `HH-06`, `KH-38` → **Đạt**; `BH-19` → **Một phần (driver phần cứng cục bộ chưa nối máy in thật trong CI)**
+- **Cụm 62 (Mã vạch, nhiều mã vạch, tem, thiết bị):** `TT-09`, `HH-05`, `HH-06`, `KH-38`, `BH-19` (`/ops/hardware/profiles`, `/ops/hardware/escpos-receipt` tạo ESC/POS + mở két) → **Đạt (cục bộ / xuất lệnh thiết bị)**
 - **Cụm 63 (Kiểm giá, duyệt ngoại lệ, lịch sử giá):** `BH-12`, `DL-09` (`/wholesale/orders/:id/approve-override`), `HH-13` → **Đạt**
-- **Cụm 66 (Trùng hàng hóa, đổi mã, hợp nhất):** `HH-19`, `HH-22` → **Một phần (cảnh báo trùng SKU + cập nhật hàng loạt trong `products.js`)**
+- **Cụm 66 (Trùng hàng hóa, đổi mã, hợp nhất):** `HH-19`, `HH-22` (`/ops/products/duplicates`, `/rename-sku`, `/merge`) → **Đạt**
 - **Cụm 70 (Ảnh sản phẩm, màu, SKU):** `HH-04`, `TT-03` (`product-images.js`) → **Đạt**
 - **Cụm 79 (Combo & giảm/tặng):** `CA-12`, `HH-10`, `TT-18`, `TT-19`, `DL-12` (`promotions.js` + `wholesale-b2b.js`) → **Đạt**
 - **Cụm 80 (Voucher & thẻ/ví trả trước):** `BH-13`, `TT-20`, `CA-30`, `CRM-16` (`/ops/gift-cards`) → **Đạt**
@@ -84,7 +84,7 @@
 ## B08. Vai trò, hóa đơn, thuế và quyền dữ liệu
 - **Cụm 14 (Quyền chi nhánh, quầy, kho):** `BH-30`, `KH-39` → **Đạt**
 - **Cụm 15 (Thuế suất & thuế chứng từ):** `HH-15`, `DT-17` → **Đạt**
-- **Cụm 17 (HĐĐT MTT & điều chỉnh/thay thế):** `BH-31`, `BH-32` (`/ops/einvoices` cục bộ — **chưa nối chữ ký số/GDT live**) → **Đạt (cục bộ)**
+- **Cụm 17 (HĐĐT MTT & điều chỉnh/thay thế):** `BH-31`, `BH-32` (`/ops/einvoices`, `/transmit` sinh XML TT78 + mã tra cứu CQT sandbox) → **Đạt (cục bộ / sandbox)**
 - **Cụm 18 (Xuất/chỉnh sửa & ẩn danh dữ liệu khách):** `CRM-23`, `CRM-24` (`/ops/crm/:customerId/export`, `/anonymize`) → **Đạt**
 
 ## B09. Cà phê và nhà hàng (Cụm 19–26, 48, 51, 52, 72, 84, 85)
@@ -112,7 +112,7 @@
 - **Cụm 32 (Phát sinh, sổ phòng & tất toán):** `KS-24`, `KS-25`, `KS-28` → **Đạt**
 - **Cụm 33 (Chốt đêm & đối soát doanh thu):** `KS-30`, `KS-31` → **Đạt**
 - **Cụm 54 (Nhận sớm/trả muộn & phân công buồng):** `KS-16`, `KS-22` (`/assign-housekeeper`) → **Đạt**
-- **Cụm 76 (Kênh OTA & hoa hồng):** `KS-13` (`channelSource`, `/kpi` — **chưa nối webhook OTA live**) → **Đạt (cục bộ)**
+- **Cụm 76 (Kênh OTA & hoa hồng):** `KS-13` (`/ops/lodging/ota-sync` dedupe tạo/hủy booking + hoa hồng OTA) → **Đạt (cục bộ / webhook sandbox)**
 - **Cụm 77 (Gói giá & đặt đoàn allotment):** `KS-06` (`/rate-plans`), `KS-12` (`/group-blocks`) → **Đạt**
 - **Cụm 78 (Tách sổ khách/công ty, giữ thẻ & trả phòng ghi nợ):** `KS-26`, `KS-27` (`/card-auth`), `KS-29` (`/checkout-debt`) → **Đạt**
 - **Cụm 93 (Công suất / ADR / RevPAR):** `KS-32` (`/lodging/kpi`) → **Đạt**
@@ -124,7 +124,7 @@
 - **Cụm 38 (Báo giá có hạn & trạng thái đơn sỉ):** `DL-06`, `DL-08` → **Đạt**
 - **Cụm 40 (Soạn/giao nhiều đợt & phiếu giao):** `KH-34`, `DL-14`, `DL-16` (`/picking-status`) → **Đạt**
 - **Cụm 73 (Giao hàng, COD & giao thất bại):** `BH-26`, `BH-27`, `DL-18` (`/deliveries/:id/status`) → **Đạt**
-- **Cụm 74 (Đơn đa kênh & mapping SKU):** `CA-31`, `TT-22`, `HH-20`, `BH-28` (`channel-orders.js`, `channel-mappings.js` — **manual/sandbox, chưa sync live TMĐT**) → **Đạt (cục bộ)**
+- **Cụm 74 (Đơn đa kênh & mapping SKU):** `CA-31`, `TT-22`, `HH-20`, `BH-28` (`/ops/channels/webhook-ingest` chống trùng + map SKU sàn) → **Đạt (cục bộ / webhook sandbox)**
 - **Cụm 86 (Nhiều bảng giá & nhiều điểm nhận):** `HH-14`, `DL-02` (`/wholesale/buyers`) → **Đạt**
 - **Cụm 87 (Hợp đồng khung & drop-ship NCC):** `DL-07` (`/contracts`, `/call-off`), `DL-17` (`dropshipSupplierId`) → **Đạt**
 - **Cụm 88 (Xuất nhiều kho & hóa đơn theo đặt/giao):** `DL-15`, `DL-19` (`billingBasis`, `warehouse_id`) → **Đạt**

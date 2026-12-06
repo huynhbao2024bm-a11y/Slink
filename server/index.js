@@ -53,6 +53,7 @@ const { registerLodgingRoutes } = require('./lodging');
 const { registerBatchRoutes } = require('./batches');
 const { registerShiftRoutes } = require('./shifts');
 const { registerOpsExtensionsRoutes } = require('./ops-extensions');
+const { registerOpsWave22Routes } = require('./ops-wave22');
 const { registerPrivacyRoutes } = require('./platform-privacy');
 const { registerAiSampleRoutes } = require('./platform-ai-samples');
 const { registerSubscriptionRoutes } = require('./platform-subscriptions');
@@ -650,6 +651,7 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
     registerWholesaleRoutes(app, { pool, env });
     registerShiftRoutes(app, { pool, env });
     registerOpsExtensionsRoutes(app, { pool, env });
+    registerOpsWave22Routes(app, { pool, env });
   }
 
   for (const [route, fileName] of ASSETS) {
