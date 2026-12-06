@@ -27,12 +27,12 @@
   ];
 
   S.state.sidebarGroups = [
-    { title: '', routes: ['dashboard'] },
+    { title: '', routes: ['dashboard', 'lodging', 'dining', 'wholesale'] },
     { title: 'Hàng hóa', routes: ['products', 'inventory', 'inventory-count', 'inventory-transfer'] },
-    { title: 'Giao dịch', routes: ['orders', 'inventory-receive', 'promotions', 'dining', 'wholesale'] },
+    { title: 'Giao dịch', routes: ['orders', 'inventory-receive', 'promotions', 'channels'] },
     { title: 'Đối tác', routes: ['customers', 'suppliers'] },
     { title: 'Tài chính & Báo cáo', routes: ['finance', 'reports'] },
-    { title: 'Hệ thống', routes: ['staff', 'audit', 'settings', 'lodging'] },
+    { title: 'Hệ thống', routes: ['staff', 'audit', 'settings'] },
   ];
 
   S.state.iconPaths = {
@@ -785,6 +785,11 @@
 
 
   S.fn.showSignedOut = function showSignedOut(message, tone, notifyTabs = true) {
+    if (S.dom.onboardingRoot) {
+      S.dom.onboardingRoot.hidden = true;
+      S.dom.onboardingRoot.innerHTML = '';
+    }
+    S.state.onboardingWizard = null;
     const prevUserId = S.state.authSession?.user?.id || '';
     S.state.offlineSender?.close(); S.state.offlineSender = null; S.state.offlineSenderScope = ''; S.state.offlineState.pending = 0; S.state.offlineState.conflicts = 0; S.state.offlineState.issue = ''; S.state.cartDraftReady = '';
     if (prevUserId && notifyTabs) S.state.offlineChannel?.postMessage({ reason: 'signed-out', userId: prevUserId });
@@ -1061,6 +1066,8 @@
     S.state.store.settings.phone = activeStore.phone || '';
     S.state.store.settings.address = activeStore.address || '';
     S.state.store.settings.receiptFooter = activeStore.receipt_footer || '';
+    S.state.store.settings.businessScale = activeStore.business_scale || '';
+    S.state.store.settings.taxCode = activeStore.tax_code || '';
     S.state.store.settings.version = Number(activeStore.version) || 1;
     S.state.store.settings.loyaltyEarnUnitVnd = String(activeStore.loyalty_earn_unit_vnd || '100000');
     S.state.store.settings.loyaltyRedeemValueVnd = String(activeStore.loyalty_redeem_value_vnd || '1000');
@@ -1080,7 +1087,17 @@
     S.state.integrationState.loading = false;
     S.state.integrationState.error = '';
     S.state.integrationState.storeId = '';
-    S.state.page = S.state.checkoutPendingPayload ? 'pos' : S.state.taskFocusRoute || (S.state.store.role === 'stockkeeper' ? 'inventory' : S.state.store.role === 'accountant' ? 'finance' : S.state.store.role === 'cashier' ? 'pos' : 'dashboard');
+    if (S.fn.needsMandatoryOnboarding && S.fn.needsMandatoryOnboarding()) {
+      S.fn.openMandatoryOnboardingScreen(true);
+      await S.fn.offlineRowsChanged(false);
+      S.fn.startOfflineSync();
+      return;
+    }
+    if (S.dom.onboardingRoot) {
+      S.dom.onboardingRoot.hidden = true;
+      S.dom.onboardingRoot.innerHTML = '';
+    }
+    S.state.page = S.state.checkoutPendingPayload ? 'pos' : S.fn.defaultHomeRouteForRole();
     const initialBootPage = S.state.page;
     S.dom.authRoot.hidden = true;
     S.dom.appShell.hidden = false;
@@ -1097,6 +1114,12 @@
       S.state.channelState.view = 'orders'; await Promise.all([S.fn.loadChannelCatalog(), S.fn.loadChannelOrders(0)]);
     } else if (S.state.page === 'finance') {
       await S.fn.loadFinancePage();
+    } else if (S.state.page === 'lodging') {
+      await S.fn.loadLodging?.();
+    } else if (S.state.page === 'dining') {
+      await S.fn.loadDining?.();
+    } else if (S.state.page === 'wholesale') {
+      await S.fn.loadWholesale?.();
     } else if (S.state.page === 'dashboard') {
       if (typeof S.fn.loadDashboardPage === 'function') {
         await S.fn.loadDashboardPage();
@@ -1127,8 +1150,7 @@
     if (S.state.authSession) S.fn.render();
     if (requestedStoreId && !requestedStore) S.fn.toast('Cửa hàng trước không còn truy cập được', 'Bạn đang ở ' + activeStore.name + '.', 'error');
     if (S.state.page === initialBootPage && S.dom.modal.hidden) {
-      if (S.state.store.role === 'owner' && !S.state.store.onboardingCompletedAt && !S.fn.businessProfileDeferred()) S.fn.openBusinessProfileOnboarding();
-      else S.fn.scheduleInitialGuidedTour();
+      S.fn.scheduleInitialGuidedTour();
     }
     await S.fn.offlineRowsChanged(false);
     S.fn.startOfflineSync();
@@ -1265,6 +1287,11 @@
     const impBanner = document.getElementById('impersonation-banner');
     if (impBanner) impBanner.hidden = !S.state.authSession?.user?.impersonateStoreId;
     document.getElementById('sidebar-store-name').textContent = S.state.store.settings.storeName;
+    const storeModelEl = document.getElementById('sidebar-store-model');
+    if (storeModelEl) {
+      const wfMeta = S.fn.getWorkflowModelMeta?.(S.state.store.workspaceWorkflow?.model);
+      storeModelEl.textContent = wfMeta ? (wfMeta.name + (S.state.store.workspaceWorkflow?.locked ? ' · Đã khóa' : '')) : 'Cửa hàng của bạn';
+    }
     const storeAvatar = document.querySelector('.store-avatar');
     if (storeAvatar) storeAvatar.textContent = S.fn.initials(S.state.store.settings.storeName).slice(0, 1);
     const userName = S.state.authSession && S.state.authSession.user ? S.state.authSession.user.displayName : 'Slink';
@@ -1314,15 +1341,25 @@
       primaryNavHtml = posCta + groupsHtml;
     }
 
+    const wfModel = S.state.store.workspaceWorkflow?.model || 'general';
+    const ownerMobileDefaults = wfModel === 'hotel'
+      ? ['dashboard', 'lodging', 'finance', 'settings']
+      : wfModel === 'wholesale'
+        ? ['dashboard', 'wholesale', 'orders', 'inventory']
+        : (wfModel === 'cafe' || wfModel === 'restaurant')
+          ? ['dashboard', 'dining', 'pos', 'orders']
+          : wfModel === 'warehouse'
+            ? ['inventory', 'products', 'inventory-receive', 'inventory-count']
+            : ['dashboard', 'orders', 'pos', 'products'];
     const mobileCoreCandidates = isAffiliate
       ? ['affiliate', 'settings']
       : isCashier
-        ? ['orders', 'customers', 'pos', 'finance']
+        ? (wfModel === 'hotel' ? ['lodging', 'finance', 'settings'] : ['orders', 'customers', 'pos', 'finance'])
         : isStockkeeper
           ? ['inventory', 'products', 'inventory-receive', 'inventory-count']
           : isAccountant
             ? ['finance', 'orders', 'reports', 'customers']
-            : ['dashboard', 'orders', 'pos', 'products'];
+            : ownerMobileDefaults;
     const mobileCoreIds = mobileCoreCandidates.filter(S.fn.canAccessRoute).slice(0, 4);
     const visibleMobileNav = mobileCoreIds.map(findNav).filter(Boolean);
     const mobileActiveInCore = visibleMobileNav.some(function (item) { return S.fn.isNavItemActive(item.id); });
@@ -1659,7 +1696,7 @@
     }
     else if (S.state.page === 'finance') S.fn.loadFinancePage();
     else if (S.state.page === 'reports') S.fn.loadAnalytics();
-    else if (S.state.page === 'settings') { if (S.state.store.id) { S.fn.loadStoreProfile(); S.fn.loadIntegrationStatus(true); S.fn.loadSupportTickets?.(); } S.fn.loadAccountSecurity(); }
+    else if (S.state.page === 'settings') { if (S.state.store.id) { S.fn.loadStoreProfile(); S.fn.loadIntegrationStatus(true); S.fn.loadSupportTickets?.(); S.fn.loadExtendedSettingsData?.(); } S.fn.loadAccountSecurity(); }
     else if (S.state.page === 'affiliate') S.fn.loadAffiliateLinks(0);
     else if (S.state.page === 'wholesale') S.fn.loadWholesale();
     else if (S.state.page === 'dining') S.fn.loadDining();

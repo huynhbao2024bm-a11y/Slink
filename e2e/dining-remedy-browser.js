@@ -5,7 +5,7 @@ const fs=require('node:fs/promises');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
 const {randomUUID}=require('node:crypto');
-const {bootTempApp}=require('./commercial-responsive');
+const {bootTempApp,completeSequentialOnboarding}=require('./commercial-responsive');
 async function run(){
   const driver=process.env.SLINK_PLAYWRIGHT_MODULE || 'playwright';
   const {chromium}=require(driver);
@@ -37,26 +37,12 @@ async function run(){
     }});
     assert.equal(registered.status(),201,await registered.text());
     await p.goto(app.origin,{waitUntil:'networkidle'});
+    await completeSequentialOnboarding(p,{model:'cafe',dining:true});
     await p.locator('.app-shell').waitFor({state:'visible'});
-    const onboard=p.locator("button[form='business-profile-onboarding']");
-    await onboard.waitFor({state:'visible',timeout:4000}).catch(()=>{});
-    if(await onboard.isVisible()){
-      await p.locator('.business-profile-choices .business-profile-choice:visible').filter({hasText:'Cửa hàng bán lẻ'}).first().click();
-      await onboard.click();
-      await p.locator('#modal').waitFor({state:'hidden'});
-    }
     const tour=p.locator("[data-action='guided-tour-skip']:visible").first();
     await tour.waitFor({state:'visible',timeout:2500}).catch(()=>{});
     if(await tour.isVisible())await tour.click();
-    const settings=p.locator(".sidebar [data-route='settings']").first();
-    if(!await settings.isVisible())await settings.locator('xpath=ancestor::details[1]/summary').click();
-    await settings.click();
-    const profile=p.locator('form[data-workflow-profile]');
-    await profile.locator('[name=model]').selectOption('cafe');
-    const [setProfile]=await Promise.all([p.waitForResponse(r=>r.url().endsWith('/workflow-profile')&&r.request().method()==='PUT'),
-      profile.getByRole('button',{name:'Lưu nghiệp vụ chuyên ngành'}).click()]);
-    assert.equal(setProfile.status(),200);
-    await p.waitForFunction(()=>window.Slink.state.store.workspaceWorkflow?.version===2);
+    await p.waitForFunction(()=>window.Slink.state.store.workspaceWorkflow?.model==='cafe'&&window.Slink.state.store.workspaceWorkflow?.locked===true);
 
     const setup=await p.evaluate(async()=>{
       const me=await (await fetch('/api/auth/me')).json();

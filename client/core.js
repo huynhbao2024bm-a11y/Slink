@@ -4,6 +4,7 @@
 
   S.dom.root = document.getElementById('view');
   S.dom.authRoot = document.getElementById('auth-screen');
+  S.dom.onboardingRoot = document.getElementById('onboarding-screen');
   S.dom.appShell = document.querySelector('.app-shell');
   S.dom.modal = document.getElementById('modal');
   S.dom.backdrop = document.getElementById('modal-backdrop');
@@ -681,7 +682,7 @@
       effectivePermissions: S.fn.resolveEffectivePermissions('cashier', null, null),
       businessProfile: '',
       onboardingCompletedAt: null,
-      settings: { storeName: 'Slink', ownerName: '', phone: '', address: '', receiptFooter: '', version: 1, loyaltyEarnUnitVnd: '100000', loyaltyRedeemValueVnd: '1000', protectCostMargin: true },
+      settings: { storeName: 'Slink', ownerName: '', phone: '', address: '', receiptFooter: '', businessScale: '', taxCode: '', version: 1, loyaltyEarnUnitVnd: '100000', loyaltyRedeemValueVnd: '1000', protectCostMargin: true, allowDuplicateBarcodes: false, autoGenerateBarcode: false },
       products: [], customers: [], orders: [], cashbook: [], movements: [], suppliers: [], sequence: 1001,
     };
   }
@@ -1960,6 +1961,7 @@
     if (route === 'workspace') return Boolean(S.state.authSession);
     if (route === 'affiliate') return S.state.store.role === 'affiliate';
     if (S.state.store.role === 'affiliate') return ['affiliate', 'settings'].includes(route);
+    if (typeof S.fn.isModelRouteAllowed === 'function' && !S.fn.isModelRouteAllowed(route)) return false;
     if (route === 'wholesale') return S.state.store.workspaceWorkflow?.model === 'wholesale' && ['owner','manager'].includes(S.state.store.role);
     if (route === 'dining') return S.state.store.workspaceWorkflow?.dining === true && ['owner','manager','cashier'].includes(S.state.store.role) && S.fn.hasPerm('posSell');
     if (route === 'lodging') return S.state.store.workspaceWorkflow?.lodging === true && ['owner','manager','cashier','stockkeeper'].includes(S.state.store.role);
@@ -1985,10 +1987,14 @@
 
   S.fn.defaultHomeRouteForRole = function defaultHomeRouteForRole() {
     if (S.state.store.role === 'affiliate') return 'workspace';
-    if (S.state.store.role === 'cashier') return 'pos';
-    if (S.state.store.role === 'stockkeeper') return 'inventory';
+    if (typeof S.fn.modelDefaultRoute === 'function' && S.state.store.workspaceWorkflow?.locked) {
+      const modelHome = S.fn.modelDefaultRoute();
+      if (modelHome && S.fn.canAccessRoute(modelHome)) return modelHome;
+    }
+    if (S.state.store.role === 'cashier') return S.fn.canAccessRoute('pos') ? 'pos' : S.fn.canAccessRoute('lodging') ? 'lodging' : 'settings';
+    if (S.state.store.role === 'stockkeeper') return S.fn.canAccessRoute('inventory') ? 'inventory' : S.fn.canAccessRoute('lodging') ? 'lodging' : 'settings';
     if (S.state.store.role === 'accountant') return 'finance';
-    return S.state.taskFocusRoute || 'dashboard';
+    return (S.state.taskFocusRoute && S.fn.canAccessRoute(S.state.taskFocusRoute)) ? S.state.taskFocusRoute : (typeof S.fn.modelDefaultRoute === 'function' ? S.fn.modelDefaultRoute() : 'dashboard');
   }
 
 

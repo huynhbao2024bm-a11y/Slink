@@ -342,6 +342,15 @@ function registerOpsExtensionsRoutes(app, { pool, env }) {
   }, true);
 
   // 6. Gift cards / prepaid wallet (CA-30, TT-20, CRM-16)
+  add('GET', '/gift-cards', async (c, s) => {
+    const giftCards = (await c.query(
+      `SELECT id, customer_id, card_code, initial_vnd::text, balance_vnd::text, status, created_at
+       FROM gift_cards WHERE store_id=$1 ORDER BY created_at DESC LIMIT 100`,
+      [s]
+    )).rows;
+    return { data: { giftCards } };
+  });
+
   add('POST', '/gift-cards', async (c, s, u, req) => {
     const b = req.body || {};
     const cardCode = txt(b.cardCode, 3, 40, 'Mã thẻ quà / ví').toUpperCase();

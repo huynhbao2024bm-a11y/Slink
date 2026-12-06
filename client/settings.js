@@ -1,31 +1,81 @@
 (function (S) {
   'use strict';
 
+  S.state.extendedSettingsState = {
+    storeId: '', loading: false, error: '',
+    hardwareProfiles: [], periodLocks: [], budgets: [], giftCards: [], duplicateGroups: [],
+  };
+
   S.fn.applyStoreProfile = function applyStoreProfile(settings) {
     S.state.store.settings.storeName = settings.name;
     S.state.store.settings.phone = settings.phone || '';
     S.state.store.settings.address = settings.address || '';
     S.state.store.settings.receiptFooter = settings.receipt_footer || '';
+    S.state.store.settings.businessScale = settings.business_scale || '';
+    S.state.store.settings.taxCode = settings.tax_code || '';
     S.state.store.settings.version = Number(settings.version) || 1;
     if (settings.loyalty_earn_unit_vnd != null) S.state.store.settings.loyaltyEarnUnitVnd = String(settings.loyalty_earn_unit_vnd);
     if (settings.loyalty_redeem_value_vnd != null) S.state.store.settings.loyaltyRedeemValueVnd = String(settings.loyalty_redeem_value_vnd);
     if (settings.protect_cost_margin !== undefined) S.state.store.settings.protectCostMargin = settings.protect_cost_margin !== false;
     if (settings.allow_duplicate_barcodes !== undefined) S.state.store.settings.allowDuplicateBarcodes = Boolean(settings.allow_duplicate_barcodes);
     if (settings.auto_generate_barcode !== undefined) S.state.store.settings.autoGenerateBarcode = Boolean(settings.auto_generate_barcode);
+    if (settings.workflow_model) S.fn.applyWorkflowProfile?.(settings);
     const activeStore = S.state.authSession && S.state.authSession.stores.find(function (item) { return item.id === S.state.store.id; });
     if (activeStore) Object.assign(activeStore, {
       name: settings.name,
       phone: settings.phone,
       address: settings.address,
       receipt_footer: settings.receipt_footer,
+      business_scale: S.state.store.settings.businessScale,
+      tax_code: S.state.store.settings.taxCode,
       version: settings.version,
       loyalty_earn_unit_vnd: S.state.store.settings.loyaltyEarnUnitVnd,
       loyalty_redeem_value_vnd: S.state.store.settings.loyaltyRedeemValueVnd,
       protect_cost_margin: S.state.store.settings.protectCostMargin,
       allow_duplicate_barcodes: S.state.store.settings.allowDuplicateBarcodes,
       auto_generate_barcode: S.state.store.settings.autoGenerateBarcode,
+      ...(settings.workflow_model ? {
+        workflow_model: settings.workflow_model,
+        workflow_dining: settings.workflow_dining,
+        workflow_lodging: settings.workflow_lodging,
+        workflow_version: settings.workflow_version,
+        workflow_locked: settings.workflow_locked,
+        workflow_locked_at: settings.workflow_locked_at,
+        workflow_features: settings.workflow_features,
+      } : {}),
     });
   }
+
+  S.fn.loadExtendedSettingsData = async function loadExtendedSettingsData() {
+    if (!S.state.authSession || !S.state.store.id) return;
+    const storeId = S.state.store.id;
+    const canViewOps = S.fn.hasPerm('manageSettings') || S.fn.hasPerm('viewFinance') || S.fn.hasPerm('manageCustomers');
+    if (!canViewOps) return;
+    S.state.extendedSettingsState.loading = true;
+    S.state.extendedSettingsState.storeId = storeId;
+    const safeGet = async (suffix) => {
+      try { return await S.fn.apiRequest(`/api/stores/${encodeURIComponent(storeId)}/ops${suffix}`); }
+      catch (_) { return null; }
+    };
+    const [periodsRes, hwRes, gcRes, dupRes] = await Promise.all([
+      safeGet('/finance/periods'),
+      safeGet('/hardware/profiles'),
+      safeGet('/gift-cards'),
+      safeGet('/crm/duplicates'),
+    ]);
+    if (S.state.store.id !== storeId) return;
+    S.state.extendedSettingsState = {
+      storeId,
+      loading: false,
+      error: '',
+      periodLocks: periodsRes?.periodLocks || [],
+      budgets: periodsRes?.budgets || [],
+      hardwareProfiles: hwRes?.profiles || [],
+      giftCards: gcRes?.giftCards || [],
+      duplicateGroups: dupRes?.duplicateGroups || [],
+    };
+    if (S.state.page === 'settings') S.fn.render();
+  };
 
 
   S.fn.loadStoreProfile = async function loadStoreProfile() {
@@ -358,23 +408,40 @@
         (S.fn.hasPerm('posSell') ? `<section class='settings-panel settings-group' data-label='Bán hàng & Thiết bị'>${S.fn.renderPosPrefsSettings()}${printerBlock}</section>` : '') +
         `<section class='settings-panel settings-group' data-label='Tài khoản & Hệ thống'>${S.fn.renderAccountSummary()}${S.fn.renderChangePasswordForm()}${S.fn.renderAccountSecurity()}${S.fn.renderDeviceSettings()}</section>`;
     }
-    const storeInfoBlock = `<section class='panel settings-panel settings-card'><div class='settings-card-head'><h2>Thông tin cửa hàng</h2></div><form id='entity-form' data-form='settings' data-version='${S.state.store.settings.version || 1}'><div class='form-grid'><div class='form-field'><label class='input-label' for='setting-store-name'>Tên cửa hàng *</label><input class='input' id='setting-store-name' name='storeName' value='${S.fn.esc(S.state.store.settings.storeName)}' required minlength='2' maxlength='160' ${disabled}/></div><div class='form-field'><label class='input-label' for='setting-phone'>Số điện thoại</label><input class='input' id='setting-phone' name='phone' value='${S.fn.esc(S.state.store.settings.phone)}' inputmode='tel' maxlength='40' ${disabled}/></div><div class='form-field full'><label class='input-label' for='setting-address'>Địa chỉ</label><input class='input' id='setting-address' name='address' value='${S.fn.esc(S.state.store.settings.address)}' maxlength='300' ${disabled}/></div><div class='form-field full'><label class='input-label' for='setting-footer'>Lời chào hóa đơn</label><input class='input' id='setting-footer' name='receiptFooter' value='${S.fn.esc(S.state.store.settings.receiptFooter)}' maxlength='240' placeholder='Cảm ơn quý khách' ${disabled}/></div></div>${canEdit ? `<div class='modal-footer settings-form-footer'><button class='btn btn-primary' type='submit'>Lưu thay đổi</button></div>` : ''}</form></section>`;
+    const storeInfoBlock = `<section class='panel settings-panel settings-card'><div class='settings-card-head'><div><h2>Thông tin cửa hàng &amp; Hóa đơn</h2><p class='muted'>Thông tin định danh xuất hiện trên hóa đơn bán hàng và chuyển khoản VietQR.</p></div></div><form id='entity-form' data-form='settings' data-version='${S.state.store.settings.version || 1}'><div class='form-grid'><div class='form-field'><label class='input-label' for='setting-store-name'>Tên cửa hàng *</label><input class='input' id='setting-store-name' name='storeName' value='${S.fn.esc(S.state.store.settings.storeName)}' required minlength='2' maxlength='160' ${disabled}/></div><div class='form-field'><label class='input-label' for='setting-phone'>Số điện thoại cửa hàng</label><input class='input' id='setting-phone' name='phone' value='${S.fn.esc(S.state.store.settings.phone)}' inputmode='tel' maxlength='40' placeholder='0912345678' ${disabled}/></div><div class='form-field full'><label class='input-label' for='setting-address'>Địa chỉ kinh doanh</label><input class='input' id='setting-address' name='address' value='${S.fn.esc(S.state.store.settings.address)}' maxlength='300' ${disabled}/></div><div class='form-field'><label class='input-label' for='setting-scale'>Quy mô nhân sự</label><select class='input' id='setting-scale' name='businessScale' ${disabled}><option value='' ${!S.state.store.settings.businessScale ? 'selected' : ''}>Chưa khai báo</option><option value='solo' ${S.state.store.settings.businessScale === 'solo' ? 'selected' : ''}>Cá nhân (1 người)</option><option value='small_2_5' ${S.state.store.settings.businessScale === 'small_2_5' ? 'selected' : ''}>Nhỏ (2 – 5 nhân sự)</option><option value='medium_6_20' ${S.state.store.settings.businessScale === 'medium_6_20' ? 'selected' : ''}>Vừa (6 – 20 nhân sự)</option><option value='chain_20_plus' ${S.state.store.settings.businessScale === 'chain_20_plus' ? 'selected' : ''}>Chuỗi / Doanh nghiệp (20+)</option></select></div><div class='form-field'><label class='input-label' for='setting-tax-code'>Mã số thuế</label><input class='input' id='setting-tax-code' name='taxCode' value='${S.fn.esc(S.state.store.settings.taxCode || '')}' maxlength='32' placeholder='VD: 0101234567' ${disabled}/></div><div class='form-field full'><label class='input-label' for='setting-footer'>Lời chào cuối hóa đơn</label><input class='input' id='setting-footer' name='receiptFooter' value='${S.fn.esc(S.state.store.settings.receiptFooter)}' maxlength='240' placeholder='Cảm ơn quý khách' ${disabled}/></div></div>${canEdit ? `<div class='modal-footer settings-form-footer'><button class='btn btn-primary' type='submit'>Lưu thay đổi</button></div>` : ''}</form></section>`;
     const integrationsBlock = canEdit && window.SlinkIntegrationsUI
       ? window.SlinkIntegrationsUI.renderIntegrationSettingsSection({ data: S.state.integrationState.data, loading: S.state.integrationState.loading, error: S.state.integrationState.error, canEdit })
       : '';
     const subscriptionBlock = S.state.store.role === 'owner' && S.state.store.id
-      ? `<section class='panel settings-panel settings-card'><a class='btn btn-secondary' href='/goi-slink?store=${encodeURIComponent(S.state.store.id)}'>Gói Slink</a> <button type='button' class='btn btn-secondary' data-action='store-referral-link'>Giới thiệu Slink</button></section>` : '';
+      ? `<section class='panel settings-panel settings-card'><div class='settings-card-head'><div><h2>Gói dịch vụ &amp; Giới thiệu</h2><p class='muted'>Quản lý gói Slink đang sử dụng và chia sẻ liên kết giới thiệu.</p></div></div><div class='settings-actions'><a class='btn btn-secondary' href='/goi-slink?store=${encodeURIComponent(S.state.store.id)}'>Quản lý Gói Slink</a> <button type='button' class='btn btn-secondary' data-action='store-referral-link'>Lấy link giới thiệu Slink</button></div></section>` : '';
     const loyaltyEarn = S.state.store.settings.loyaltyEarnUnitVnd || '100000';
     const loyaltyRedeem = S.state.store.settings.loyaltyRedeemValueVnd || '1000';
     const marginChecked = S.state.store.settings.protectCostMargin !== false ? 'checked' : '';
     const dupBarcodeChecked = S.state.store.settings.allowDuplicateBarcodes === true ? 'checked' : '';
     const autoBarcodeChecked = S.state.store.settings.autoGenerateBarcode === true ? 'checked' : '';
-    const loyaltyBlock = `<section class='panel settings-panel settings-card'><div class='settings-card-head'><h2>Tích điểm SĐT, Giá vốn &amp; Mã vạch</h2></div><form data-form='loyalty-settings' data-version='${S.state.store.settings.version || 1}'><div class='form-grid'><div class='form-field'><label class='input-label' for='setting-loyalty-earn'>Chi tiêu tích 1 điểm (VNĐ)</label><input class='input' id='setting-loyalty-earn' name='loyaltyEarnUnitVnd' type='number' min='1000' max='100000000' step='1000' value='${S.fn.esc(loyaltyEarn)}' ${disabled}/><small class='muted'>VD: 100.000đ = 1 điểm khi thanh toán.</small></div><div class='form-field'><label class='input-label' for='setting-loyalty-redeem'>Giá trị quy đổi 1 điểm (VNĐ)</label><input class='input' id='setting-loyalty-redeem' name='loyaltyRedeemValueVnd' type='number' min='100' max='10000000' step='100' value='${S.fn.esc(loyaltyRedeem)}' ${disabled}/><small class='muted'>VD: 1 điểm trừ 1.000đ vào hóa đơn.</small></div></div><div class='settings-toggle-list' style='margin-top:12px'><label class='settings-toggle-row'><span class='settings-toggle-copy'><strong>Chặn nhân viên bán dưới giá vốn</strong><small>Chỉ Chủ cửa hàng mới được phép giảm giá hoặc dùng điểm thấp hơn giá vốn</small></span><span class='ui-switch'><input type='checkbox' name='protectCostMargin' ${marginChecked} ${disabled}/><span class='ui-switch-track' aria-hidden='true'></span></span></label><label class='settings-toggle-row'><span class='settings-toggle-copy'><strong>Tự động sinh mã vạch EAN-13 khi tạo sản phẩm mới</strong><small>Tự gắn mã vạch chuẩn nếu bỏ trống ô mã vạch</small></span><span class='ui-switch'><input type='checkbox' name='autoGenerateBarcode' ${autoBarcodeChecked} ${disabled}/><span class='ui-switch-track' aria-hidden='true'></span></span></label><label class='settings-toggle-row'><span class='settings-toggle-copy'><strong>Cho phép dùng chung mã vạch giữa các sản phẩm</strong><small>Hữu ích khi nhiều biến thể dùng chung 1 mã vạch bao bì</small></span><span class='ui-switch'><input type='checkbox' name='allowDuplicateBarcodes' ${dupBarcodeChecked} ${disabled}/><span class='ui-switch-track' aria-hidden='true'></span></span></label></div>${canEdit ? `<div class='modal-footer settings-form-footer'><button class='btn btn-primary' type='submit'>Lưu cấu hình</button></div>` : ''}</form></section>`;
-    return S.fn.pageHeading('Cài đặt', '', '') +
-      `<section class='settings-panel settings-group' data-label='Cửa hàng'>${storeInfoBlock}${subscriptionBlock}${loyaltyBlock}${S.fn.renderBusinessProfileSettings(canEdit)}${S.fn.renderWorkflowProfile()}</section>` +
-      `<section class='settings-panel settings-group' data-label='Bán hàng & Thiết bị'>${S.fn.renderPosPrefsSettings()}${printerBlock}</section>` +
-      (integrationsBlock ? `<section class='settings-panel settings-group' data-label='Ngân hàng & Đối tác'>${integrationsBlock}</section>` : '') +
-      `<section class='settings-panel settings-group' data-label='Tài khoản & Hệ thống'>${S.fn.renderAccountSummary()}${S.fn.renderChangePasswordForm()}${S.fn.renderAccountSecurity()}${S.fn.renderSupportTicketsSection()}${S.fn.renderDeviceSettings()}</section>`;
+    const loyaltyBlock = `<section class='panel settings-panel settings-card'><div class='settings-card-head'><div><h2>Tích điểm SĐT, Giá vốn &amp; Mã vạch</h2><p class='muted'>Kiểm soát biên lợi nhuận khi bán hàng, quy tắc tích điểm và sinh mã vạch chuẩn EAN-13.</p></div></div><form data-form='loyalty-settings' data-version='${S.state.store.settings.version || 1}'><div class='form-grid'><div class='form-field'><label class='input-label' for='setting-loyalty-earn'>Chi tiêu tích 1 điểm (VNĐ)</label><input class='input' id='setting-loyalty-earn' name='loyaltyEarnUnitVnd' type='number' min='1000' max='100000000' step='1000' value='${S.fn.esc(loyaltyEarn)}' ${disabled}/><small class='muted'>VD: 100.000đ = 1 điểm khi thanh toán.</small></div><div class='form-field'><label class='input-label' for='setting-loyalty-redeem'>Giá trị quy đổi 1 điểm (VNĐ)</label><input class='input' id='setting-loyalty-redeem' name='loyaltyRedeemValueVnd' type='number' min='100' max='10000000' step='100' value='${S.fn.esc(loyaltyRedeem)}' ${disabled}/><small class='muted'>VD: 1 điểm trừ 1.000đ vào hóa đơn.</small></div></div><div class='settings-toggle-list' style='margin-top:12px'><label class='settings-toggle-row'><span class='settings-toggle-copy'><strong>Chặn nhân viên bán dưới giá vốn</strong><small>Chỉ Chủ cửa hàng mới được phép giảm giá hoặc dùng điểm thấp hơn giá vốn</small></span><span class='ui-switch'><input type='checkbox' name='protectCostMargin' ${marginChecked} ${disabled}/><span class='ui-switch-track' aria-hidden='true'></span></span></label><label class='settings-toggle-row'><span class='settings-toggle-copy'><strong>Tự động sinh mã vạch EAN-13 khi tạo sản phẩm mới</strong><small>Tự gắn mã vạch chuẩn nếu bỏ trống ô mã vạch</small></span><span class='ui-switch'><input type='checkbox' name='autoGenerateBarcode' ${autoBarcodeChecked} ${disabled}/><span class='ui-switch-track' aria-hidden='true'></span></span></label><label class='settings-toggle-row'><span class='settings-toggle-copy'><strong>Cho phép dùng chung mã vạch giữa các sản phẩm</strong><small>Hữu ích khi nhiều biến thể dùng chung 1 mã vạch bao bì</small></span><span class='ui-switch'><input type='checkbox' name='allowDuplicateBarcodes' ${dupBarcodeChecked} ${disabled}/><span class='ui-switch-track' aria-hidden='true'></span></span></label></div>${canEdit ? `<div class='modal-footer settings-form-footer'><button class='btn btn-primary' type='submit'>Lưu cấu hình</button></div>` : ''}</form></section>`;
+    const ext = S.state.extendedSettingsState || {};
+    const printerLabel = { escpos_80mm: 'Nhiệt 80mm ESC/POS', escpos_58mm: 'Nhiệt 58mm ESC/POS', browser_print: 'In trình duyệt / A4' };
+    const hwRows = (ext.hardwareProfiles || []).map(p => `<tr><td><strong>${S.fn.esc(p.station_name)}</strong></td><td>${S.fn.esc(printerLabel[p.printer_type] || p.printer_type)}</td><td><code>${S.fn.esc(p.printer_target)}</code></td><td>${p.open_drawer_on_cash ? 'Có mở két' : 'Không'}</td><td>${p.scanner_mode === 'camera' ? 'Camera' : 'Máy quét USB/BT'}</td></tr>`).join('');
+    const hardwareProfilesBlock = `<section class='panel settings-panel settings-card'><div class='settings-card-head'><div><h2>Hồ sơ máy in &amp; Quầy thiết bị đồng bộ</h2><p class='muted'>Lưu cấu hình thiết bị theo từng quầy để nhân viên thu ngân áp dụng nhanh.</p></div></div><form data-form='ops-hardware-profile'><div class='form-grid'><div class='form-field'><label class='input-label' for='hw-station'>Tên quầy / thiết bị *</label><input class='input' id='hw-station' name='stationName' required maxlength='60' placeholder='VD: Quầy Thu Ngân 1' ${disabled}/></div><div class='form-field'><label class='input-label' for='hw-type'>Khổ giấy / Chuẩn in</label><select class='input' id='hw-type' name='printerType' ${disabled}><option value='escpos_80mm'>Nhiệt 80mm ESC/POS</option><option value='escpos_58mm'>Nhiệt 58mm ESC/POS</option><option value='browser_print'>In trình duyệt / A4</option></select></div><div class='form-field'><label class='input-label' for='hw-target'>Cổng USB / Địa chỉ IP</label><input class='input' id='hw-target' name='printerTarget' maxlength='80' value='USB001' placeholder='VD: 192.168.1.50 hoặc USB001' ${disabled}/></div><div class='form-field'><label class='input-label' for='hw-scanner'>Thiết bị quét mã</label><select class='input' id='hw-scanner' name='scannerMode' ${disabled}><option value='hid_keyboard'>Máy quét USB / Bluetooth</option><option value='camera'>Camera điện thoại</option></select></div></div><label class='settings-toggle-row' style='margin-top:10px'><span class='settings-toggle-copy'><strong>Tự mở két tiền khi thu tiền mặt</strong><small>Gửi xung mở két ESC/POS sau khi in bill tiền mặt</small></span><span class='ui-switch'><input type='checkbox' name='openDrawerOnCash' checked ${disabled}/><span class='ui-switch-track' aria-hidden='true'></span></span></label>${canEdit ? `<div class='modal-footer settings-form-footer'><button class='btn btn-primary' type='submit'>Lưu hồ sơ quầy</button></div>` : ''}</form><div class='table-wrap' style='margin-top:12px'><table class='data-table'><thead><tr><th>Tên quầy</th><th>Chuẩn in</th><th>Cổng/IP</th><th>Két tiền</th><th>Quét mã</th></tr></thead><tbody>${hwRows || `<tr><td colspan='5'><div class='empty-state'><strong>Chưa có hồ sơ quầy nào được lưu</strong></div></td></tr>`}</tbody></table></div></section>`;
+
+    const giftCardRows = (ext.giftCards || []).map(g => `<tr><td><code>${S.fn.esc(g.card_code)}</code></td><td class='text-right'>${S.fn.moneyVndText(g.initial_vnd)}</td><td class='text-right'><strong>${S.fn.moneyVndText(g.balance_vnd)}</strong></td><td>${g.status === 'active' ? `<span class='badge badge-success'>Còn hiệu lực</span>` : `<span class='badge badge-neutral'>${S.fn.esc(g.status)}</span>`}</td></tr>`).join('');
+    const dupCount = (ext.duplicateGroups || []).length;
+    const crmAndCardsBlock = `<section class='panel settings-panel settings-card'><div class='settings-card-head'><div><h2>Thẻ quà tặng &amp; Kiểm tra dữ liệu CRM</h2><p class='muted'>Phát hành thẻ trả trước / voucher giá trị và rà soát SĐT khách hàng trùng lặp.</p></div></div><form data-form='ops-gift-card'><div class='form-grid'><div class='form-field'><label class='input-label' for='gc-code'>Mã thẻ quà tặng *</label><input class='input' id='gc-code' name='cardCode' required minlength='3' maxlength='40' placeholder='VD: VIP500K' ${disabled}/></div><div class='form-field'><label class='input-label' for='gc-amount'>Mệnh giá ban đầu (VNĐ) *</label><input class='input' id='gc-amount' name='initialVnd' inputmode='numeric' required value='500000' ${disabled}/></div></div>${canEdit ? `<div class='modal-footer settings-form-footer'><button class='btn btn-primary' type='submit'>Phát hành thẻ quà</button></div>` : ''}</form><div class='notice-item' style='margin-top:12px'><span>👥</span><span><strong>Kiểm tra trùng số điện thoại CRM: ${dupCount} nhóm trùng</strong><small>${dupCount ? 'Vào mục Khách hàng để gộp hồ sơ bị trùng SĐT.' : 'Dữ liệu số điện thoại khách hàng đang sạch, không có trùng lặp.'}</small></span></div><div class='table-wrap' style='margin-top:12px'><table class='data-table'><thead><tr><th>Mã thẻ</th><th class='text-right'>Mệnh giá</th><th class='text-right'>Còn lại</th><th>Trạng thái</th></tr></thead><tbody>${giftCardRows || `<tr><td colspan='4'><div class='empty-state'><strong>Chưa phát hành thẻ quà tặng nào</strong></div></td></tr>`}</tbody></table></div></section>`;
+
+    const currentMonth = new Date().toISOString().slice(0, 7);
+    const periodRows = (ext.periodLocks || []).map(l => `<tr><td><strong>${S.fn.esc(l.period_month)}</strong></td><td>${l.locked ? `<span class='badge badge-warning'>Đã khóa sổ</span>` : `<span class='badge badge-success'>Đang mở</span>`}</td><td>${S.fn.esc(l.reopen_reason || '—')}</td></tr>`).join('');
+    const budgetRows = (ext.budgets || []).map(b => `<tr><td>${S.fn.esc(b.period_month)}</td><td><strong>${S.fn.esc(b.scope_name)}</strong></td><td class='text-right'>${S.fn.moneyVndText(b.revenue_target_vnd)}</td><td class='text-right'>${S.fn.moneyVndText(b.expense_budget_vnd)}</td></tr>`).join('');
+    const financeControlBlock = `<section class='panel settings-panel settings-card'><div class='settings-card-head'><div><h2>Khóa kỳ kế toán &amp; Đối soát</h2><p class='muted'>Chủ cửa hàng khóa tháng đã chốt sổ để ngăn sửa chứng từ cũ ngoài ý muốn.</p></div></div>${S.state.store.role === 'owner' ? `<form data-form='ops-period-lock'><div class='form-grid'><div class='form-field'><label class='input-label' for='fp-month'>Kỳ tháng (YYYY-MM) *</label><input class='input' id='fp-month' name='periodMonth' value='${S.fn.esc(currentMonth)}' required pattern='^20\\d{2}-(0[1-9]|1[0-2])$' placeholder='2026-12'/></div><div class='form-field'><label class='input-label' for='fp-action'>Thao tác</label><select class='input' id='fp-action' name='locked'><option value='true'>Khóa kỳ kế toán</option><option value='false'>Mở lại kỳ (cần lý do)</option></select></div><div class='form-field full'><label class='input-label' for='fp-reason'>Lý do mở lại kỳ (bắt buộc khi mở lại)</label><input class='input' id='fp-reason' name='reason' maxlength='240' placeholder='VD: Điều chỉnh phiếu chi điện nước cuối tháng'/></div></div><div class='modal-footer settings-form-footer'><button class='btn btn-primary' type='submit'>Áp dụng kỳ kế toán</button></div></form>` : `<p class='muted'>Chỉ Chủ cửa hàng có quyền khóa hoặc mở lại kỳ kế toán.</p>`}<div class='table-wrap' style='margin-top:12px'><table class='data-table'><thead><tr><th>Kỳ tháng</th><th>Trạng thái</th><th>Ghi chú mở lại</th></tr></thead><tbody>${periodRows || `<tr><td colspan='3'><div class='empty-state'><strong>Chưa có kỳ kế toán nào được khóa</strong></div></td></tr>`}</tbody></table></div></section>` +
+      `<section class='panel settings-panel settings-card'><div class='settings-card-head'><div><h2>Ngân sách doanh thu &amp; Chi phí</h2><p class='muted'>Đặt mục tiêu doanh thu và trần chi phí theo từng tháng.</p></div></div><form data-form='ops-finance-budget'><div class='form-grid'><div class='form-field'><label class='input-label' for='fb-month'>Kỳ tháng *</label><input class='input' id='fb-month' name='periodMonth' value='${S.fn.esc(currentMonth)}' required pattern='^20\\d{2}-(0[1-9]|1[0-2])$' ${disabled}/></div><div class='form-field'><label class='input-label' for='fb-scope'>Phạm vi ngân sách *</label><input class='input' id='fb-scope' name='scopeName' required maxlength='60' value='Toàn cửa hàng' ${disabled}/></div><div class='form-field'><label class='input-label' for='fb-rev'>Mục tiêu doanh thu (VNĐ)</label><input class='input' id='fb-rev' name='revenueTargetVnd' inputmode='numeric' required value='100000000' ${disabled}/></div><div class='form-field'><label class='input-label' for='fb-exp'>Ngân sách chi phí tối đa (VNĐ)</label><input class='input' id='fb-exp' name='expenseBudgetVnd' inputmode='numeric' required value='30000000' ${disabled}/></div></div>${canEdit ? `<div class='modal-footer settings-form-footer'><button class='btn btn-primary' type='submit'>Lưu ngân sách tháng</button></div>` : ''}</form><div class='table-wrap' style='margin-top:12px'><table class='data-table'><thead><tr><th>Tháng</th><th>Phạm vi</th><th class='text-right'>Chỉ tiêu thu</th><th class='text-right'>Trần chi phí</th></tr></thead><tbody>${budgetRows || `<tr><td colspan='4'><div class='empty-state'><strong>Chưa thiết lập ngân sách nào</strong></div></td></tr>`}</tbody></table></div></section>`;
+
+    return S.fn.pageHeading('Cài đặt cửa hàng & Hệ thống', '', '') +
+      `<section class='settings-panel settings-group' data-label='Cửa hàng & Mô hình'>${storeInfoBlock}${S.fn.renderWorkflowProfile()}${subscriptionBlock}</section>` +
+      `<section class='settings-panel settings-group' data-label='Bán hàng & Thiết bị'>${S.fn.renderPosPrefsSettings()}${printerBlock}${hardwareProfilesBlock}</section>` +
+      `<section class='settings-panel settings-group' data-label='Hàng hóa & CRM'>${loyaltyBlock}${crmAndCardsBlock}</section>` +
+      (integrationsBlock ? `<section class='settings-panel settings-group' data-label='Thanh toán & Đối tác'>${integrationsBlock}</section>` : '') +
+      `<section class='settings-panel settings-group' data-label='Tài chính & Kế toán'>${financeControlBlock}</section>` +
+      `<section class='settings-panel settings-group' data-label='Tài khoản & Bảo mật'>${S.fn.renderAccountSummary()}${S.fn.renderChangePasswordForm()}${S.fn.renderAccountSecurity()}${S.fn.renderSupportTicketsSection()}${S.fn.renderDeviceSettings()}</section>`;
   }
 
   S.fn.loadSupportTickets = async function loadSupportTickets() {
@@ -563,6 +630,8 @@
           phone: String(data.get('phone') || '').trim(),
           address: String(data.get('address') || '').trim(),
           receiptFooter: String(data.get('receiptFooter') || '').trim(),
+          businessScale: String(data.get('businessScale') || '').trim(),
+          taxCode: String(data.get('taxCode') || '').trim(),
           version: Number(form.dataset.version),
         },
       });
@@ -790,5 +859,74 @@
       if (submitButton && submitButton.isConnected) submitButton.disabled = false;
     }
   }
+
+  document.addEventListener('submit', async function (event) {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement)) return;
+    const type = form.dataset.form;
+    if (!['ops-hardware-profile', 'ops-gift-card', 'ops-period-lock', 'ops-finance-budget'].includes(type)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const storeId = S.state.store.id;
+    if (!storeId) return;
+    const fd = new FormData(form);
+    const submitBtn = form.querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      if (type === 'ops-hardware-profile') {
+        await S.fn.apiRequest(`/api/stores/${encodeURIComponent(storeId)}/ops/hardware/profiles`, {
+          method: 'POST',
+          body: {
+            stationName: String(fd.get('stationName') || '').trim(),
+            printerType: String(fd.get('printerType') || 'escpos_80mm'),
+            printerTarget: String(fd.get('printerTarget') || 'USB001').trim(),
+            scannerMode: String(fd.get('scannerMode') || 'hid_keyboard'),
+            openDrawerOnCash: fd.get('openDrawerOnCash') === 'on',
+          },
+        });
+        form.reset();
+        S.fn.toast('Đã lưu hồ sơ máy in & quầy');
+      } else if (type === 'ops-gift-card') {
+        await S.fn.apiRequest(`/api/stores/${encodeURIComponent(storeId)}/ops/gift-cards`, {
+          method: 'POST',
+          body: {
+            cardCode: String(fd.get('cardCode') || '').trim(),
+            initialVnd: S.fn.moneyInputRaw ? S.fn.moneyInputRaw(String(fd.get('initialVnd') || '0')) : String(fd.get('initialVnd') || '0').replace(/\D/g, ''),
+          },
+        });
+        form.reset();
+        S.fn.toast('Đã phát hành thẻ quà tặng');
+      } else if (type === 'ops-period-lock') {
+        const locked = String(fd.get('locked') || 'true') === 'true';
+        await S.fn.apiRequest(`/api/stores/${encodeURIComponent(storeId)}/ops/finance/periods/lock`, {
+          method: 'POST',
+          body: {
+            periodMonth: String(fd.get('periodMonth') || '').trim(),
+            locked,
+            reason: String(fd.get('reason') || '').trim(),
+          },
+        });
+        S.fn.toast(locked ? 'Đã khóa kỳ kế toán' : 'Đã mở lại kỳ kế toán');
+      } else if (type === 'ops-finance-budget') {
+        const raw = (v) => S.fn.moneyInputRaw ? S.fn.moneyInputRaw(String(v || '0')) : String(v || '0').replace(/\D/g, '');
+        await S.fn.apiRequest(`/api/stores/${encodeURIComponent(storeId)}/ops/finance/budgets`, {
+          method: 'POST',
+          body: {
+            periodMonth: String(fd.get('periodMonth') || '').trim(),
+            scopeName: String(fd.get('scopeName') || '').trim(),
+            revenueTargetVnd: raw(fd.get('revenueTargetVnd')),
+            expenseBudgetVnd: raw(fd.get('expenseBudgetVnd')),
+          },
+        });
+        S.fn.toast('Đã lưu ngân sách tháng');
+      }
+      delete form.dataset.dirty;
+      await S.fn.loadExtendedSettingsData();
+    } catch (error) {
+      S.fn.toast('Chưa lưu được cấu hình', error.message, 'error');
+    } finally {
+      if (submitBtn && submitBtn.isConnected) submitBtn.disabled = false;
+    }
+  }, true);
 
 })(window.Slink = window.Slink || { dom: {}, c: {}, state: {}, fn: {}, charts: {} });

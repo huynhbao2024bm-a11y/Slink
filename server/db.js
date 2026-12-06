@@ -89,6 +89,10 @@ async function listStores(pool, userId) {
       const store = await client.query(
         `SELECT id, name, phone, address, receipt_footer, version, timezone, currency,
                 business_profile, onboarding_completed_at, workflow_model, workflow_dining, workflow_lodging, workflow_version,
+                COALESCE(workflow_locked, false) AS workflow_locked, workflow_locked_at,
+                COALESCE(workflow_features, '{}'::jsonb) AS workflow_features,
+                COALESCE(business_scale, '') AS business_scale,
+                COALESCE(tax_code, '') AS tax_code,
                 COALESCE(loyalty_earn_unit_vnd, 100000)::text AS loyalty_earn_unit_vnd,
                 COALESCE(loyalty_redeem_value_vnd, 1000)::text AS loyalty_redeem_value_vnd,
                 COALESCE(protect_cost_margin, true) AS protect_cost_margin,

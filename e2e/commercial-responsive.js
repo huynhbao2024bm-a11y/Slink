@@ -77,6 +77,41 @@ async function assertNoHorizontalOverflow(page, label) {
   );
 }
 
+async function completeSequentialOnboarding(page, { model = 'general', phone = '0912345678', address = '123 Lê Lợi, Q.1, TP.HCM', dining = null, pos = null } = {}) {
+  const obRoot = page.locator('#onboarding-screen');
+  await obRoot.waitFor({ state: 'visible', timeout: 8000 });
+  await obRoot.locator(`[data-action='ob-select-model'][data-model='${model}']`).click();
+  await obRoot.locator("[data-action='ob-next']").click();
+  await obRoot.locator('#ob-step2-form').waitFor({ state: 'visible', timeout: 5000 });
+  await obRoot.locator("#ob-phone").fill(phone);
+  await obRoot.locator("#ob-address").fill(address);
+  await obRoot.locator("[data-action='ob-next']").click();
+  await obRoot.locator("[data-onboarding-step='3']").waitFor({ state: 'visible', timeout: 5000 });
+  if (typeof dining === 'boolean') {
+    const toggle = obRoot.locator("input[data-action='ob-toggle-feature'][data-feature='dining']");
+    if (await toggle.count()) {
+      const checked = await toggle.isChecked();
+      if (checked !== dining) await toggle.locator('xpath=ancestor::label[1]').click();
+    }
+  }
+  if (typeof pos === 'boolean') {
+    const toggle = obRoot.locator("input[data-action='ob-toggle-feature'][data-feature='pos']");
+    if (await toggle.count()) {
+      const checked = await toggle.isChecked();
+      if (checked !== pos) await toggle.locator('xpath=ancestor::label[1]').click();
+    }
+  }
+  await obRoot.locator("[data-action='ob-next']").click();
+  await obRoot.locator("[data-onboarding-step='4']").waitFor({ state: 'visible', timeout: 5000 });
+  await obRoot.locator("input[data-action='ob-confirm-lock']").check();
+  await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith('/onboarding/complete') && r.request().method() === 'POST'),
+    obRoot.locator("[data-action='ob-submit']").click(),
+  ]);
+  await page.waitForFunction(() => !document.querySelector('.app-shell')?.hasAttribute('hidden'));
+  await page.waitForTimeout(200);
+}
+
 async function registerOwnerInBrowser(page, origin) {
   await page.goto(origin, { waitUntil: 'networkidle' });
   await assertNoHorizontalOverflow(page, 'auth-login');
@@ -93,17 +128,7 @@ async function registerOwnerInBrowser(page, origin) {
   await page.fill("form[data-auth-form='register'] input[name='passwordConfirm']", 'correct horse battery staple 77');
   await page.click("form[data-auth-form='register'] button[type='submit']");
 
-  await page.waitForFunction(() => !document.querySelector('.app-shell')?.hasAttribute('hidden'));
-  await page.waitForTimeout(300);
-
-  // Select a business profile option and confirm onboarding modal if visible
-  const onboardingSubmit = page.locator("button[form='business-profile-onboarding']");
-  await onboardingSubmit.waitFor({ state: 'visible', timeout: 2500 }).catch(() => {});
-  if (await onboardingSubmit.isVisible()) {
-    await page.locator('.business-profile-choices .business-profile-choice').first().click();
-    await onboardingSubmit.click();
-    await page.waitForSelector('#modal[hidden]', { state: 'attached' });
-  }
+  await completeSequentialOnboarding(page, { model: 'general' });
   return { email };
 }
 
@@ -753,7 +778,7 @@ async function runViewportAudit(browser, origin, viewport, label) {
     const settingsBtn = page.locator("[data-action='account-settings']:visible, #primary-nav [data-route='settings']:visible").first();
     await settingsBtn.click();
     await page.waitForSelector('.settings-areas', { timeout: 15000 });
-    const storeSettingsTab = page.locator("[data-action='settings-area']", { hasText: 'Ngân hàng' }).first();
+    const storeSettingsTab = page.locator("[data-action='settings-area']", { hasText: 'Thanh toán & Đối tác' }).first();
     await storeSettingsTab.click();
     await page.waitForSelector('#integration-settings-form', { timeout: 15000 });
     const settingsText = await page.locator('#integrations-panel').textContent();
@@ -779,9 +804,9 @@ async function runViewportAudit(browser, origin, viewport, label) {
     await page.locator('.toast .toast-close').click();
     assert.equal(await page.locator('.toast').count(), 0, `${label}: clicking toast close must dismiss immediately`);
 
-    // Verify Settings has 4 focused tabs + Advanced Integrations fold + POS Voice pref + Help 3.0 modal
+    // Verify Settings has 6 clean categorized tabs without raw developer credential folds
     const settingsTabs = page.locator("[data-action='settings-area']");
-    assert.equal(await settingsTabs.count(), 4, `${label}: Settings must have 4 clean tabs`);
+    assert.equal(await settingsTabs.count(), 6, `${label}: Settings must have 6 clean tabs`);
     assert.equal(await page.locator('.settings-advanced-fold').count(), 0, `${label}: Settings must stay clean without raw developer credential folds`);
     await assertNoHorizontalOverflow(page, `${label}:settings-integrations`);
     await page.locator("[data-action='settings-area']", { hasText: 'Bán hàng & Thiết bị' }).first().click();
@@ -896,7 +921,7 @@ async function run() {
   }
 }
 
-module.exports = { bootTempApp, registerOwnerInBrowser, loadPlaywright, launchBrowser };
+module.exports = { bootTempApp, registerOwnerInBrowser, completeSequentialOnboarding, assertNoHorizontalOverflow, loadPlaywright, launchBrowser };
 
 if (require.main === module) run().catch((err) => {
   console.error(err);
