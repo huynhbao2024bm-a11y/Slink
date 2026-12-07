@@ -118,9 +118,9 @@
     }
     const showModeTabs = mode === 'login' || mode === 'register';
     const modeTabs = showModeTabs
-      ? `<div class='auth-mode-tabs' data-tab-glider-host role='tablist' aria-label='Tài khoản'>
-          <button type='button' role='tab' aria-selected='${mode === 'login'}' class='auth-mode-tab ${mode === 'login' ? 'active' : ''}' data-action='auth-mode' data-mode='login'>Đăng nhập</button>
-          <button type='button' role='tab' aria-selected='${mode === 'register'}' class='auth-mode-tab ${mode === 'register' ? 'active' : ''}' data-action='auth-mode' data-mode='register'>Tạo cửa hàng mới</button>
+      ? `<div class='auth-mode-tabs glass-pill' data-tab-glider-host role='tablist' aria-label='Tài khoản'>
+          <button type='button' role='tab' aria-selected='${mode === 'login'}' class='auth-mode-tab spring-interactive ${mode === 'login' ? 'active' : ''}' data-action='auth-mode' data-mode='login'>Đăng nhập</button>
+          <button type='button' role='tab' aria-selected='${mode === 'register'}' class='auth-mode-tab spring-interactive ${mode === 'register' ? 'active' : ''}' data-action='auth-mode' data-mode='register'>Tạo tài khoản</button>
         </div>`
       : '';
     if (isApp) {
@@ -704,7 +704,11 @@
     let subtitle = '';
     let body = '';
     const captchaHtml = S.fn.renderCaptchaField();
-    const passwordMeterHtml = `<div class='auth-password-meter' data-password-meter><div class='auth-password-meter-track'><span class='auth-password-meter-bar'></span></div><small class='auth-password-meter-hint'>Tối thiểu 12 ký tự để bảo vệ cửa hàng</small></div>`;
+    const passwordMeterHtml = `<div class='auth-password-meter' data-password-meter><div class='auth-password-meter-track'><span class='auth-password-meter-bar'></span></div></div>`;
+    const authTermsHtml = `<label class='auth-terms-box'>
+      <input type='checkbox' name='acceptTerms' value='1' required/>
+      <span>Tôi đồng ý với <button type='button' class='link-button auth-legal-inline' data-action='open-legal' data-kind='terms'>Điều khoản sử dụng</button> và <button type='button' class='link-button auth-legal-inline' data-action='open-legal' data-kind='privacy'>Chính sách bảo mật</button> *</span>
+    </label>`;
     const firebaseQuickButtonsHtml = S.state.firebaseConfig?.enabled
       ? `<div class='auth-oauth-divider'><span>hoặc</span></div>
          <div class='auth-oauth-group'>
@@ -716,63 +720,61 @@
       : '';
     if (S.state.authMode === 'firebase-onboarding' && S.state.firebasePendingIdToken) {
       const profile = S.state.firebasePendingProfile || {};
-      const identityLabel = profile.email
-        ? `Tài khoản Google: ${profile.email}`
-        : 'Thiết lập cửa hàng mới trên Slink';
-      title = 'Hoàn tất khởi tạo cửa hàng';
+      const identityLabel = profile.email || '';
+      title = 'Hoàn tất tạo tài khoản';
       subtitle = identityLabel;
-      body = `<form class='auth-form' data-auth-form='firebase-onboarding'><div class='form-field'><label class='input-label' for='auth-name'>Tên của bạn</label><input class='input' id='auth-name' name='displayName' autocomplete='name' value='${S.fn.esc(profile.displayName || '')}' required minlength='2' maxlength='120'/></div><div class='form-field'><label class='input-label' for='auth-store'>Tên cửa hàng</label><input class='input' id='auth-store' name='storeName' value='${S.fn.esc(S.state.registrationStoreName || '')}' autocomplete='organization' required minlength='2' maxlength='160' placeholder='Ví dụ: Linh Chi Boutique'/></div><input type='hidden' name='workspaceMode' value='shop'/>${referralSignupField()}<button class='btn btn-primary auth-submit' type='submit'>Hoàn tất &amp; vào cửa hàng →</button></form><button class='auth-switch' type='button' data-action='firebase-cancel-onboarding'>← Dùng tài khoản khác</button>`;
+      body = `<form class='auth-form' data-auth-form='firebase-onboarding'><div class='form-field'><label class='input-label' for='auth-name'>Họ và tên</label><input class='input' id='auth-name' name='displayName' autocomplete='name' value='${S.fn.esc(profile.displayName || '')}' required minlength='2' maxlength='120'/></div><div class='form-field'><label class='input-label' for='auth-store'>Tên cửa hàng</label><input class='input' id='auth-store' name='storeName' value='${S.fn.esc(S.state.registrationStoreName || '')}' autocomplete='organization' required minlength='2' maxlength='160'/></div><input type='hidden' name='workspaceMode' value='shop'/>${referralSignupField()}${authTermsHtml}<button class='btn btn-primary auth-submit' type='submit'>Hoàn tất &amp; tiếp tục →</button></form><button class='auth-switch' type='button' data-action='firebase-cancel-onboarding'>← Dùng tài khoản khác</button>`;
     } else if (S.state.authMode === 'verify-email') {
       const pendingEmail = S.state.pendingVerifyEmail || '';
-      title = 'Xác nhận email tài khoản';
-      subtitle = pendingEmail ? `Đã gửi thư tới ${pendingEmail}` : 'Mở liên kết trong email hoặc dán mã xác nhận vào ô bên dưới.';
+      title = 'Xác nhận email';
+      subtitle = pendingEmail || '';
       body = `<div class='auth-verify-actions'>
-          ${S.state.firebaseConfig?.enabled ? `<button class='btn btn-primary auth-submit' type='button' data-action='firebase-check-verified'>Tôi đã bấm liên kết trong email → Vào cửa hàng</button>` : ''}
+          ${S.state.firebaseConfig?.enabled ? `<button class='btn btn-primary auth-submit' type='button' data-action='firebase-check-verified'>Đã xác nhận qua email →</button>` : ''}
         </div>
         <form class='auth-form' data-auth-form='verify-code'>
-          <div class='form-field'><label class='input-label' for='auth-verify-code'>Mã xác nhận hoặc liên kết từ email</label><input class='input' id='auth-verify-code' name='code' autocomplete='off' required maxlength='2048' placeholder='Dán mã oobCode hoặc liên kết xác nhận trong email'/></div>
-          <button class='btn ${S.state.firebaseConfig?.enabled ? 'btn-secondary' : 'btn-primary'} auth-submit' type='submit'>Xác nhận mã</button>
+          <div class='form-field'><label class='input-label' for='auth-verify-code'>Mã xác nhận</label><input class='input' id='auth-verify-code' name='code' autocomplete='off' required maxlength='2048' placeholder='Dán mã hoặc liên kết xác nhận'/></div>
+          <button class='btn ${S.state.firebaseConfig?.enabled ? 'btn-secondary' : 'btn-primary'} auth-submit' type='submit'>Xác nhận</button>
         </form>
         <div class='auth-secondary-links'>
-          <button class='link-button' type='button' data-action='auth-mode' data-mode='resend'>Gửi lại email xác nhận</button>
-          <button class='link-button' type='button' data-action='auth-mode' data-mode='login'>← Quay lại đăng nhập</button>
+          <button class='link-button' type='button' data-action='auth-mode' data-mode='resend'>Gửi lại email</button>
+          <button class='link-button' type='button' data-action='auth-mode' data-mode='login'>← Đăng nhập</button>
         </div>`;
     } else if (S.state.authMode === 'invite-confirm' && S.state.invitationInfo) {
-      title = 'Xác nhận tham gia cửa hàng';
-      subtitle = `Bạn được mời vào ${S.state.invitationInfo.storeName} với vai trò ${S.fn.staffRoleName(S.state.invitationInfo.role)}.`;
-      body = `<form class='auth-form' data-auth-form='invite-accept'><p class='muted'>Lời mời dành cho ${S.fn.esc(S.state.invitationInfo.email)}.</p><button class='btn btn-primary auth-submit' type='submit'>Tham gia cửa hàng</button></form><button class='auth-switch' type='button' data-action='leave-invitation'>Để sau</button>`;
-    } else if (S.state.authMode === 'invite-register') {
       title = 'Tham gia cửa hàng';
+      subtitle = `${S.state.invitationInfo.storeName} · ${S.fn.staffRoleName(S.state.invitationInfo.role)}`;
+      body = `<form class='auth-form' data-auth-form='invite-accept'><button class='btn btn-primary auth-submit' type='submit'>Xác nhận tham gia</button></form><button class='auth-switch' type='button' data-action='leave-invitation'>Để sau</button>`;
+    } else if (S.state.authMode === 'invite-register') {
+      title = 'Tạo tài khoản nhân viên';
       subtitle = S.state.invitationInfo ? `${S.state.invitationInfo.storeName} · ${S.fn.staffRoleName(S.state.invitationInfo.role)}` : '';
-      body = `<form class='auth-form' data-auth-form='invite-register'><div class='auth-form-row-2'><div class='form-field'><label class='input-label' for='auth-name'>Tên của bạn</label><input class='input' id='auth-name' name='displayName' autocomplete='name' required minlength='2' maxlength='120'/></div><div class='form-field'><label class='input-label' for='auth-email'>Email được mời</label><input class='input' id='auth-email' name='email' type='email' value='${S.fn.esc(S.state.invitationInfo ? S.state.invitationInfo.email : '')}' readonly/></div></div><div class='auth-form-row-2'>${S.fn.authPasswordField('auth-password', 'password', 'Mật khẩu (≥ 12 ký tự)', 'new-password')}${S.fn.authPasswordField('auth-password-confirm', 'passwordConfirm', 'Nhập lại mật khẩu', 'new-password', 'auth-password')}</div>${passwordMeterHtml}<button class='btn btn-primary auth-submit' type='submit'>Tạo tài khoản và tham gia</button></form><button class='auth-switch' type='button' data-action='auth-mode' data-mode='invite-login'>Đã có tài khoản? Đăng nhập</button>`;
+      body = `<form class='auth-form' data-auth-form='invite-register'><div class='auth-form-row-2'><div class='form-field'><label class='input-label' for='auth-name'>Họ và tên</label><input class='input' id='auth-name' name='displayName' autocomplete='name' required minlength='2' maxlength='120'/></div><div class='form-field'><label class='input-label' for='auth-email'>Email được mời</label><input class='input' id='auth-email' name='email' type='email' value='${S.fn.esc(S.state.invitationInfo ? S.state.invitationInfo.email : '')}' readonly/></div></div><div class='auth-form-row-2'>${S.fn.authPasswordField('auth-password', 'password', 'Mật khẩu (≥ 12 ký tự)', 'new-password')}${S.fn.authPasswordField('auth-password-confirm', 'passwordConfirm', 'Nhập lại mật khẩu', 'new-password', 'auth-password')}</div>${passwordMeterHtml}${authTermsHtml}<button class='btn btn-primary auth-submit' type='submit'>Tạo tài khoản &amp; tham gia</button></form><button class='auth-switch' type='button' data-action='auth-mode' data-mode='invite-login'>← Đã có tài khoản? Đăng nhập</button>`;
     } else if (S.state.authMode === 'register') {
-      title = 'Tạo cửa hàng mới';
+      title = 'Tạo tài khoản mới';
       subtitle = '';
-      body = `<form class='auth-form' data-auth-form='register'><input type='hidden' name='workspaceMode' value='shop'/><div class='auth-form-row-2'><div class='form-field'><label class='input-label' for='auth-name'>Tên của bạn</label><input class='input' id='auth-name' name='displayName' autocomplete='name' required minlength='2' maxlength='120'/></div><div class='form-field' data-shop-registration><label class='input-label' for='auth-store'>Tên cửa hàng</label><input class='input' id='auth-store' name='storeName' value='${S.fn.esc(S.state.registrationStoreName || '')}' autocomplete='organization' required minlength='2' maxlength='160'/></div></div><div class='form-field'><label class='input-label' for='auth-email'>Email quản trị</label><input class='input' id='auth-email' name='email' type='email' autocomplete='email' required maxlength='254'/></div><div class='auth-form-row-2'>${S.fn.authPasswordField('auth-password', 'password', 'Mật khẩu (≥ 12 ký tự)', 'new-password')}${S.fn.authPasswordField('auth-password-confirm', 'passwordConfirm', 'Nhập lại mật khẩu', 'new-password', 'auth-password')}</div> ${passwordMeterHtml}${captchaHtml}${referralSignupField()}<button class='btn btn-primary auth-submit' type='submit'>Tạo cửa hàng →</button></form>${firebaseQuickButtonsHtml}`;
+      body = `<form class='auth-form' data-auth-form='register'><input type='hidden' name='workspaceMode' value='shop'/><div class='auth-form-row-2'><div class='form-field'><label class='input-label' for='auth-name'>Họ và tên</label><input class='input' id='auth-name' name='displayName' autocomplete='name' required minlength='2' maxlength='120'/></div><div class='form-field' data-shop-registration><label class='input-label' for='auth-store'>Tên cửa hàng</label><input class='input' id='auth-store' name='storeName' value='${S.fn.esc(S.state.registrationStoreName || '')}' autocomplete='organization' required minlength='2' maxlength='160'/></div></div><div class='form-field'><label class='input-label' for='auth-email'>Email quản trị</label><input class='input' id='auth-email' name='email' type='email' autocomplete='email' required maxlength='254'/></div><div class='auth-form-row-2'>${S.fn.authPasswordField('auth-password', 'password', 'Mật khẩu (≥ 12 ký tự)', 'new-password')}${S.fn.authPasswordField('auth-password-confirm', 'passwordConfirm', 'Nhập lại mật khẩu', 'new-password', 'auth-password')}</div>${passwordMeterHtml}${captchaHtml}${referralSignupField()}${authTermsHtml}<button class='btn btn-primary auth-submit' type='submit'>Tạo tài khoản →</button></form>${firebaseQuickButtonsHtml}`;
     } else if (S.state.authMode === 'resend') {
       title = 'Gửi lại email xác nhận';
       subtitle = '';
       const needPwdForFirebase = Boolean(S.state.firebaseConfig?.enabled && !(window.firebase?.auth?.()?.currentUser));
-      body = `<form class='auth-form' data-auth-form='resend'><div class='form-field'><label class='input-label' for='auth-email'>Email</label><input class='input' id='auth-email' name='email' type='email' autocomplete='email' value='${S.fn.esc(S.state.pendingVerifyEmail || '')}' required maxlength='254'/></div>${needPwdForFirebase && !S.state.pendingVerifyPassword ? S.fn.authPasswordField('auth-resend-password', 'password', 'Mật khẩu tài khoản', 'current-password') : ''}${captchaHtml}<button class='btn btn-primary auth-submit' type='submit'>Gửi email xác nhận mới</button></form><div class='auth-secondary-links'><button class='link-button' type='button' data-action='auth-mode' data-mode='verify-email'>Đã có mã xác nhận?</button><button class='link-button' type='button' data-action='auth-mode' data-mode='login'>← Quay lại đăng nhập</button></div>`;
+      body = `<form class='auth-form' data-auth-form='resend'><div class='form-field'><label class='input-label' for='auth-email'>Email</label><input class='input' id='auth-email' name='email' type='email' autocomplete='email' value='${S.fn.esc(S.state.pendingVerifyEmail || '')}' required maxlength='254'/></div>${needPwdForFirebase && !S.state.pendingVerifyPassword ? S.fn.authPasswordField('auth-resend-password', 'password', 'Mật khẩu', 'current-password') : ''}${captchaHtml}<button class='btn btn-primary auth-submit' type='submit'>Gửi email xác nhận</button></form><div class='auth-secondary-links'><button class='link-button' type='button' data-action='auth-mode' data-mode='verify-email'>Nhập mã xác nhận</button><button class='link-button' type='button' data-action='auth-mode' data-mode='login'>← Đăng nhập</button></div>`;
     } else if (S.state.authMode === 'reset') {
       title = 'Đặt lại mật khẩu';
       subtitle = '';
-      body = `<form class='auth-form' data-auth-form='reset'><div class='form-field'><label class='input-label' for='auth-email'>Email</label><input class='input' id='auth-email' name='email' type='email' autocomplete='email' required maxlength='254'/></div>${captchaHtml}<button class='btn btn-primary auth-submit' type='submit'>Gửi email đặt lại mật khẩu</button></form><div class='auth-secondary-links'><button class='link-button' type='button' data-action='auth-mode' data-mode='reset-complete'>Đã có mã xác nhận trong email?</button><button class='link-button' type='button' data-action='auth-mode' data-mode='login'>← Quay lại đăng nhập</button></div>`;
+      body = `<form class='auth-form' data-auth-form='reset'><div class='form-field'><label class='input-label' for='auth-email'>Email</label><input class='input' id='auth-email' name='email' type='email' autocomplete='email' required maxlength='254'/></div>${captchaHtml}<button class='btn btn-primary auth-submit' type='submit'>Gửi yêu cầu đặt lại</button></form><div class='auth-secondary-links'><button class='link-button' type='button' data-action='auth-mode' data-mode='reset-complete'>Nhập mã đặt lại</button><button class='link-button' type='button' data-action='auth-mode' data-mode='login'>← Đăng nhập</button></div>`;
     } else if (S.state.authMode === 'reset-complete') {
-      title = 'Xác nhận email &amp; đặt mật khẩu mới';
+      title = 'Đặt mật khẩu mới';
       subtitle = '';
       const resetHashToken = new URLSearchParams(window.location.hash.slice(1)).get('reset') || '';
       const oobCode = S.state.pendingResetOobCode || '';
       const prefilledCode = resetHashToken || oobCode;
       const codeFieldHtml = resetHashToken
         ? `<input type='hidden' name='token' value='${S.fn.esc(resetHashToken)}'/>`
-        : `<div class='form-field'><label class='input-label' for='auth-reset-code'>Mã xác nhận hoặc liên kết từ email</label><input class='input' id='auth-reset-code' name='code' value='${S.fn.esc(prefilledCode)}' required maxlength='2048' autocomplete='off' placeholder='Dán mã oobCode hoặc liên kết từ email'/></div>`;
-      body = `<form class='auth-form' data-auth-form='reset-complete'>${codeFieldHtml}<div class='auth-form-row-2'>${S.fn.authPasswordField('auth-password', 'password', 'Mật khẩu mới (≥ 12 ký tự)', 'new-password')}${S.fn.authPasswordField('auth-password-confirm', 'passwordConfirm', 'Nhập lại mật khẩu', 'new-password', 'auth-password')}</div>${passwordMeterHtml}<button class='btn btn-primary auth-submit' type='submit'>Xác nhận &amp; cập nhật mật khẩu</button></form><button class='auth-switch' type='button' data-action='auth-mode' data-mode='login'>← Quay lại đăng nhập</button>`;
+        : `<div class='form-field'><label class='input-label' for='auth-reset-code'>Mã xác nhận</label><input class='input' id='auth-reset-code' name='code' value='${S.fn.esc(prefilledCode)}' required maxlength='2048' autocomplete='off' placeholder='Dán mã xác nhận'/></div>`;
+      body = `<form class='auth-form' data-auth-form='reset-complete'>${codeFieldHtml}<div class='auth-form-row-2'>${S.fn.authPasswordField('auth-password', 'password', 'Mật khẩu mới (≥ 12 ký tự)', 'new-password')}${S.fn.authPasswordField('auth-password-confirm', 'passwordConfirm', 'Nhập lại mật khẩu', 'new-password', 'auth-password')}</div>${passwordMeterHtml}<button class='btn btn-primary auth-submit' type='submit'>Cập nhật mật khẩu</button></form><button class='auth-switch' type='button' data-action='auth-mode' data-mode='login'>← Đăng nhập</button>`;
     } else {
       const invited = S.state.authMode === 'invite-login' && S.state.invitationInfo;
       if (invited) { title = 'Đăng nhập để tham gia'; subtitle = `${S.state.invitationInfo.storeName} · ${S.fn.staffRoleName(S.state.invitationInfo.role)}`; }
-      else { subtitle = ''; }
-      body = `<form class='auth-form' data-auth-form='login'><div class='form-field'><label class='input-label' for='auth-email'>Email đăng nhập</label><input class='input' id='auth-email' name='email' type='email' autocomplete='username' value='${S.fn.esc(invited ? S.state.invitationInfo.email : '')}' required maxlength='254'/></div>${S.fn.authPasswordField('auth-password', 'password', 'Mật khẩu', 'current-password')}<button class='btn btn-primary auth-submit' type='submit'>${invited ? 'Đăng nhập và tham gia' : 'Đăng nhập vào cửa hàng →'}</button></form><div class='auth-secondary-links'>${invited ? `<button class='link-button' type='button' data-action='auth-mode' data-mode='invite-register'>Tạo tài khoản mới</button><button class='link-button' type='button' data-action='auth-mode' data-mode='resend'>Gửi lại xác nhận</button>` : `<button class='link-button' type='button' data-action='auth-mode' data-mode='reset'>Quên mật khẩu?</button><button class='link-button' type='button' data-action='auth-mode' data-mode='verify-email'>Nhập mã xác nhận</button><button class='link-button' type='button' data-action='auth-mode' data-mode='resend'>Gửi lại xác nhận</button>`}</div>${invited ? '' : firebaseQuickButtonsHtml}`;
+      else { title = 'Đăng nhập'; subtitle = ''; }
+      body = `<form class='auth-form' data-auth-form='login'><div class='form-field'><label class='input-label' for='auth-email'>Email</label><input class='input' id='auth-email' name='email' type='email' autocomplete='username' value='${S.fn.esc(invited ? S.state.invitationInfo.email : '')}' required maxlength='254'/></div>${S.fn.authPasswordField('auth-password', 'password', 'Mật khẩu', 'current-password')}<button class='btn btn-primary auth-submit' type='submit'>${invited ? 'Đăng nhập &amp; tham gia' : 'Đăng nhập →'}</button></form><div class='auth-secondary-links'>${invited ? `<button class='link-button' type='button' data-action='auth-mode' data-mode='invite-register'>Tạo tài khoản mới</button><button class='link-button' type='button' data-action='auth-mode' data-mode='resend'>Gửi lại xác nhận</button>` : `<button class='link-button' type='button' data-action='auth-mode' data-mode='reset'>Quên mật khẩu?</button><button class='link-button' type='button' data-action='auth-mode' data-mode='verify-email'>Nhập mã xác nhận</button><button class='link-button' type='button' data-action='auth-mode' data-mode='resend'>Gửi lại xác nhận</button>`}</div>${invited ? '' : firebaseQuickButtonsHtml}`;
     }
     let htmlMessage = message ? S.fn.esc(message) : '';
     if (verificationUrl) htmlMessage += `<br/><a href='${S.fn.esc(verificationUrl)}'>${S.state.authMode === 'reset' ? 'Mở liên kết đặt lại mật khẩu' : 'Xác nhận email và kích hoạt cửa hàng'}</a>`;
@@ -1840,6 +1842,9 @@
     if (submit) submit.disabled = true;
     try {
       if (type === 'firebase-onboarding') {
+        if (!form.querySelector('input[name="acceptTerms"]')?.checked) {
+          throw new Error('Vui lòng xác nhận đồng ý với Điều khoản sử dụng và Chính sách bảo mật.');
+        }
         if (!S.state.firebasePendingIdToken) throw new Error('Phiên xác thực đã hết hạn. Hãy đăng nhập lại.');
         const result = await S.fn.apiRequest('/api/auth/firebase', {
           method: 'POST',
@@ -1899,6 +1904,9 @@
       } else if (type === 'invite-accept') {
         await S.fn.acceptStoreInvitation();
       } else if (type === 'register') {
+        if (!form.querySelector('input[name="acceptTerms"]')?.checked) {
+          throw new Error('Vui lòng xác nhận đồng ý với Điều khoản sử dụng và Chính sách bảo mật.');
+        }
         const displayName = String(data.get('displayName') || '').trim();
         const storeName = String(data.get('storeName') || '').trim();
         const workspaceMode = String(data.get('workspaceMode') || 'shop');
@@ -2034,6 +2042,9 @@
         S.state.authMode = 'login';
         S.fn.renderAuth(result.message, 'success');
       } else if (type === 'invite-register') {
+        if (!form.querySelector('input[name="acceptTerms"]')?.checked) {
+          throw new Error('Vui lòng xác nhận đồng ý với Điều khoản sử dụng và Chính sách bảo mật.');
+        }
         if (!S.state.invitationToken || !S.state.invitationInfo || S.state.invitationInfo.status !== 'pending') throw new Error('Lời mời không còn hiệu lực. Hãy xin chủ cửa hàng gửi liên kết mới.');
         const result = await S.fn.apiRequest(`/api/invitations/${encodeURIComponent(S.state.invitationToken)}/register`, {
           method: 'POST', body: { displayName: String(data.get('displayName') || '').trim(), password: String(data.get('password') || '') },

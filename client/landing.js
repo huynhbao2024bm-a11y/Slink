@@ -79,47 +79,30 @@
 
   S.fn.renderAuthPortalAside = function renderAuthPortalAside(mode) {
     const isRegisterFlow = mode === 'register' || mode === 'invite-register';
-    const badge = isRegisterFlow ? '✦ Khởi tạo nhanh' : '● Đồng bộ thời gian thực';
     const heading = isRegisterFlow
-      ? 'Không gian riêng cho cửa hàng của bạn.'
-      : 'Quầy quản lý bán hàng Slink.';
-    const lead = isRegisterFlow
-      ? 'Dữ liệu tách biệt theo từng cửa hàng, sẵn sàng bán ngay.'
-      : 'Lên đơn, tra tồn kho và đối soát ca tiền mặt trong một nơi.';
-    const previewImg = isRegisterFlow ? './assets/slink-showcase-web-dashboard.webp' : './assets/slink-showcase-web-pos.webp';
-    const previewTitle = isRegisterFlow ? 'Slink · Tổng quan cửa hàng' : 'Slink · Quầy bán hàng POS';
-    const highlights = isRegisterFlow
-      ? [
-          ['1', 'Không chèn dữ liệu mẫu', 'Cửa hàng mới hoàn toàn sạch sẽ.'],
-          ['2', 'Đủ nghiệp vụ bán lẻ', 'POS, đa kho, biến thể và sổ quỹ.'],
-          ['3', 'Bảo mật chuẩn mực', 'Mật khẩu ≥ 12 ký tự, tách phiên thiết bị.'],
-        ]
-      : [
-          ['✓', 'Thu ngân nhanh gọn', 'Tách phương thức thanh toán và in hóa đơn.'],
-          ['✓', 'Phân quyền theo kho', '5 vai trò với phạm vi kho rõ ràng.'],
-          ['✓', 'Kiểm soát an toàn', 'Phiên bảo vệ CSRF và nhật ký kiểm toán.'],
-        ];
-    const itemsHtml = highlights.map(function (item) {
-      return `<div class='auth-aside-item'><span class='lp-check-badge' aria-hidden='true'>${item[0]}</span><div><strong>${esc(item[1])}</strong><small>${esc(item[2])}</small></div></div>`;
+      ? 'Khởi tạo đúng mô hình kinh doanh.'
+      : 'Vận hành chuẩn từng ngành hàng.';
+    const verticals = [
+      'Quán cà phê / Đồ uống',
+      'Nhà hàng phục vụ bàn',
+      'Khách sạn / Lưu trú',
+      'Shop quần áo / Thời trang',
+      'Đại lý / Bán sỉ',
+    ];
+    const pillsHtml = verticals.map(function (label) {
+      return `<span class='auth-aside-pill'>${esc(label)}</span>`;
     }).join('');
 
     return `<aside class='auth-portal-aside'>
       <div class='auth-aside-top'>
-        <span class='auth-aside-badge'>${badge}</span>
-        <h2>${esc(heading)}</h2>
-        <p>${esc(lead)}</p>
+        <span class='auth-aside-brand'>${slinkBrandLogoHtml()}</span>
+        <h2 class='metallic-ink'>${esc(heading)}</h2>
       </div>
-      <div class='auth-aside-showcase' aria-hidden='true'>
-        <div class='auth-aside-frame'>
-          <div class='lp-3d-desktop-bar'><i></i><i></i><i></i><span>${previewTitle}</span></div>
-          <img class='auth-aside-showcase-img' src='${previewImg}' alt='' width='1440' height='900' loading='eager' decoding='async'/>
-          <div class='lp-3d-glare'></div>
-        </div>
-        <span class='auth-aside-chip auth-aside-chip-top'><i aria-hidden='true'></i>Số nguyên VND</span>
-        <span class='auth-aside-chip auth-aside-chip-bottom'><i aria-hidden='true'></i>Đồng bộ kho tức thì</span>
+      <div class='auth-aside-pills'>${pillsHtml}</div>
+      <div class='auth-aside-meta'>
+        <span class='auth-aside-stat'><strong>VND</strong><span>Số nguyên chuẩn xác</span></span>
+        <span class='auth-aside-stat'><strong>5 mô hình</strong><span>Không gian riêng biệt</span></span>
       </div>
-      <div class='auth-aside-highlights'>${itemsHtml}</div>
-      <div class='auth-aside-apk'><a class='lp-inline-link' href='/download/android'>${icon('download', 15)}<span>Tải ứng dụng Android (.apk) mới nhất</span><em class='lp-pill-tag ok'>Android 10+</em></a></div>
     </aside>`;
   };
 

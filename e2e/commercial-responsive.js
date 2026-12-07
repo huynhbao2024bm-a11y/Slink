@@ -111,6 +111,10 @@ async function registerOwnerInBrowser(page, origin) {
   await page.fill("form[data-auth-form='register'] input[name='password']", 'correct horse battery staple 77');
   await page.fill("form[data-auth-form='register'] input[name='passwordConfirm']", 'correct horse battery staple 77');
   await page.click("form[data-auth-form='register'] button[type='submit']");
+  const stillOnRegister = await page.locator("form[data-auth-form='register']").isVisible();
+  assert.equal(stillOnRegister, true, 'register must require accepting Terms before submitting');
+  await page.check("form[data-auth-form='register'] input[name='acceptTerms']");
+  await page.click("form[data-auth-form='register'] button[type='submit']");
 
   await completeSequentialOnboarding(page, { model: 'fashion' });
   return { email };

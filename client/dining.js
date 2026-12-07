@@ -104,34 +104,38 @@
       .dining-topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
       .dining-topbar h1{margin:0;font-size:clamp(1.2rem,2vw,1.5rem);font-weight:750;color:var(--ink,#0f172a)}
       .dining-subtabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-      .dining-subtab{min-height:40px;padding:7px 14px;border-radius:999px;border:1px solid var(--border,#e2e8f0);background:var(--surface,#fff);color:var(--ink,#0f172a);font-weight:650;font-size:13.5px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
-      .dining-subtab.is-active{background:var(--primary,#0f6b4e);color:#fff;border-color:var(--primary,#0f6b4e)}
+      .dining-subtab{min-height:40px;padding:7px 14px;border-radius:999px;border:1px solid rgba(15,42,34,.12);background:linear-gradient(145deg,rgba(255,255,255,.86),rgba(240,247,244,.72));-webkit-backdrop-filter:blur(22px) saturate(185%);backdrop-filter:blur(22px) saturate(185%);box-shadow:inset 0 1px 0 #fff,0 4px 10px -4px rgba(15,35,28,.08);color:var(--ink,#0f172a);font-weight:650;font-size:13.5px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;transition:transform .34s cubic-bezier(.34,1.56,.64,1),background .2s ease}
+      .dining-subtab:hover{transform:translateY(-1.5px)}
+      .dining-subtab.is-active{background:linear-gradient(180deg,#127B5A 0%,#0F6B4E 100%);color:#fff;border-color:#0B553E;box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 8px 18px -6px rgba(15,107,78,.36)}
       .dining-mode-bar,.dining-pill-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-      .dining-mode-bar{padding:4px;background:var(--surface-subtle,#f1f5f9);border:1px solid var(--border,#e2e8f0);border-radius:12px;width:fit-content;max-width:100%}
-      .dining-mode-btn{min-height:38px;padding:6px 14px;border:0;border-radius:9px;background:transparent;color:var(--muted,#475569);font-weight:700;font-size:13.5px;cursor:pointer}
-      .dining-mode-btn.is-active{background:#fff;color:var(--primary,#0f6b4e);box-shadow:0 1px 4px rgba(15,23,42,.08)}
-      .dining-chip{min-height:36px;padding:5px 12px;border-radius:999px;border:1px solid var(--border,#e2e8f0);background:#fff;color:var(--ink,#0f172a);font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
-      .dining-chip.is-active{background:var(--primary-soft,#e6f4ef);color:var(--primary,#0f6b4e);border-color:var(--primary,#0f6b4e)}
+      .dining-mode-bar{padding:4px;background:rgba(232,242,238,.78);-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);border:1px solid rgba(15,42,34,.11);box-shadow:inset 0 1px 0 rgba(255,255,255,.78);border-radius:14px;width:fit-content;max-width:100%}
+      .dining-mode-btn{min-height:38px;padding:6px 14px;border:0;border-radius:10px;background:transparent;color:var(--muted,#475569);font-weight:700;font-size:13.5px;cursor:pointer;transition:transform .28s cubic-bezier(.34,1.56,.64,1),background .18s ease}
+      .dining-mode-btn.is-active{background:#fff;color:var(--primary,#0f6b4e);box-shadow:0 4px 10px -2px rgba(15,35,28,.12)}
+      .dining-chip{min-height:36px;padding:5px 12px;border-radius:999px;border:1px solid rgba(15,42,34,.11);background:#fff;color:var(--ink,#0f172a);font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;box-shadow:0 2px 6px -2px rgba(15,35,28,.06);transition:transform .28s cubic-bezier(.34,1.56,.64,1)}
+      .dining-chip:hover{transform:translateY(-1px)}
+      .dining-chip.is-active{background:var(--primary-soft,#ecf9f3);color:var(--primary,#0f6b4e);border-color:var(--primary,#0f6b4e)}
       .dining-search-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
       .dining-search-row input{flex:1 1 200px;min-width:0}
       .dining-drink-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,158px),1fr));gap:10px}
-      .dining-drink-card{position:relative;display:grid;gap:8px;align-content:space-between;padding:12px;border:1px solid var(--border,#e2e8f0);border-radius:12px;background:#fff;text-align:left;cursor:pointer;min-height:88px;transition:border-color 140ms ease,transform 120ms ease}
-      .dining-drink-card:hover:not(.is-out){border-color:var(--primary,#0f6b4e);transform:translateY(-1px)}
-      .dining-drink-card.is-out{opacity:.58;background:#f8fafc;cursor:not-allowed}
+      .dining-drink-card{position:relative;display:grid;gap:8px;align-content:space-between;padding:12px;border:1px solid rgba(15,42,34,.11);border-radius:14px;background:#fff;text-align:left;cursor:pointer;min-height:88px;box-shadow:inset 0 1px 0 #fff,0 10px 22px -10px rgba(15,35,28,.12),0 3px 8px -2px rgba(15,35,28,.05);transition:transform .34s cubic-bezier(.22,1.38,.36,1),border-color .16s ease,box-shadow .34s ease}
+      .dining-drink-card:hover:not(.is-out){border-color:rgba(15,107,78,.42);transform:translateY(-2px);box-shadow:inset 0 1px 0 #fff,0 16px 30px -10px rgba(15,107,78,.18)}
+      .dining-drink-card:active:not(.is-out){transform:scale(.97);transition-duration:.09s}
+      .dining-drink-card.is-out{opacity:.58;background:#f4f8f6;cursor:not-allowed}
       .dining-drink-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
       .dining-drink-name{font-weight:700;font-size:14px;color:var(--ink,#0f172a);line-height:1.3;min-width:0}
       .dining-drink-price{font-weight:750;font-size:14px;color:var(--primary,#0f6b4e);font-variant-numeric:tabular-nums}
-      .dining-86-btn{flex-shrink:0;padding:2px 8px;font-size:11px;border-radius:999px;border:1px solid var(--border,#e2e8f0);background:#fff;color:var(--muted,#64748b);cursor:pointer}
+      .dining-86-btn{flex-shrink:0;padding:2px 8px;font-size:11px;border-radius:999px;border:1px solid rgba(15,42,34,.12);background:#f8fbfa;color:var(--muted,#64748b);cursor:pointer}
       .dining-table-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,154px),1fr));gap:10px}
-      .dining-table-card{display:grid;gap:6px;padding:12px;border:1.5px solid var(--border,#e2e8f0);border-radius:12px;background:#fff;text-align:left;cursor:pointer;min-height:94px}
+      .dining-table-card{display:grid;gap:6px;padding:12px;border:1px solid rgba(15,42,34,.11);border-radius:14px;background:#fff;text-align:left;cursor:pointer;min-height:94px;box-shadow:inset 0 1px 0 #fff,0 10px 22px -10px rgba(15,35,28,.12);transition:transform .34s cubic-bezier(.22,1.38,.36,1),border-color .16s ease}
+      .dining-table-card:hover{transform:translateY(-2px)}
       .dining-table-card.is-occupied{border-color:#f59e0b;background:#fffbeb}
       .dining-table-card.is-reserved{border-color:#3b82f6;background:#eff6ff}
-      .dining-table-card.is-selected{box-shadow:0 0 0 2px var(--primary,#0f6b4e);border-color:var(--primary,#0f6b4e)}
+      .dining-table-card.is-selected{box-shadow:0 0 0 2px rgba(15,107,78,.22),0 14px 28px -10px rgba(15,107,78,.22);border-color:var(--primary,#0f6b4e)}
       .dining-table-head{display:flex;justify-content:space-between;align-items:center;gap:6px;font-weight:750;font-size:14px}
-      .dining-ticket{display:grid;gap:12px;padding:14px;border:1px solid var(--border,#e2e8f0);border-radius:14px;background:#fff}
-      .dining-ticket-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-bottom:10px;border-bottom:1px solid var(--border,#e2e8f0)}
+      .dining-ticket{display:grid;gap:12px;padding:16px;border:1px solid rgba(15,42,34,.12);border-radius:18px;background:linear-gradient(155deg,rgba(255,255,255,.84),rgba(242,248,245,.68));-webkit-backdrop-filter:blur(28px) saturate(195%);backdrop-filter:blur(28px) saturate(195%);box-shadow:inset 0 1.5px 0 #fff,inset 0 0 0 1px rgba(255,255,255,.72),0 22px 46px -14px rgba(15,35,28,.16)}
+      .dining-ticket-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-bottom:10px;border-bottom:1px solid rgba(15,42,34,.09)}
       .dining-ticket-lines{display:grid;gap:8px;margin:0;padding:0;list-style:none}
-      .dining-ticket-line{display:grid;gap:6px;padding:10px;border:1px solid var(--border,#e2e8f0);border-radius:10px;background:#f8fafc}
+      .dining-ticket-line{display:grid;gap:6px;padding:10px;border:1px solid rgba(15,42,34,.10);border-radius:12px;background:#fff;box-shadow:0 4px 10px -4px rgba(15,35,28,.08)}
       .dining-line-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
       .dining-line-meta{display:flex;flex-wrap:wrap;gap:5px;font-size:12px;color:var(--muted,#64748b)}
       .dining-line-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
