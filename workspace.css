@@ -6984,3 +6984,179 @@ body.pos-fullscreen .view {
     width: 100%;
   }
 }
+
+/* Secondary-page Liquid Glass Polish, Barcodes, Role Distinctions & Responsive Toolbars */
+.pos-product .product-thumb.is-visual .product-thumb-mono {
+  font-size: 26px;
+}
+
+.pos-product .product-thumb.is-visual .product-thumb-ico {
+  right: 8px;
+  bottom: 8px;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+}
+
+.pos-product .product-thumb.is-visual .product-thumb-ico svg {
+  width: 14px;
+  height: 14px;
+}
+
+.pos-card-barcode {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pos-card-barcode .mini-barcode-svg svg {
+  height: 13px;
+  max-width: 58px;
+}
+
+.pos-price-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  margin-top: auto;
+}
+
+.inv-mini-barcode .mini-barcode-svg svg {
+  height: 14px;
+  width: auto;
+  max-width: 78px;
+}
+
+.pos-card-sku {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dining-drink-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.dining-drink-body {
+  display: grid;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+}
+
+.dining-drink-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  flex: none;
+}
+
+.customer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.customer-toolbar .customer-main-search {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.customer-toolbar .customer-more-filters {
+  margin: 0;
+  min-height: 40px;
+  white-space: nowrap;
+}
+
+.auth-invited-banner {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.72);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(15, 107, 78, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.auth-invited-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.auth-invited-meta {
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.staff-role-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.72);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--glass-border, rgba(15, 42, 34, 0.11));
+}
+
+.staff-role-legend-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  margin-right: 4px;
+}
+
+.staff-person-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.profile-button small {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+@media (max-width: 767px) {
+  .topbar-right .role-pill {
+    font-size: 11px;
+    padding: 2px 7px;
+  }
+  .customer-toolbar {
+    align-items: stretch;
+  }
+  .customer-toolbar .toolbar-right {
+    flex: none;
+  }
+}

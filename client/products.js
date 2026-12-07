@@ -3,10 +3,20 @@
 
   S.fn.productThumb = function productThumb(product, extra) {
     const hasPhoto = Boolean(product?.imageUrl);
-    const inner = hasPhoto
-      ? `<img data-product-photo src='${S.fn.esc(product.imageUrl)}' alt='' loading='lazy' decoding='async'/>`
-      : S.fn.icon('package', 18);
-    return `<span class='product-thumb ${hasPhoto ? 'with-photo ' : ''}${extra || ''}'>${inner}</span>`;
+    if (hasPhoto) {
+      return `<span class='product-thumb with-photo ${extra || ''}'><img data-product-photo src='${S.fn.esc(product.imageUrl)}' alt='${S.fn.esc(product?.name || '')}' loading='lazy' decoding='async'/></span>`;
+    }
+    const name = String(product?.name || product?.groupName || 'SP').trim();
+    const cat = String(product?.category || '').toLowerCase();
+    const words = name.split(/\s+/).filter(Boolean);
+    const mono = (words.length >= 2 ? words[0][0] + words[1][0] : name.slice(0, 2)).toUpperCase();
+    const tone = cat.includes('cà phê') || cat.includes('trà') || cat.includes('đồ uống') ? 'tone-cafe'
+      : cat.includes('món') || cat.includes('lẩu') || cat.includes('ăn') ? 'tone-food'
+      : cat.includes('áo') || cat.includes('váy') || cat.includes('đầm') || cat.includes('quần') ? 'tone-fashion'
+      : cat.includes('nguyên') || cat.includes('thùng') || cat.includes('sỉ') ? 'tone-stock'
+      : 'tone-emerald';
+    const iconName = tone === 'tone-fashion' ? 'tag' : tone === 'tone-stock' ? 'layers' : 'box';
+    return `<span class='product-thumb is-visual ${tone} ${extra || ''}' aria-hidden='true'><span class='product-thumb-mono'>${S.fn.esc(mono)}</span><span class='product-thumb-ico'>${S.fn.icon(iconName, 14)}</span></span>`;
   }
 
 
@@ -156,8 +166,8 @@
     const batchBadge = product.batchTracked ? ` <span class='badge badge-info'>Lô/HSD</span>` : '';
     const warrantyBadge = product.warrantyMonths > 0 ? ` <span class='badge badge-info serial-warranty-badge'>BH ${S.fn.number(product.warrantyMonths)}T</span>` : '';
     const checked = S.state.selectedProductIds && S.state.selectedProductIds.has(product.id) ? 'checked' : '';
-    const barcodeSvg = product.barcode && window.SlinkBarcodeTools?.renderBarcodeSvg
-      ? window.SlinkBarcodeTools.renderBarcodeSvg(product.barcode, { barHeight: 22, showText: false })
+    const barcodeSvg = product.barcode && S.fn.renderMiniBarcodeSvg
+      ? S.fn.renderMiniBarcodeSvg(product.barcode)
       : '';
     const barcodeCell = product.barcode
       ? `<button type='button' class='product-barcode-btn' data-action='print-barcode-single' data-id='${S.fn.esc(product.id)}' title='Bấm để in tem mã vạch'>${barcodeSvg}<small>${S.fn.esc(product.barcode)}</small></button>`
@@ -165,7 +175,7 @@
     const priceCell = showCost
       ? `<span class='product-name-stack'><strong>${S.fn.money(product.price)}</strong><small>Vốn ${product.cost == null ? '—' : S.fn.money(product.cost)}</small></span>`
       : `<strong>${S.fn.money(product.price)}</strong>`;
-    return `<tr><td><input type='checkbox' data-action='product-select' data-id='${S.fn.esc(product.id)}' ${checked} aria-label='Chọn ${S.fn.esc(product.name)}'/></td><td><div class='product-cell'>${S.fn.productThumb(product)}<span class='product-name-stack'><button type='button' class='link-button' data-action='product-detail' data-id='${S.fn.esc(product.id)}' style='padding:0;text-align:left;color:var(--ink)'><strong>${S.fn.esc(product.name)}</strong></button>${serialBadge}${batchBadge}${warrantyBadge}${attributes ? `<small>${S.fn.esc(attributes)}</small>` : ''}</span></div></td><td><span class='muted' style='font-size:12.5px'>${S.fn.esc(product.sku)}</span></td><td>${barcodeCell}</td><td>${S.fn.esc(product.category)}</td><td>${S.fn.esc(product.unit)}</td><td class='text-right'>${priceCell}</td><td class='text-right'><span class='stock-number ${product.inventoryTracked && product.stock <= 0 ? 'out' : product.inventoryTracked && product.stock <= product.minStock ? 'low' : ''}'>${product.inventoryTracked ? S.fn.number(product.stock) : '—'}</span></td><td>${S.fn.stockBadge(product)}</td><td class='text-right'><button class='row-action' data-action='product-detail' data-id='${S.fn.esc(product.id)}' aria-label='Chi tiết &amp; Thẻ kho ${S.fn.esc(product.name)}' title='Chi tiết &amp; Thẻ kho'>${S.fn.icon('layers', 15)}</button>${canEdit ? `<button class='row-action' data-action='add-product-units' data-id='${product.id}' aria-label='Thêm tồn hoặc quét mã cho ${S.fn.esc(product.name)}' title='Thêm tồn / Quét mã'>＋</button>` : ''}${product.batchTracked && S.fn.hasPerm('manageInventory') ? `<button class='row-action' data-action='open-product-batches' data-id='${product.id}' aria-label='Quản lý lô &amp; HSD ${S.fn.esc(product.name)}' title='Lô hàng &amp; HSD'>Lô</button>` : ''}${product.serialTracked ? `<button class='row-action' data-action='view-product-serials' data-id='${product.id}' aria-label='Xem danh sách mã riêng của ${S.fn.esc(product.name)}' title='Danh sách mã riêng'>#</button>` : ''}<button class='row-action' data-action='print-barcode-single' data-id='${product.id}' aria-label='In tem mã vạch ${S.fn.esc(product.name)}' title='In tem mã vạch'>${S.fn.icon('scan', 15)}</button>${canViewPriceHistory ? `<button class='row-action' data-action='product-price-history' data-id='${product.id}' aria-label='Xem lịch sử giá ${S.fn.esc(product.name)}' title='Lịch sử giá'>${S.fn.icon('clock', 15)}</button>` : ''}${canEdit ? `<button class='row-action' data-action='edit-product' data-id='${product.id}' aria-label='Sửa ${S.fn.esc(product.name)}'>•••</button>` : ''}</td></tr>`;
+    return `<tr><td><input type='checkbox' data-action='product-select' data-id='${S.fn.esc(product.id)}' ${checked} aria-label='Chọn ${S.fn.esc(product.name)}'/></td><td><div class='product-cell'>${S.fn.productThumb(product)}<span class='product-name-stack'><button type='button' class='link-button' data-action='product-detail' data-id='${S.fn.esc(product.id)}' style='padding:0;text-align:left;color:var(--ink)'><strong>${S.fn.esc(product.name)}</strong></button>${serialBadge}${batchBadge}${warrantyBadge}${attributes ? `<small>${S.fn.esc(attributes)}</small>` : ''}</span></div></td><td><span class='muted' style='font-size:12.5px'>${S.fn.esc(product.sku)}</span></td><td>${barcodeCell}</td><td>${S.fn.esc(product.category)}</td><td>${S.fn.esc(product.unit)}</td><td class='text-right'>${priceCell}</td><td class='text-right'><span class='stock-number ${product.inventoryTracked && product.stock <= 0 ? 'out' : product.inventoryTracked && product.stock <= product.minStock ? 'low' : ''}'>${product.inventoryTracked ? S.fn.number(product.stock) : '—'}</span></td><td>${S.fn.stockBadge(product)}</td><td class='text-right'><div class='row-action-group'><button class='row-action' data-action='product-detail' data-id='${S.fn.esc(product.id)}' aria-label='Chi tiết &amp; Thẻ kho ${S.fn.esc(product.name)}' title='Chi tiết &amp; Thẻ kho'>${S.fn.icon('layers', 15)}</button>${canEdit ? `<button class='row-action' data-action='add-product-units' data-id='${product.id}' aria-label='Thêm tồn hoặc quét mã cho ${S.fn.esc(product.name)}' title='Thêm tồn / Quét mã'>＋</button>` : ''}${product.batchTracked && S.fn.hasPerm('manageInventory') ? `<button class='row-action' data-action='open-product-batches' data-id='${product.id}' aria-label='Quản lý lô &amp; HSD ${S.fn.esc(product.name)}' title='Lô hàng &amp; HSD'>Lô</button>` : ''}${product.serialTracked ? `<button class='row-action' data-action='view-product-serials' data-id='${product.id}' aria-label='Xem danh sách mã riêng của ${S.fn.esc(product.name)}' title='Danh sách mã riêng'>#</button>` : ''}<button class='row-action' data-action='print-barcode-single' data-id='${product.id}' aria-label='In tem mã vạch ${S.fn.esc(product.name)}' title='In tem mã vạch'>${S.fn.icon('scan', 15)}</button>${canViewPriceHistory ? `<button class='row-action' data-action='product-price-history' data-id='${product.id}' aria-label='Xem lịch sử giá ${S.fn.esc(product.name)}' title='Lịch sử giá'>${S.fn.icon('clock', 15)}</button>` : ''}${canEdit ? `<button class='row-action' data-action='edit-product' data-id='${product.id}' aria-label='Sửa ${S.fn.esc(product.name)}'>•••</button>` : ''}</div></td></tr>`;
   }
 
 

@@ -378,12 +378,15 @@
       const toggle86 = canEditMenu()
         ? `<button type='button' class='dining-86-btn' data-dining-action='toggle-avail' data-product-id='${e(p.id)}' data-unavailable='${unavailable.has(p.id) ? 'true' : 'false'}'>${unavailable.has(p.id) ? 'Mở bán' : 'Hết'}</button>`
         : '';
-      return `<div class='dining-drink-card${isOut ? ' is-out' : ''}' role='button' tabindex='${isOut ? '-1' : '0'}' data-dining-action='${isOut ? '' : 'cafe-pick'}' data-product-id='${e(p.id)}' aria-disabled='${isOut ? 'true' : 'false'}'>
+      const thumbHtml = p.imageUrl && S.fn.productThumb ? S.fn.productThumb(p, 'dining-drink-thumb') : '';
+      return `<div class='dining-drink-card${isOut ? ' is-out' : ''}${thumbHtml ? ' has-thumb' : ''}' role='button' tabindex='${isOut ? '-1' : '0'}' data-dining-action='${isOut ? '' : 'cafe-pick'}' data-product-id='${e(p.id)}' aria-disabled='${isOut ? 'true' : 'false'}'>
+        ${thumbHtml ? `<div class='dining-drink-main'>${thumbHtml}<div class='dining-drink-body'>` : ''}
         <div class='dining-drink-head'><span class='dining-drink-name'>${e(p.name)}</span>${toggle86}</div>
         <div style='display:flex;justify-content:space-between;align-items:center;gap:6px'>
           <span class='dining-drink-price'>${e(money(p.sale_price_vnd))}</span>
           ${isOut ? "<span class='badge badge-neutral'>Hết món</span>" : ''}
         </div>
+        ${thumbHtml ? `</div></div>` : ''}
       </div>`;
     }).join('');
 

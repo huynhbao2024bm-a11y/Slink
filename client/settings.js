@@ -466,8 +466,10 @@
       const statusBadge = m.status === 'active'
         ? `<span class='badge badge-success'>Hoạt động</span>`
         : `<span class='badge badge-neutral'>Tạm khóa</span>`;
-      return `<tr><td><strong>${S.fn.esc(m.display_name || m.email)}</strong></td><td>${S.fn.esc(S.fn.staffRoleName(m.role))}</td><td>${S.fn.esc(scopeText)}</td><td>${statusBadge}</td></tr>`;
+      const roleCell = S.fn.renderRolePill ? S.fn.renderRolePill(m.role) : S.fn.esc(S.fn.staffRoleName(m.role));
+      return `<tr><td><strong>${S.fn.esc(m.display_name || m.email)}</strong></td><td>${roleCell}</td><td>${S.fn.esc(scopeText)}</td><td>${statusBadge}</td></tr>`;
     }).join('');
+    const currentRoleCell = S.fn.renderRolePill ? S.fn.renderRolePill(S.state.store.role) : S.fn.esc(S.fn.staffRoleName(S.state.store.role));
     const whBadges = warehouses.map(w => `<span class='badge badge-neutral'>${S.fn.esc(w.name)}${w.is_default ? ' · Chính' : ''}</span>`).join(' ');
     return `<section class='panel settings-panel settings-card'>
       <div class='settings-card-head'>
@@ -475,7 +477,7 @@
         ${isOwner ? `<button type='button' class='btn btn-primary' data-route='staff'>Quản lý nhân viên →</button>` : ''}
       </div>
       <dl class='settings-identity'>
-        <div><dt>Vai trò hiện tại</dt><dd>${S.fn.esc(S.fn.staffRoleName(S.state.store.role))}</dd></div>
+        <div><dt>Vai trò hiện tại</dt><dd>${currentRoleCell}</dd></div>
         <div><dt>Chi nhánh / Kho</dt><dd>${whBadges || `${S.fn.number(warehouses.length)} kho`}</dd></div>
         ${isOwner ? `<div><dt>Nhân viên</dt><dd>${S.fn.number(activeCount)}/${S.fn.number(members.length)} hoạt động${pendingInvites ? ` · ${S.fn.number(pendingInvites)} chờ` : ''}</dd></div>` : ''}
       </dl>
@@ -654,7 +656,7 @@
 
   S.fn.renderAccountSummary = function renderAccountSummary() {
     const user = S.state.authSession.user;
-    return `<section class='panel settings-panel'><h2>Tài khoản</h2><dl class='settings-identity'><div><dt>Tên</dt><dd>${S.fn.esc(user.displayName)}</dd></div><div><dt>Email</dt><dd>${S.fn.esc(user.email)}</dd></div><div><dt>Vai trò</dt><dd>${S.fn.esc(S.fn.staffRoleName(S.state.store.role))}</dd></div></dl><div class='settings-actions'>${user.platformAdmin ? `<a class='btn btn-secondary' href='/quan-tri-noi-bo'>Quản trị Slink</a>` : ''}${S.state.authSession.stores.length > 1 ? `<button class='btn btn-secondary' type='button' data-action='store-picker'>Đổi cửa hàng</button>` : ''}<button class='btn btn-secondary' type='button' data-action='account-logout'>Đăng xuất</button></div></section>`;
+    return `<section class='panel settings-panel'><h2>Tài khoản</h2><dl class='settings-identity'><div><dt>Tên</dt><dd>${S.fn.esc(user.displayName)}</dd></div><div><dt>Email</dt><dd>${S.fn.esc(user.email)}</dd></div><div><dt>Vai trò</dt><dd>${S.fn.renderRolePill ? S.fn.renderRolePill(S.state.store.role) : S.fn.esc(S.fn.staffRoleName(S.state.store.role))}</dd></div></dl><div class='settings-actions'>${user.platformAdmin ? `<a class='btn btn-secondary' href='/quan-tri-noi-bo'>Quản trị Slink</a>` : ''}${S.state.authSession.stores.length > 1 ? `<button class='btn btn-secondary' type='button' data-action='store-picker'>Đổi cửa hàng</button>` : ''}<button class='btn btn-secondary' type='button' data-action='account-logout'>Đăng xuất</button></div></section>`;
   }
 
 

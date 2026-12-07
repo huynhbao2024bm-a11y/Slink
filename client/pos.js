@@ -750,7 +750,10 @@
 
   S.fn.posProductButton = function posProductButton(product) {
     const stockText = product.inventoryTracked ? `Còn ${S.fn.number(S.fn.availableForSale(product))}` : 'Không tồn';
-    return `<button class='pos-product' data-has-photo='${Boolean(product.imageUrl)}' data-action='add-cart' data-id='${product.id}'>${S.fn.productThumb(product)}<strong class='pos-product-title'>${S.fn.esc(product.name)}</strong><div class='pos-price-row'><span class='pos-price'>${S.fn.money(product.price)}</span><span class='pos-stock'>${stockText}</span></div></button>`;
+    const codeHtml = product.barcode && S.fn.renderMiniBarcodeSvg
+      ? `<div class='pos-card-barcode'>${S.fn.renderMiniBarcodeSvg(product.barcode)}<span>${S.fn.esc(product.barcode)}</span></div>`
+      : (product.sku ? `<div class='pos-card-sku mono'>${S.fn.esc(product.sku)}</div>` : '');
+    return `<button class='pos-product' data-has-photo='${Boolean(product.imageUrl)}' data-action='add-cart' data-id='${product.id}'>${S.fn.productThumb(product)}<strong class='pos-product-title'>${S.fn.esc(product.name)}</strong>${codeHtml}<div class='pos-price-row'><span class='pos-price'>${S.fn.money(product.price)}</span><span class='pos-stock'>${stockText}</span></div></button>`;
   }
 
 
@@ -794,7 +797,8 @@
 
 
   S.fn.posProductListRow = function posProductListRow(product) {
-    return `<tr class='pos-fast-scan-row' data-action='add-cart' data-id='${product.id}' role='button' tabindex='0'><td><div class='product-cell'>${S.fn.productThumb(product)}<span class='product-name-stack'><strong>${S.fn.esc(product.name)}</strong><small>${S.fn.esc(product.sku)} · ${S.fn.esc(product.unit)}</small></span></div></td><td class='text-right'><strong>${S.fn.money(product.price)}</strong></td><td class='text-right'>${product.inventoryTracked ? S.fn.number(S.fn.availableForSale(product)) : '∞'}</td><td class='text-right' data-pos-list-qty><span class='muted'>＋</span></td></tr>`;
+    const barcodeMini = product.barcode && S.fn.renderMiniBarcodeSvg ? `<span class='inv-mini-barcode'>${S.fn.renderMiniBarcodeSvg(product.barcode)}</span>` : '';
+    return `<tr class='pos-fast-scan-row' data-action='add-cart' data-id='${product.id}' role='button' tabindex='0'><td><div class='product-cell'>${S.fn.productThumb(product)}<span class='product-name-stack'><strong>${S.fn.esc(product.name)}</strong><small>${S.fn.esc(product.sku)} · ${S.fn.esc(product.unit)}${product.barcode ? ` · ${S.fn.esc(product.barcode)}` : ''}</small>${barcodeMini}</span></div></td><td class='text-right'><strong>${S.fn.money(product.price)}</strong></td><td class='text-right'>${product.inventoryTracked ? S.fn.number(S.fn.availableForSale(product)) : '∞'}</td><td class='text-right' data-pos-list-qty><span class='muted'>＋</span></td></tr>`;
   }
 
 

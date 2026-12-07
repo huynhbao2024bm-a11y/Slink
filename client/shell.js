@@ -146,8 +146,17 @@
     }
 
     const brandHtml = S.fn.slinkBrandLogoHtml ? S.fn.slinkBrandLogoHtml() : `<span class='brand-mark' aria-hidden='true'><svg viewBox='0 0 32 32'><path d='M8 8.5h16v5H13v2h11v8H8v-5h11v-2H8z' fill='currentColor'/><circle cx='24.5' cy='7.5' r='2.5' fill='#c8f36c'/></svg></span><span class='brand-name'>slink<span class='brand-period'>.</span></span>`;
+    const isInviteMode = ['invite-confirm', 'invite-register', 'invite-login'].includes(mode);
+    const inviteBanner = isInviteMode && S.state.invitationInfo
+      ? `<div class='auth-invited-banner'>
+          <span class='role-pill is-role-invited'><i class='role-pill-dot' aria-hidden='true'></i>Tài khoản được mời</span>
+          <strong>${S.fn.esc(S.state.invitationInfo.storeName)}</strong>
+          ${S.fn.renderRolePill?.(S.state.invitationInfo.role) || ''}
+        </div>`
+      : '';
     const asideHtml = S.fn.renderAuthPortalAside ? S.fn.renderAuthPortalAside(mode) : '';
     const cardInnerHtml = `${modeTabs}
+      ${inviteBanner}
       <h1>${S.fn.esc(title)}</h1>
       ${subtitle ? `<p class='auth-portal-subtitle'>${S.fn.esc(subtitle)}</p>` : ''}
       ${message ? `<div class='auth-message ${tone === 'error' ? 'error' : ''}'>${message}</div>` : ''}
@@ -1341,9 +1350,19 @@
     if (storeAvatar) storeAvatar.textContent = S.fn.initials(S.state.store.settings.storeName).slice(0, 1);
     const userName = S.state.authSession && S.state.authSession.user ? S.state.authSession.user.displayName : 'Slink';
     const profileName = document.querySelector('.profile-button strong');
-    const profileEmail = document.querySelector('.profile-button small');
+    const profileRoleWrap = document.querySelector('.profile-button small');
     if (profileName) profileName.textContent = userName;
-    if (profileEmail) profileEmail.textContent = '';
+    if (profileRoleWrap) {
+      const roleMeta = S.fn.roleVisualMeta ? S.fn.roleVisualMeta(S.state.store.role) : { label: S.fn.staffRoleName(S.state.store.role), toneClass: 'is-role-staff' };
+      profileRoleWrap.innerHTML = `<span class='role-pill ${roleMeta.toneClass}'><i class='role-pill-dot' aria-hidden='true'></i>${S.fn.esc(roleMeta.label)}</span>`;
+    }
+    const topbarRoleEl = document.getElementById('topbar-role-pill');
+    if (topbarRoleEl) {
+      const roleMeta = S.fn.roleVisualMeta ? S.fn.roleVisualMeta(S.state.store.role) : { label: S.fn.staffRoleName(S.state.store.role), toneClass: 'is-role-staff' };
+      topbarRoleEl.className = `role-pill ${roleMeta.toneClass}`;
+      topbarRoleEl.innerHTML = `<i class='role-pill-dot' aria-hidden='true'></i>${S.fn.esc(roleMeta.label)}`;
+      topbarRoleEl.hidden = false;
+    }
     const profileAvatar = document.querySelector('.profile-avatar');
     const topbarAvatar = document.querySelector('.topbar-avatar');
     if (profileAvatar) profileAvatar.textContent = S.fn.initials(userName);
