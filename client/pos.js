@@ -2758,10 +2758,13 @@
     const listening = Boolean(S.state.posAiListening);
     const statusText = S.state.posAiStatus || '';
     const statusErr = Boolean(S.state.posAiStatusError);
+    const aiPlaceholder = S.state.store.workspaceWorkflow?.model === 'fashion'
+      ? 'VD: "Bán 1 áo polo đen size M cho chị Lan"'
+      : 'VD: "Bán 2 sản phẩm cho chị Hoa ghi nợ"';
     return `<div class='pos-ai-bar' role='region' aria-label='Lên đơn nhanh bằng giọng nói hoặc AI'>
       <div class='pos-ai-input-wrap'>
         <button type='button' class='btn btn-secondary pos-ai-mic-btn ${listening ? 'is-listening' : ''}' data-action='pos-ai-voice' ${busy ? 'disabled' : ''} title='Nói câu lệnh lên đơn (tiếng Việt)'>${listening ? 'Đang nghe…' : '🎤 Nói lên đơn AI'}</button>
-        <input class='input' id='pos-ai-input' type='search' maxlength='500' autocomplete='off' value='${S.fn.esc(val)}' placeholder='VD: "Bán 2 ly trà sữa cho chị Hoa ghi nợ"' aria-label='Câu lệnh lên đơn AI'/>
+        <input class='input' id='pos-ai-input' type='search' maxlength='500' autocomplete='off' value='${S.fn.esc(val)}' placeholder='${aiPlaceholder}' aria-label='Câu lệnh lên đơn AI'/>
         <button type='button' class='btn btn-primary' data-action='pos-ai-submit' ${busy ? 'disabled' : ''}>${busy ? 'Đang xử lý…' : 'Lên đơn'}</button>
       </div>
       <div id='pos-ai-status' class='pos-ai-status ${statusErr ? 'is-error' : ''}' role='status' ${statusText ? '' : 'hidden'}>${S.fn.esc(statusText)}</div>

@@ -115,12 +115,13 @@
       .dining-search-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
       .dining-search-row input{flex:1 1 200px;min-width:0}
       .dining-drink-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,158px),1fr));gap:10px}
-      .dining-drink-card{position:relative;display:grid;gap:6px;align-content:space-between;padding:12px;border:1px solid var(--border,#e2e8f0);border-radius:12px;background:#fff;text-align:left;cursor:pointer;min-height:88px;transition:border-color 140ms ease,transform 120ms ease}
+      .dining-drink-card{position:relative;display:grid;gap:8px;align-content:space-between;padding:12px;border:1px solid var(--border,#e2e8f0);border-radius:12px;background:#fff;text-align:left;cursor:pointer;min-height:88px;transition:border-color 140ms ease,transform 120ms ease}
       .dining-drink-card:hover:not(.is-out){border-color:var(--primary,#0f6b4e);transform:translateY(-1px)}
       .dining-drink-card.is-out{opacity:.58;background:#f8fafc;cursor:not-allowed}
-      .dining-drink-name{font-weight:700;font-size:14px;color:var(--ink,#0f172a);line-height:1.3}
+      .dining-drink-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+      .dining-drink-name{font-weight:700;font-size:14px;color:var(--ink,#0f172a);line-height:1.3;min-width:0}
       .dining-drink-price{font-weight:750;font-size:14px;color:var(--primary,#0f6b4e);font-variant-numeric:tabular-nums}
-      .dining-86-btn{position:absolute;top:6px;right:6px;padding:2px 7px;font-size:11px;border-radius:999px;border:1px solid var(--border,#e2e8f0);background:#fff;color:var(--muted,#64748b);cursor:pointer}
+      .dining-86-btn{flex-shrink:0;padding:2px 8px;font-size:11px;border-radius:999px;border:1px solid var(--border,#e2e8f0);background:#fff;color:var(--muted,#64748b);cursor:pointer}
       .dining-table-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,154px),1fr));gap:10px}
       .dining-table-card{display:grid;gap:6px;padding:12px;border:1.5px solid var(--border,#e2e8f0);border-radius:12px;background:#fff;text-align:left;cursor:pointer;min-height:94px}
       .dining-table-card.is-occupied{border-color:#f59e0b;background:#fffbeb}
@@ -374,8 +375,7 @@
         ? `<button type='button' class='dining-86-btn' data-dining-action='toggle-avail' data-product-id='${e(p.id)}' data-unavailable='${unavailable.has(p.id) ? 'true' : 'false'}'>${unavailable.has(p.id) ? 'Mở bán' : 'Hết'}</button>`
         : '';
       return `<div class='dining-drink-card${isOut ? ' is-out' : ''}' role='button' tabindex='${isOut ? '-1' : '0'}' data-dining-action='${isOut ? '' : 'cafe-pick'}' data-product-id='${e(p.id)}' aria-disabled='${isOut ? 'true' : 'false'}'>
-        ${toggle86}
-        <span class='dining-drink-name'>${e(p.name)}</span>
+        <div class='dining-drink-head'><span class='dining-drink-name'>${e(p.name)}</span>${toggle86}</div>
         <div style='display:flex;justify-content:space-between;align-items:center;gap:6px'>
           <span class='dining-drink-price'>${e(money(p.sale_price_vnd))}</span>
           ${isOut ? "<span class='badge badge-neutral'>Hết món</span>" : ''}

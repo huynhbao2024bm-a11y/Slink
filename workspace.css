@@ -984,12 +984,13 @@ body.pos-fullscreen .view {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 10px;
   margin-bottom: 10px;
 }
 
 .pos-catalog-header .category-scroll {
-  flex: 1 1 auto;
+  flex: 1 1 260px;
   min-width: 0;
   margin-bottom: 0;
 }
