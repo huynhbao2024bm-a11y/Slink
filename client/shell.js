@@ -70,7 +70,12 @@
     truck: '<path d="M3 5h12v12H3zM15 9h4l3 4v4h-7z"/><circle cx="7.5" cy="18" r="1.8"/><circle cx="18.5" cy="18" r="1.8"/>',
     shop: '<path d="M4 10v10h16V10M3 10l2-6h14l2 6"/><path d="M3 10a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0M9 20v-6h6v6"/>',
     help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4.5 1.5c-1.1 1.1-2 1.3-2 3m0 3h.01"/>',
-    mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>'
+    mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+    coffee: '<path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><path d="M6 2v3M10 2v3M14 2v3"/>',
+    utensils: '<path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/>',
+    bed: '<path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/>',
+    shirt: '<path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"/>',
+    boxes: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>'
   };
 
 
@@ -147,7 +152,6 @@
       ${subtitle ? `<p class='auth-portal-subtitle'>${S.fn.esc(subtitle)}</p>` : ''}
       ${message ? `<div class='auth-message ${tone === 'error' ? 'error' : ''}'>${message}</div>` : ''}
       ${body}
-      <div class='auth-footnote'>Dữ liệu tách biệt theo từng cửa hàng.</div>
       <nav class='legal-links' aria-label='Thông tin pháp lý'><a href='/legal/privacy'>Chính sách quyền riêng tư</a><a href='/legal/terms'>Điều khoản sử dụng</a></nav>`;
 
     document.title = `${title} — Slink`;
@@ -462,15 +466,7 @@
 
 
   S.fn.scheduleInitialGuidedTour = function scheduleInitialGuidedTour() {
-    if (!S.state.authSession || !S.state.store.id || S.fn.guidedTourWasSeen()) return;
-    const products = S.state.store?.products || [];
-    const orders = S.state.store?.orders || [];
-    if (S.state.page !== 'dashboard' || products.length > 0 || orders.length > 0) return;
-    window.setTimeout(function () {
-      if (S.state.page === 'dashboard' && S.dom.modal.hidden && !S.fn.guidedTourWasSeen()) {
-        S.fn.startGuidedTour(false);
-      }
-    }, 900);
+    return;
   }
 
 
@@ -751,16 +747,16 @@
       body = `<form class='auth-form' data-auth-form='invite-register'><div class='auth-form-row-2'><div class='form-field'><label class='input-label' for='auth-name'>Tên của bạn</label><input class='input' id='auth-name' name='displayName' autocomplete='name' required minlength='2' maxlength='120'/></div><div class='form-field'><label class='input-label' for='auth-email'>Email được mời</label><input class='input' id='auth-email' name='email' type='email' value='${S.fn.esc(S.state.invitationInfo ? S.state.invitationInfo.email : '')}' readonly/></div></div><div class='auth-form-row-2'>${S.fn.authPasswordField('auth-password', 'password', 'Mật khẩu (≥ 12 ký tự)', 'new-password')}${S.fn.authPasswordField('auth-password-confirm', 'passwordConfirm', 'Nhập lại mật khẩu', 'new-password', 'auth-password')}</div>${passwordMeterHtml}<button class='btn btn-primary auth-submit' type='submit'>Tạo tài khoản và tham gia</button></form><button class='auth-switch' type='button' data-action='auth-mode' data-mode='invite-login'>Đã có tài khoản? Đăng nhập</button>`;
     } else if (S.state.authMode === 'register') {
       title = 'Tạo cửa hàng mới';
-      subtitle = 'Không gian riêng theo từng cửa hàng, chuẩn VND.';
-      body = `<form class='auth-form' data-auth-form='register'><input type='hidden' name='workspaceMode' value='shop'/><div class='auth-form-row-2'><div class='form-field'><label class='input-label' for='auth-name'>Tên của bạn</label><input class='input' id='auth-name' name='displayName' autocomplete='name' required minlength='2' maxlength='120'/></div><div class='form-field' data-shop-registration><label class='input-label' for='auth-store'>Tên cửa hàng</label><input class='input' id='auth-store' name='storeName' value='${S.fn.esc(S.state.registrationStoreName || '')}' autocomplete='organization' required minlength='2' maxlength='160'/></div></div><div class='form-field'><label class='input-label' for='auth-email'>Email quản trị</label><input class='input' id='auth-email' name='email' type='email' autocomplete='email' required maxlength='254'/></div><div class='auth-form-row-2'>${S.fn.authPasswordField('auth-password', 'password', 'Mật khẩu (≥ 12 ký tự)', 'new-password')}${S.fn.authPasswordField('auth-password-confirm', 'passwordConfirm', 'Nhập lại mật khẩu', 'new-password', 'auth-password')}</div> ${passwordMeterHtml}${captchaHtml}${referralSignupField()}<button class='btn btn-primary auth-submit' type='submit'>Tạo cửa hàng miễn phí →</button></form>${firebaseQuickButtonsHtml}`;
+      subtitle = '';
+      body = `<form class='auth-form' data-auth-form='register'><input type='hidden' name='workspaceMode' value='shop'/><div class='auth-form-row-2'><div class='form-field'><label class='input-label' for='auth-name'>Tên của bạn</label><input class='input' id='auth-name' name='displayName' autocomplete='name' required minlength='2' maxlength='120'/></div><div class='form-field' data-shop-registration><label class='input-label' for='auth-store'>Tên cửa hàng</label><input class='input' id='auth-store' name='storeName' value='${S.fn.esc(S.state.registrationStoreName || '')}' autocomplete='organization' required minlength='2' maxlength='160'/></div></div><div class='form-field'><label class='input-label' for='auth-email'>Email quản trị</label><input class='input' id='auth-email' name='email' type='email' autocomplete='email' required maxlength='254'/></div><div class='auth-form-row-2'>${S.fn.authPasswordField('auth-password', 'password', 'Mật khẩu (≥ 12 ký tự)', 'new-password')}${S.fn.authPasswordField('auth-password-confirm', 'passwordConfirm', 'Nhập lại mật khẩu', 'new-password', 'auth-password')}</div> ${passwordMeterHtml}${captchaHtml}${referralSignupField()}<button class='btn btn-primary auth-submit' type='submit'>Tạo cửa hàng →</button></form>${firebaseQuickButtonsHtml}`;
     } else if (S.state.authMode === 'resend') {
       title = 'Gửi lại email xác nhận';
-      subtitle = S.state.firebaseConfig?.enabled ? 'Nhập email và mật khẩu để Firebase gửi lại liên kết / mã xác nhận.' : '';
+      subtitle = '';
       const needPwdForFirebase = Boolean(S.state.firebaseConfig?.enabled && !(window.firebase?.auth?.()?.currentUser));
       body = `<form class='auth-form' data-auth-form='resend'><div class='form-field'><label class='input-label' for='auth-email'>Email</label><input class='input' id='auth-email' name='email' type='email' autocomplete='email' value='${S.fn.esc(S.state.pendingVerifyEmail || '')}' required maxlength='254'/></div>${needPwdForFirebase && !S.state.pendingVerifyPassword ? S.fn.authPasswordField('auth-resend-password', 'password', 'Mật khẩu tài khoản', 'current-password') : ''}${captchaHtml}<button class='btn btn-primary auth-submit' type='submit'>Gửi email xác nhận mới</button></form><div class='auth-secondary-links'><button class='link-button' type='button' data-action='auth-mode' data-mode='verify-email'>Đã có mã xác nhận?</button><button class='link-button' type='button' data-action='auth-mode' data-mode='login'>← Quay lại đăng nhập</button></div>`;
     } else if (S.state.authMode === 'reset') {
       title = 'Đặt lại mật khẩu';
-      subtitle = 'Slink sẽ gửi liên kết và mã xác nhận đặt lại mật khẩu qua email.';
+      subtitle = '';
       body = `<form class='auth-form' data-auth-form='reset'><div class='form-field'><label class='input-label' for='auth-email'>Email</label><input class='input' id='auth-email' name='email' type='email' autocomplete='email' required maxlength='254'/></div>${captchaHtml}<button class='btn btn-primary auth-submit' type='submit'>Gửi email đặt lại mật khẩu</button></form><div class='auth-secondary-links'><button class='link-button' type='button' data-action='auth-mode' data-mode='reset-complete'>Đã có mã xác nhận trong email?</button><button class='link-button' type='button' data-action='auth-mode' data-mode='login'>← Quay lại đăng nhập</button></div>`;
     } else if (S.state.authMode === 'reset-complete') {
       title = 'Xác nhận email &amp; đặt mật khẩu mới';
@@ -775,7 +771,7 @@
     } else {
       const invited = S.state.authMode === 'invite-login' && S.state.invitationInfo;
       if (invited) { title = 'Đăng nhập để tham gia'; subtitle = `${S.state.invitationInfo.storeName} · ${S.fn.staffRoleName(S.state.invitationInfo.role)}`; }
-      else { subtitle = 'Mở quầy bán hàng, kho và sổ quỹ.'; }
+      else { subtitle = ''; }
       body = `<form class='auth-form' data-auth-form='login'><div class='form-field'><label class='input-label' for='auth-email'>Email đăng nhập</label><input class='input' id='auth-email' name='email' type='email' autocomplete='username' value='${S.fn.esc(invited ? S.state.invitationInfo.email : '')}' required maxlength='254'/></div>${S.fn.authPasswordField('auth-password', 'password', 'Mật khẩu', 'current-password')}<button class='btn btn-primary auth-submit' type='submit'>${invited ? 'Đăng nhập và tham gia' : 'Đăng nhập vào cửa hàng →'}</button></form><div class='auth-secondary-links'>${invited ? `<button class='link-button' type='button' data-action='auth-mode' data-mode='invite-register'>Tạo tài khoản mới</button><button class='link-button' type='button' data-action='auth-mode' data-mode='resend'>Gửi lại xác nhận</button>` : `<button class='link-button' type='button' data-action='auth-mode' data-mode='reset'>Quên mật khẩu?</button><button class='link-button' type='button' data-action='auth-mode' data-mode='verify-email'>Nhập mã xác nhận</button><button class='link-button' type='button' data-action='auth-mode' data-mode='resend'>Gửi lại xác nhận</button>`}</div>${invited ? '' : firebaseQuickButtonsHtml}`;
     }
     let htmlMessage = message ? S.fn.esc(message) : '';
@@ -785,6 +781,11 @@
 
 
   S.fn.resetStoreScopedStates = function resetStoreScopedStates() {
+    S.state.verticalSubtab = '';
+    S.state.activeSettingsArea = 0;
+    S.state.productDetailState = null;
+    S.state.selectedProductIds = new Set();
+    S.state.lastCompletedSale = null;
     S.state.supportTicketsState = { items: [], loading: false, error: '' };
     S.state.extendedSettingsState = {
       storeId: '', loading: false, error: '',
@@ -1295,7 +1296,7 @@
   }
 
 
-  S.fn.isNavItemActive = function isNavItemActive(id) {
+  S.fn.isNavItemActive = function isNavItemActive(id, subtab) {
     if (id === 'products' && S.state.page === 'product-detail') return true;
     if (id === 'orders' && S.state.page === 'order-detail') return true;
     if (S.state.page === 'inventory') {
@@ -1306,19 +1307,21 @@
       if (id === 'inventory-receive') return tab === 'purchases';
       return false;
     }
-    return S.state.page === id;
+    if (S.state.page !== id) return false;
+    if (subtab !== undefined) return (S.state.verticalSubtab || '') === (subtab || '');
+    return true;
   }
 
 
   S.fn.navHtml = function navHtml(item, mobile) {
-    const active = S.fn.isNavItemActive(item.id);
+    const route = item.route || item.id;
+    const subtab = item.subtab;
+    const active = S.fn.isNavItemActive(route, subtab);
+    const subAttr = subtab !== undefined ? ` data-subtab='${S.fn.esc(subtab || '')}'` : '';
     if (mobile) {
-      const mobileLabels = { dashboard: 'Tổng quan', orders: 'Đơn hàng', pos: 'Bán hàng', products: 'Hàng hóa', inventory: 'Kho hàng', 'inventory-count': 'Kiểm kho', 'inventory-transfer': 'Chuyển kho', 'inventory-receive': 'Nhập hàng', finance: 'Thu chi', reports: 'Báo cáo', customers: 'Khách hàng', suppliers: 'Nhà CC', promotions: 'Khuyến mãi', staff: 'Nhân viên', settings: 'Cài đặt' };
-      const label = mobileLabels[item.id] || item.label;
-      const centerClass = item.id === 'pos' ? ' is-pos-center' : '';
-      return `<button class='mobile-nav-link${centerClass} ${active ? 'active' : ''}' type='button' data-route='${item.id}' aria-label='${S.fn.esc(item.label)}' ${active ? "aria-current='page'" : ''}><span class='nav-icon'>${S.fn.icon(item.icon, 18)}</span><span>${S.fn.esc(label)}</span></button>`;
+      return `<button class='mobile-nav-link ${active ? 'active' : ''}' type='button' data-route='${S.fn.esc(route)}'${subAttr} aria-label='${S.fn.esc(item.label)}' ${active ? "aria-current='page'" : ''}><span class='nav-icon'>${S.fn.icon(item.icon, 18)}</span><span>${S.fn.esc(item.label)}</span></button>`;
     }
-    return `<button class='nav-link ${active ? 'active' : ''}' type='button' data-route='${item.id}' aria-label='${S.fn.esc(item.label)}' title='${S.fn.esc(item.label)}' ${active ? "aria-current='page'" : ''}><span class='nav-icon'>${S.fn.icon(item.icon, 18)}</span><span class='nav-label'>${S.fn.esc(item.label)}</span>${item.id === 'inventory' && S.fn.lowStockProducts().length ? `<span class='nav-count'>${S.fn.lowStockProducts().length}</span>` : ''}</button>`;
+    return `<button class='nav-link ${active ? 'active' : ''}' type='button' data-route='${S.fn.esc(route)}'${subAttr} aria-label='${S.fn.esc(item.label)}' title='${S.fn.esc(item.label)}' ${active ? "aria-current='page'" : ''}><span class='nav-icon'>${S.fn.icon(item.icon, 18)}</span><span class='nav-label'>${S.fn.esc(item.label)}</span></button>`;
   }
 
 
@@ -1327,19 +1330,18 @@
     const impBanner = document.getElementById('impersonation-banner');
     if (impBanner) impBanner.hidden = !S.state.authSession?.user?.impersonateStoreId;
     document.getElementById('sidebar-store-name').textContent = S.state.store.settings.storeName;
+    const wfMeta = S.fn.getWorkflowModelMeta?.(S.state.store.workspaceWorkflow?.model);
     const storeModelEl = document.getElementById('sidebar-store-model');
     if (storeModelEl) {
-      const wfMeta = S.fn.getWorkflowModelMeta?.(S.state.store.workspaceWorkflow?.model);
-      storeModelEl.textContent = wfMeta ? (wfMeta.name + (S.state.store.workspaceWorkflow?.locked ? ' · Đã khóa' : '')) : 'Cửa hàng của bạn';
+      storeModelEl.textContent = wfMeta ? wfMeta.name : '';
     }
     const storeAvatar = document.querySelector('.store-avatar');
     if (storeAvatar) storeAvatar.textContent = S.fn.initials(S.state.store.settings.storeName).slice(0, 1);
     const userName = S.state.authSession && S.state.authSession.user ? S.state.authSession.user.displayName : 'Slink';
-    const userEmail = S.state.authSession && S.state.authSession.user ? S.state.authSession.user.email : '';
     const profileName = document.querySelector('.profile-button strong');
     const profileEmail = document.querySelector('.profile-button small');
     if (profileName) profileName.textContent = userName;
-    if (profileEmail) profileEmail.textContent = userEmail;
+    if (profileEmail) profileEmail.textContent = '';
     const profileAvatar = document.querySelector('.profile-avatar');
     const topbarAvatar = document.querySelector('.topbar-avatar');
     if (profileAvatar) profileAvatar.textContent = S.fn.initials(userName);
@@ -1349,68 +1351,46 @@
     document.body.dataset.role = S.state.store.role;
     const isAffiliate = S.state.store.role === 'affiliate';
     const isCashier = S.state.store.role === 'cashier';
-    const isStockkeeper = S.state.store.role === 'stockkeeper';
-    const isAccountant = S.state.store.role === 'accountant';
-    const home = isAffiliate
-      ? 'affiliate'
-      : isCashier
-        ? 'pos'
-        : S.state.taskFocusRoute || (isStockkeeper ? 'inventory' : isAccountant ? 'finance' : 'dashboard');
+    const wfModel = S.state.store.workspaceWorkflow?.model || 'general';
+    const home = typeof S.fn.defaultHomeRouteForRole === 'function' ? S.fn.defaultHomeRouteForRole() : 'dashboard';
 
     const findNav = function (id) { return S.state.navItems.find(function (n) { return n.id === id; }); };
+    let primaryItems = [];
+    let extraItems = [];
     let primaryNavHtml = '';
     if (isAffiliate) {
-      primaryNavHtml = ['affiliate', 'settings'].filter(S.fn.canAccessRoute).map(findNav).filter(Boolean).map(function (item) {
-        return S.fn.navHtml(item, false);
-      }).join('');
+      primaryItems = ['affiliate', 'settings'].filter(S.fn.canAccessRoute).map(findNav).filter(Boolean);
+      primaryNavHtml = primaryItems.map(function (item) { return S.fn.navHtml(item, false); }).join('');
     } else {
-      const posCta = S.fn.canAccessRoute('pos')
-        ? `<button class='btn btn-primary sidebar-pos-cta' type='button' data-route='pos'>${S.fn.icon('cart', 18)}<span>Bán hàng (POS)</span></button>`
+      const rawModelItems = S.fn.modelNavItems ? S.fn.modelNavItems(S.state.store.workspaceWorkflow) : [];
+      primaryItems = rawModelItems.filter(function (item) { return S.fn.canAccessRoute(item.route); });
+      const primaryRoutes = new Set(primaryItems.map(function (item) { return item.route; }));
+      const secondaryCandidates = ['orders', 'suppliers', 'promotions', 'channels', 'inventory-receive', 'inventory-count', 'inventory-transfer', 'dining', 'products', 'inventory']
+        .concat(['hotel', 'wholesale', 'warehouse'].includes(wfModel) ? ['pos'] : [])
+        .concat(['reports', 'staff', 'audit']);
+      extraItems = secondaryCandidates
+        .filter(function (routeId) { return !primaryRoutes.has(routeId) && S.fn.canAccessRoute(routeId); })
+        .map(findNav)
+        .filter(Boolean);
+      const primaryHtml = `<div class='nav-group'>${primaryItems.map(function (item) { return S.fn.navHtml(item, false); }).join('')}</div>`;
+      const hasActiveExtra = extraItems.some(function (item) { return S.fn.isNavItemActive(item.id); });
+      const extraHtml = extraItems.length
+        ? `<details class='nav-group nav-group-fold' ${hasActiveExtra ? 'open' : ''}><summary class='nav-group-label nav-group-summary'>Khác</summary>${extraItems.map(function (item) { return S.fn.navHtml(item, false); }).join('')}</details>`
         : '';
-      const groupsHtml = (S.state.sidebarGroups || []).map(function (group) {
-        const items = group.routes.filter(S.fn.canAccessRoute).map(findNav).filter(Boolean);
-        if (!items.length) return '';
-        const hasActive = items.some(function (item) { return S.fn.isNavItemActive(item.id); });
-        const collapsible = group.title === 'Đối tác' || group.title === 'Hệ thống';
-        const itemsHtml = items.map(function (item) { return S.fn.navHtml(item, false); }).join('');
-        if (collapsible) {
-          return `<details class='nav-group nav-group-fold' ${hasActive ? 'open' : ''}><summary class='nav-group-label nav-group-summary'>${S.fn.esc(group.title)}</summary>${itemsHtml}</details>`;
-        }
-        return `<div class='nav-group'>${group.title ? `<div class='nav-group-label'>${S.fn.esc(group.title)}</div>` : ''}${itemsHtml}</div>`;
-      }).join('');
-      primaryNavHtml = posCta + groupsHtml;
+      primaryNavHtml = primaryHtml + extraHtml;
     }
 
-    const wfModel = S.state.store.workspaceWorkflow?.model || 'general';
-    const ownerMobileDefaults = wfModel === 'hotel'
-      ? ['dashboard', 'lodging', 'finance', 'settings']
-      : wfModel === 'wholesale'
-        ? ['dashboard', 'wholesale', 'orders', 'inventory']
-        : (wfModel === 'cafe' || wfModel === 'restaurant')
-          ? ['dashboard', 'dining', 'pos', 'orders']
-          : wfModel === 'warehouse'
-            ? ['inventory', 'products', 'inventory-receive', 'inventory-count']
-            : ['dashboard', 'orders', 'pos', 'products'];
-    const mobileCoreCandidates = isAffiliate
-      ? ['affiliate', 'settings']
-      : isCashier
-        ? (wfModel === 'hotel' ? ['lodging', 'finance', 'settings'] : ['orders', 'customers', 'pos', 'finance'])
-        : isStockkeeper
-          ? ['inventory', 'products', 'inventory-receive', 'inventory-count']
-          : isAccountant
-            ? ['finance', 'orders', 'reports', 'customers']
-            : ownerMobileDefaults;
-    const mobileCoreIds = mobileCoreCandidates.filter(S.fn.canAccessRoute).slice(0, 4);
-    const visibleMobileNav = mobileCoreIds.map(findNav).filter(Boolean);
-    const mobileActiveInCore = visibleMobileNav.some(function (item) { return S.fn.isNavItemActive(item.id); });
+    const mobilePool = isAffiliate ? primaryItems : primaryItems.filter(function (item) { return (item.route || item.id) !== 'settings'; });
+    const visibleMobileNav = (mobilePool.length ? mobilePool : primaryItems).slice(0, 4);
+    const mobileActiveInCore = visibleMobileNav.some(function (item) { return S.fn.isNavItemActive(item.route || item.id, item.subtab); });
     const moreActive = !isAffiliate && !mobileActiveInCore;
     const moreBtnHtml = isAffiliate
       ? ''
-      : `<button class='mobile-nav-link ${moreActive ? 'active' : ''}' type='button' data-action='more-menu' aria-label='Mở menu chức năng' ${moreActive ? "aria-current='page'" : ''}><span class='nav-icon'>${S.fn.icon('more', 18)}</span><span>Thêm</span></button>`;
+      : `<button class='mobile-nav-link ${moreActive ? 'active' : ''}' type='button' data-action='more-menu' aria-label='Mở menu chức năng' ${moreActive ? "aria-current='page'" : ''}><span class='nav-icon'>${S.fn.icon('more', 18)}</span><span>Khác</span></button>`;
 
     const topbarPosCta = document.getElementById('topbar-pos-cta');
     if (topbarPosCta) {
-      const showTopbarPos = S.fn.canAccessRoute('pos') && !isCashier && !isAffiliate;
+      const showTopbarPos = ['fashion', 'general'].includes(wfModel) && S.fn.canAccessRoute('pos') && !isCashier && !isAffiliate;
       topbarPosCta.hidden = !showTopbarPos;
       topbarPosCta.classList.toggle('active', S.state.page === 'pos');
       topbarPosCta.setAttribute('aria-current', S.state.page === 'pos' ? 'page' : 'false');
@@ -1420,7 +1400,7 @@
     mobileNavEl.style.setProperty('--nav-count', String(visibleMobileNav.length + (moreBtnHtml ? 1 : 0)));
     mobileNavEl.innerHTML = visibleMobileNav.map(function (item) { return S.fn.navHtml(item, true); }).join('') + moreBtnHtml;
     const brand = document.querySelector('.mobile-brand');
-    if (brand) { brand.dataset.route = isCashier ? 'pos' : home; brand.setAttribute('aria-label', visibleMobileNav[0]?.label || 'Slink'); }
+    if (brand) { brand.dataset.route = home; brand.setAttribute('aria-label', visibleMobileNav[0]?.label || 'Slink'); }
     const workspaceName = document.querySelector('.workspace-name');
     const storeName = isAffiliate ? 'Affiliate' : S.state.store.settings.storeName;
     const canSwitchStore = Boolean(S.state.store.id && S.state.authSession?.stores?.length > 1);
@@ -1432,11 +1412,12 @@
       workspaceName.disabled = !canSwitchStore;
       workspaceName.setAttribute('aria-label', canSwitchStore ? 'Đổi cửa hàng · ' + storeName : storeName);
     }
-    const invNames = { stock: ['Hàng hóa', 'Tồn kho'], purchases: ['Giao dịch', 'Nhập hàng'], 'supplier-returns': ['Giao dịch', 'Trả hàng NCC'], 'stock-count': ['Hàng hóa', 'Kiểm kho'], transfers: ['Hàng hóa', 'Chuyển kho'] };
-    const names = { dashboard: ['Trang chủ', 'Tổng quan'], pos: ['Bán hàng', 'Quầy thu ngân'], products: ['Hàng hóa', 'Sản phẩm'], orders: ['Giao dịch', 'Hóa đơn'], promotions: ['Giao dịch', 'Khuyến mãi'], customers: ['Đối tác', 'Khách hàng'], suppliers: ['Đối tác', 'Nhà cung cấp'], inventory: invNames[S.state.inventoryTab || 'stock'] || ['Hàng hóa', 'Tồn kho'], finance: ['Tài chính', 'Sổ quỹ & công nợ'], reports: ['Phân tích', 'Báo cáo'], workspace: ['Hệ thống', 'Chức năng'], affiliate: ['Affiliate', 'Link của tôi'], settings: ['Hệ thống', 'Cài đặt'], channels: ['Giao dịch', 'Kênh bán'], staff: ['Hệ thống', 'Nhân viên'], audit: ['Hệ thống', 'Nhật ký hoạt động'], 'order-detail': ['Giao dịch', 'Chi tiết đơn'], 'product-detail': ['Hàng hóa', 'Chi tiết sản phẩm'] };
-    const meta = names[S.state.page] || ['Slink', 'Cửa hàng'];
-    document.getElementById('crumb').textContent = meta[0];
-    document.getElementById('crumb-current').textContent = meta[1];
+    const allRendered = [...primaryItems, ...extraItems];
+    const activeNavItem = allRendered.find(function (item) { return S.fn.isNavItemActive(item.route || item.id, item.subtab); });
+    const invNames = { stock: 'Kho', purchases: 'Nhập hàng', 'supplier-returns': 'Trả hàng NCC', 'stock-count': 'Kiểm kê', transfers: 'Điều chuyển' };
+    const fallbackNames = { dashboard: 'Tổng quan', pos: 'Bán hàng', products: 'Sản phẩm', orders: 'Đơn hàng', promotions: 'Khuyến mãi', customers: 'Khách hàng', suppliers: 'Nhà cung cấp', inventory: invNames[S.state.inventoryTab || 'stock'] || 'Kho', finance: 'Sổ quỹ', reports: 'Báo cáo', workspace: 'Chức năng', affiliate: 'Link của tôi', settings: 'Cài đặt', channels: 'Kênh bán', staff: 'Nhân viên', audit: 'Nhật ký', lodging: 'Phòng', dining: 'Phục vụ', wholesale: 'Đơn sỉ', 'order-detail': 'Chi tiết đơn', 'product-detail': 'Chi tiết sản phẩm' };
+    document.getElementById('crumb').textContent = isAffiliate ? 'Affiliate' : (wfMeta?.name || 'Slink');
+    document.getElementById('crumb-current').textContent = activeNavItem ? activeNavItem.label : (fallbackNames[S.state.page] || 'Cửa hàng');
     S.fn.updateOfflineStatus();
   }
 
@@ -1477,7 +1458,7 @@
           child.classList.add('settings-block');
         });
       });
-      const tabs = document.createElement('div'); tabs.className = 'settings-areas'; tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Các phần cài đặt');
+      const tabs = document.createElement('div'); tabs.className = 'settings-areas settings-tabs'; tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Các phần cài đặt');
       tabs.innerHTML = sections.map(function (section, i) { section.id = 'settings-area-' + i; section.setAttribute('role', 'tabpanel'); section.setAttribute('aria-labelledby', 'settings-tab-' + i); return "<button role='tab' id='settings-tab-" + i + "' aria-controls='" + section.id + "' data-action='settings-area' data-index='" + i + "'>" + S.fn.esc(section.dataset.label || 'Cài đặt') + '</button>'; }).join('');
       S.dom.root.querySelector('.page-heading')?.after(tabs); S.fn.selectSettingsArea(S.state.activeSettingsArea);
       if (window.SlinkAndroid) S.fn.nativeAction({ type: 'appUpdate', action: 'state' }).catch(() => {});
@@ -1560,27 +1541,37 @@
 
 
   S.fn.openMoreDrawer = function openMoreDrawer() {
-    const groups = [
-      { title: 'Hàng hóa & Kho', routes: ['products', 'inventory', 'inventory-count', 'inventory-transfer', 'inventory-receive'] },
-      { title: 'Bán hàng & Đối tác', routes: ['pos', 'promotions', 'customers', 'suppliers', 'dining', 'wholesale'] },
-      { title: 'Tài chính & Báo cáo', routes: ['finance', 'reports'] },
-      { title: 'Hệ thống', routes: ['staff', 'audit', 'settings', 'lodging'] },
-    ];
-    const sections = groups.map(function (group) {
-      const items = group.routes.filter(S.fn.canAccessRoute).map(function (id) {
-        return S.state.navItems.find(function (item) { return item.id === id; });
-      }).filter(Boolean);
-      if (!items.length) return '';
-      return `<section class='more-drawer-section'><h3>${S.fn.esc(group.title)}</h3><div class='more-drawer-items'>${items.map(function (item) {
-        const active = S.fn.isNavItemActive(item.id);
-        return `<button class='more-drawer-item ${active ? 'active' : ''}' type='button' data-route='${item.id}'>${S.fn.icon(item.icon, 20)}<span>${S.fn.esc(item.label)}</span></button>`;
-      }).join('')}</div></section>`;
-    }).filter(Boolean).join('');
+    const findNav = function (id) { return S.state.navItems.find(function (n) { return n.id === id; }); };
+    const wf = S.state.store.workspaceWorkflow;
+    const wfModel = wf?.model || 'general';
+    const primaryItems = (S.fn.modelNavItems ? S.fn.modelNavItems(wf) : []).filter(function (item) { return S.fn.canAccessRoute(item.route); });
+    const mobileCoreSet = new Set(primaryItems.filter(function (item) { return (item.route || item.id) !== 'settings'; }).slice(0, 4));
+    const remainingPrimary = primaryItems.filter(function (item) { return !mobileCoreSet.has(item); });
+    const primaryRoutes = new Set(primaryItems.map(function (item) { return item.route; }));
+    const secondaryCandidates = ['orders', 'suppliers', 'promotions', 'channels', 'inventory-receive', 'inventory-count', 'inventory-transfer', 'dining', 'products', 'inventory']
+      .concat(['hotel', 'wholesale', 'warehouse'].includes(wfModel) ? ['pos'] : [])
+      .concat(['reports', 'staff', 'audit']);
+    const extraItems = secondaryCandidates
+      .filter(function (routeId) { return !primaryRoutes.has(routeId) && S.fn.canAccessRoute(routeId); })
+      .map(findNav)
+      .filter(Boolean);
+    const renderItems = function (list) {
+      return list.map(function (item) {
+        const route = item.route || item.id;
+        const active = S.fn.isNavItemActive(route, item.subtab);
+        const subAttr = item.subtab !== undefined ? ` data-subtab='${S.fn.esc(item.subtab || '')}'` : '';
+        return `<button class='more-drawer-item ${active ? 'active' : ''}' type='button' data-route='${S.fn.esc(route)}'${subAttr}>${S.fn.icon(item.icon, 20)}<span>${S.fn.esc(item.label)}</span></button>`;
+      }).join('');
+    };
+    const sections = [
+      remainingPrimary.length ? `<section class='more-drawer-section'><div class='more-drawer-items'>${renderItems(remainingPrimary)}</div></section>` : '',
+      extraItems.length ? `<section class='more-drawer-section'><h3>Mở rộng</h3><div class='more-drawer-items'>${renderItems(extraItems)}</div></section>` : '',
+    ].filter(Boolean).join('');
     const storeName = S.state.store.settings.storeName || 'Cửa hàng';
     const canSwitch = Boolean(S.state.store.id && S.state.authSession?.stores?.length > 1);
-    const body = `<div class='more-drawer-grid'>${sections || `<p class='muted'>Không có mục mở rộng khác.</p>`}</div>`;
+    const body = `<div class='more-drawer-grid'>${sections || `<p class='muted'>Không có mục khác.</p>`}</div>`;
     const footer = `${canSwitch ? `<button class='btn btn-secondary' type='button' data-action='store-picker'>Đổi cửa hàng (${S.fn.esc(storeName)})</button>` : ''}<button class='btn btn-secondary' type='button' data-action='help'>Trợ giúp</button><button class='btn btn-primary' type='button' data-action='close-modal'>Đóng</button>`;
-    S.fn.showModal('Chức năng cửa hàng', storeName, body, footer, true);
+    S.fn.showModal('Menu', storeName, body, footer, true);
   }
 
 
@@ -1687,12 +1678,39 @@
   }
 
 
-  S.fn.routeTo = function routeTo(next) {
+  document.addEventListener('click', function (ev) {
+    const subEl = ev.target?.closest?.('[data-subtab]');
+    if (!subEl) return;
+    if (subEl.dataset.route) {
+      S.state._pendingRouteSubtab = { route: subEl.dataset.route, subtab: subEl.dataset.subtab || '' };
+    }
+  }, true);
+
+  document.addEventListener('click', function (ev) {
+    const subEl = ev.target?.closest?.('[data-subtab]');
+    if (!subEl || subEl.dataset.route || !subEl.isConnected) return;
+    const nextSubtab = subEl.dataset.subtab || '';
+    if (S.state.verticalSubtab !== nextSubtab) {
+      S.state.verticalSubtab = nextSubtab;
+      S.fn.render();
+    }
+  });
+
+  S.fn.routeTo = function routeTo(next, opts) {
+    const pendingSubtab = S.state._pendingRouteSubtab;
+    S.state._pendingRouteSubtab = null;
     if (!next) return;
     if (!S.fn.canAccessRoute(next)) return S.fn.toast('Không có quyền truy cập', 'Vai trò của bạn không được mở khu vực này.', 'error');
     if (S.state.page === 'settings' && next !== S.state.page && S.dom.root.querySelector('form[data-dirty="true"]')) {
       S.fn.showModal('Bạn đang sửa cài đặt', 'Chọn tiếp tục nhập để giữ nội dung, hoặc bỏ thay đổi để sang trang khác.', '', `<button class='btn btn-secondary' data-action='discard-settings' data-next='${S.fn.esc(next)}'>Bỏ thay đổi</button><button class='btn btn-primary' data-action='close-modal'>Tiếp tục nhập</button>`);
       return;
+    }
+    if (opts && Object.hasOwn(opts, 'subtab')) {
+      S.state.verticalSubtab = opts.subtab || '';
+    } else if (pendingSubtab && pendingSubtab.route === next) {
+      S.state.verticalSubtab = pendingSubtab.subtab || '';
+    } else {
+      S.state.verticalSubtab = '';
     }
     if (next === 'inventory-count') { S.state.inventoryTab = 'stock-count'; next = 'inventory'; }
     else if (next === 'inventory-transfer') { S.state.inventoryTab = 'transfers'; next = 'inventory'; }

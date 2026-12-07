@@ -102,11 +102,11 @@
   --forest-2: #0B553E;
   --lime: #A7F3D0;
 
-  --paper: #F4F6F5;
-  --bg: #F4F6F5;
+  --paper: #F8FAFC;
+  --bg: #F8FAFC;
   --surface: #FFFFFF;
-  --surface-soft: #F8FAF9;
-  --surface-subtle: #F1F5F3;
+  --surface-soft: #F8FAFC;
+  --surface-subtle: #F1F5F9;
 
   --ink: #0F172A;
   --ink-secondary: #334155;
@@ -129,15 +129,15 @@
   --display: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
 
-  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.03);
-  --shadow-sm: 0 4px 12px rgba(15, 23, 42, 0.06);
-  --shadow-md: 0 10px 28px rgba(15, 23, 42, 0.09);
-  --shadow-modal: 0 24px 60px rgba(15, 23, 42, 0.22);
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.03);
+  --shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.04);
+  --shadow-md: 0 8px 20px rgba(15, 23, 42, 0.07);
+  --shadow-modal: 0 20px 48px rgba(15, 23, 42, 0.18);
 
   --radius-sm: 10px;
   --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 20px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
 
   --ease-apple: cubic-bezier(0.16, 1, 0.3, 1);
   --spring-elastic: cubic-bezier(0.22, 1.38, 0.36, 1);
@@ -162,6 +162,7 @@ html {
   min-width: 0;
   min-height: 100%;
   background: var(--bg);
+  overflow-x: clip;
   scroll-behavior: smooth;
   -webkit-text-size-adjust: 100%;
   --font-scale: 1;
@@ -191,7 +192,7 @@ body {
   font-family: var(--font);
   font-size: calc(14px * var(--font-scale, 1));
   line-height: 1.5;
-  overflow-x: hidden;
+  overflow-x: clip;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -244,7 +245,18 @@ textarea:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-.tabular {
+.tabular,
+.folio-table,
+.slink-folio-table,
+.slink-price,
+.slink-total,
+.slink-count,
+.price,
+.amount,
+.total-amount,
+.nav-count,
+.badge,
+.pill {
   font-variant-numeric: tabular-nums;
 }
 
@@ -1296,6 +1308,16 @@ select.input,
   margin: 0 0 12px;
   font-size: 13px;
   color: var(--muted);
+}
+
+@media (max-width: 767px) {
+  .btn-primary,
+  .btn-lg {
+    min-height: 48px;
+  }
+  .input, select.input, textarea.input {
+    font-size: 16px;
+  }
 }
 
 @media (max-width: 700px) {

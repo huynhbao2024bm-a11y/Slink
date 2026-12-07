@@ -37,7 +37,7 @@ async function run(){
     }});
     assert.equal(registered.status(),201,await registered.text());
     await p.goto(app.origin,{waitUntil:'networkidle'});
-    await completeSequentialOnboarding(p,{model:'cafe',dining:true});
+    await completeSequentialOnboarding(p,{model:'cafe'});
     await p.locator('.app-shell').waitFor({state:'visible'});
     const tour=p.locator("[data-action='guided-tour-skip']:visible").first();
     await tour.waitFor({state:'visible',timeout:2500}).catch(()=>{});
@@ -64,28 +64,23 @@ async function run(){
       await api('/cash-register/open',{openingFloatVnd:100000});
       return {base,warehouse,first,second,milk};
     });
-    const nav=p.locator(".sidebar [data-route='dining']").first();
-    if(!await nav.isVisible())await nav.locator('xpath=ancestor::details[1]/summary').click();
-    await nav.click();
-    const table=p.locator("form[data-dining='table']");
-    await table.locator('[name=area]').fill('Quầy');await table.locator('[name=label]').fill('R1');
-    await table.getByRole('button',{name:'Thêm bàn',exact:true}).click();
-    const card=p.locator('article').filter({has:p.getByRole('heading',{name:'Quầy · R1',exact:true})});
-    await card.getByRole('button',{name:'Mở bàn',exact:true}).click();
-    await card.locator('[name=query]').fill('Latte');
-    await card.getByRole('button',{name:'Tìm món',exact:true}).click();
-    const add=card.locator("[data-dining='line-add']");
+    await p.reload({waitUntil:'networkidle'});
+    if(await tour.isVisible().catch(()=>false))await tour.click();
+    await p.locator('.slink-split').first().waitFor({state:'visible'});
     for(const [id,total] of [[setup.first,'30.000'],[setup.second,'70.000']]){
-      await add.locator('[name=productId]').selectOption(id);
-      await add.locator('[name=station]').selectOption('bar');
-      await add.getByRole('button',{name:'Thêm món',exact:true}).click();
-      await card.getByText('Còn phải thu: '+total+' ₫',{exact:true}).waitFor();
+      await p.locator(`.dining-drink-card[data-product-id='${id}']`).click();
+      const modalForm=p.locator(".modal:not([hidden]) form[data-dining='cafe-add']");
+      await modalForm.waitFor({state:'visible'});
+      await modalForm.locator("[name=station]").selectOption('bar');
+      await modalForm.getByRole('button',{name:'Thêm vào đơn',exact:true}).click();
+      await p.locator('#modal[hidden]').waitFor({state:'attached'});
+      await p.locator('.dining-ticket .dining-total-main').getByText(total+' ₫',{exact:false}).waitFor();
     }
-    await card.getByText('Còn phải thu: 70.000 ₫',{exact:true}).waitFor();
-    await card.getByRole('button',{name:'Gửi món mới'}).click();
-    const bar=p.locator('section.lodging-room').filter({has:p.getByRole('heading',{name:'Bar',exact:true})});
-    const first=bar.locator('li').filter({hasText:'Latte làm lại'});
-    const second=bar.locator('li').filter({hasText:'Latte hủy'});
+    await p.locator('.dining-ticket').getByRole('button',{name:'Gửi Bar',exact:true}).click();
+    await p.locator("[data-dining-subtab='kds']").click();
+    await p.locator('.dining-kds-grid').waitFor({state:'visible'});
+    const first=p.locator('.dining-kds-card').filter({hasText:'Latte làm lại'});
+    const second=p.locator('.dining-kds-card').filter({hasText:'Latte hủy'});
     for(const row of [first,second]){
       await row.getByRole('button',{name:'Bắt đầu',exact:true}).click();
       await row.getByRole('button',{name:'Báo xong',exact:true}).click();
@@ -99,7 +94,7 @@ async function run(){
     const start=await snap();
     assert.deepEqual(start,{milk:1,till:'100000',count:0,revenue:'0',waste:[]});
     async function remedy(row,action,amount,reason){
-      await row.getByText('Xử lý món đã chế biến',{exact:true}).click();
+      await row.getByText('Trả/Làm lại',{exact:true}).click();
       await row.getByRole('button',{name:'Mở xử lý làm lại / hủy'}).click();
       const edit=row.locator("[data-dining='remedy']");
       await edit.locator('[name=action]').selectOption(action);
@@ -109,29 +104,31 @@ async function run(){
       await edit.getByRole('spinbutton',{name:'Sữa thử',exact:true}).fill(amount);
       if(action==='remake')await screenshots('29-xu-ly-mon-lam-lai');
       const [saved]=await Promise.all([p.waitForResponse(r=>r.url().endsWith('/remedy')&&r.request().method()==='POST'),
-        edit.getByRole('button',{name:'Xác nhận xử lý món'}).click()]);
+        edit.getByRole('button',{name:'Xác nhận',exact:true}).click()]);
       assert.equal(saved.status(),201,await saved.text());
       return (await saved.json()).remedy;
     }
     const one=await remedy(first,'remake','0.075','Pha sai, chỉ bỏ 75 mL');
-    await first.getByText(/Làm lại lần 1/).waitFor();
-    await card.getByText('Còn phải thu: 70.000 ₫',{exact:true}).waitFor();
+    await first.getByText(/Làm lại #1/).waitFor();
     const middle=await snap();
     assert.equal(middle.milk,0.925);assert.equal(middle.revenue,'0');assert.equal(middle.till,'100000');
     const two=await remedy(second,'cancel','0.150','Hủy ly đã pha sai');
-    await card.getByText('Còn phải thu: 30.000 ₫',{exact:true}).waitFor();
     const beforePay=await snap();
     assert.equal(beforePay.milk,0.775);assert.equal(beforePay.count,0);assert.equal(beforePay.till,'100000');
-    await p.getByRole('heading',{name:'Xử lý món gần đây'}).waitFor();
+    await p.locator('details summary',{hasText:'Xử lý món gần đây'}).waitFor();
     await screenshots('30-xu-ly-mon-tra-lai-bar-va-huy');
     for(const step of ['Bắt đầu','Báo xong','Đã phục vụ'])await first.getByRole('button',{name:step,exact:true}).click();
-    const pay=card.locator("[data-dining='pay']");
+    await p.locator("[data-dining-subtab='']").click();
+    await p.locator('.dining-ticket .dining-total-main').getByText('30.000 ₫',{exact:false}).waitFor();
+    await p.locator("[data-dining-action='open-pay-modal']").click();
+    const pay=p.locator(".modal:not([hidden]) form[data-dining='pay']");
+    await pay.waitFor({state:'visible'});
     const [response]=await Promise.all([p.waitForResponse(r=>r.url().endsWith('/sales')&&r.request().method()==='POST'),
-      pay.getByRole('button',{name:'Thu tiền và đóng bàn'}).click()]);
+      pay.getByRole('button',{name:'Xác nhận thu tiền',exact:true}).click()]);
     assert.equal(response.status(),201,await response.text());
     const sold=(await response.json()).order;
     assert.equal(sold.totalVnd,'30000');
-    await card.getByRole('button',{name:'Mở bàn',exact:true}).waitFor();
+    await p.locator('.dining-ticket').getByText('Đơn mới',{exact:true}).waitFor();
     const end=await snap();assert.equal(end.milk,0.675);assert.equal(end.till,'130000');assert.equal(end.count,1);
     assert.deepEqual(new Set(end.waste.map(x=>x.id)),new Set([one.wasteId.slice(0,8),two.wasteId.slice(0,8)]));
     await screenshots('31-xu-ly-mon-mot-hoa-don-va-hai-phieu');

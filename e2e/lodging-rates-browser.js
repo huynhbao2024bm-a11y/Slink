@@ -36,7 +36,7 @@ async function run(){
     }});
     assert.equal(registered.status(),201,await registered.text());
     await p.goto(app.origin,{waitUntil:'networkidle'});
-    await completeSequentialOnboarding(p,{model:'hotel',dining:false});
+    await completeSequentialOnboarding(p,{model:'hotel'});
     await p.locator('.app-shell').waitFor({state:'visible'});
     const tour=p.locator("[data-action='guided-tour-skip']:visible").first();
     await tour.waitFor({state:'visible',timeout:2500}).catch(()=>{});
@@ -57,9 +57,10 @@ async function run(){
       return {base,today,room:room.id};
     });
     const plus=(n)=>new Date(Date.parse(setup.today+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
-    const nav=p.locator(".sidebar [data-route='lodging']").first();
+    const nav=p.locator(".sidebar [data-route='lodging'][data-subtab='reservations']").first();
     if(!await nav.isVisible())await nav.locator('xpath=ancestor::details[1]/summary').click();
     await nav.click();
+    await p.locator('.slink-split').first().waitFor({state:'visible'});
     const details=p.locator('details').filter({has:p.getByText('Biểu giá phòng theo ngày',{exact:true})});
     const rate=p.locator("form[data-lodging='rate-calendar']");
     async function save(from,to,value){

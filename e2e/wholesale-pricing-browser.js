@@ -61,6 +61,8 @@ async function run(){
     const nav=p.locator(".sidebar [data-route='wholesale']").first();
     if(!await nav.isVisible())await nav.locator('xpath=ancestor::details[1]/summary').click();
     await nav.click();
+    await p.locator('.slink-split').first().waitFor({state:'visible'});
+    await p.locator('[data-ws-toggle-composer]').click();
     const lookup=p.locator("form[data-ws='product']");
     await lookup.locator('[name=search]').fill('Trà chai QA');
     await lookup.getByRole('button',{name:'Tìm hàng'}).click();
@@ -77,7 +79,7 @@ async function run(){
     const [saved]=await Promise.all([p.waitForResponse(r=>r.url().includes('/wholesale/pricing/')&&r.request().method()==='PUT'),
       rule.getByRole('button',{name:'Lưu quy tắc bán sỉ'}).click()]);
     assert.equal(saved.status(),200,await saved.text());
-    await panel.getByRole('heading',{name:'Trà chai QA · phiên bản 1'}).waitFor();
+    await panel.getByRole('heading',{name:'Trà chai QA · v1'}).waitFor();
     await screenshots('32-ban-si-bac-gia-dai-ly');
     await panel.locator('summary').click();
     const selectCustomer=p.locator("form[data-ws='customer']");
@@ -101,13 +103,16 @@ async function run(){
     await quote.getByRole('alert').waitFor();
     await screenshots('33-ban-si-chan-sai-boi-so');
     assert.equal((await preview(50,200)).lines[0].pricing.unitVnd,'11000');
-    await quote.getByText('Giá Đại lý từ 50 · tối thiểu 10 · bội số 10').waitFor();
+    await quote.getByText('Giá Đại lý từ 50 · MOQ 10 · bội 10').waitFor();
     assert.equal((await preview(100,200)).lines[0].pricing.unitVnd,'10000');
-    await quote.getByText('Giá Đại lý từ 100 · tối thiểu 10 · bội số 10').waitFor();
+    await quote.getByText('Giá Đại lý từ 100 · MOQ 10 · bội 10').waitFor();
     assert.equal(await unit.inputValue(),'10000');
     await quote.getByRole('button',{name:'Lưu báo giá',exact:true}).click();
-    const card=p.locator('article').filter({has:p.getByRole('heading',{name:'BG-BAC · Đại lý Sen QA',exact:true})});
-    await card.getByText('Tổng báo giá 1.000.000 ₫',{exact:true}).waitFor();
+    const listCard=p.locator('article[data-ws-select]').filter({has:p.getByRole('heading',{name:'BG-BAC · Đại lý Sen QA',exact:true})});
+    await listCard.waitFor();
+    const card=p.locator('aside.slink-split-side');
+    await card.getByRole('heading',{name:'BG-BAC · Đại lý Sen QA',exact:true}).waitFor();
+    await card.getByText('Tổng giá trị: 1.000.000 ₫',{exact:true}).waitFor();
     const [download]=await Promise.all([p.waitForEvent('download'),card.getByRole('button',{name:'Tải thông tin báo giá'}).click()]);
     assert.match(await fs.readFile(await download.path(),'utf8'),/Tổng: 1\.000\.000/);
     async function ledger(){
@@ -125,15 +130,15 @@ async function run(){
     const [edited]=await Promise.all([p.waitForResponse(r=>r.url().includes('/wholesale/pricing/')&&r.request().method()==='PUT'),
       rule.getByRole('button',{name:'Lưu quy tắc bán sỉ'}).click()]);
     assert.equal(edited.status(),200,await edited.text());
-    await panel.getByRole('heading',{name:'Trà chai QA · phiên bản 2'}).waitFor();
-    await card.getByText('Tổng báo giá 1.000.000 ₫',{exact:true}).waitFor();
-    await card.getByRole('button',{name:'Chuyển thành đơn sỉ và giữ hàng'}).click();
+    await panel.getByRole('heading',{name:'Trà chai QA · v2'}).waitFor();
+    await card.getByText('Tổng giá trị: 1.000.000 ₫',{exact:true}).waitFor();
+    await card.getByRole('button',{name:'Duyệt & giữ tồn'}).click();
     const ship=card.locator("form[data-ws='ship']");
     await ship.waitFor();assert.deepEqual(await ledger(),[120,100,'0']);
     async function deliver(ref,qty){
       await ship.locator('[name=reference]').fill(ref);
       await ship.locator('[name="deliver.'+setup.product+'"]').fill(String(qty));
-      const [r]=await Promise.all([p.waitForResponse(r=>r.url().endsWith('/sales')&&r.request().method()==='POST'),ship.getByRole('button',{name:'Ghi nhận đã giao và tạo khoản phải thu'}).click()]);
+      const [r]=await Promise.all([p.waitForResponse(r=>r.url().endsWith('/sales')&&r.request().method()==='POST'),ship.getByRole('button',{name:'Ghi nhận đã giao & thu nợ'}).click()]);
       assert.equal(r.status(),201,await r.text());
       const saved=await r.json();await card.getByText(ref+' · '+saved.order.number,{exact:true}).waitFor();return saved.order;
     }

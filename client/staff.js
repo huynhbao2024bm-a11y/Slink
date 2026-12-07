@@ -54,7 +54,7 @@
       S.state.payrollState.totalEstimatedPayableVnd = res.totalEstimatedPayableVnd || '0';
       S.state.payrollState.loading = false;
     } catch (error) {
-      if (reqNum !== S.state.payrollState.requestNumber) return;
+      if (reqNum !== S.state.payrollState.requestNumber || S.state.store.id !== storeId) return;
       S.state.payrollState.loading = false;
       S.state.payrollState.error = error.message;
     }
@@ -77,7 +77,7 @@
       S.state.radarState.shortageAlerts = Array.isArray(res.shortageAlerts) ? res.shortageAlerts : [];
       S.state.radarState.loading = false;
     } catch (error) {
-      if (reqNum !== S.state.radarState.requestNumber) return;
+      if (reqNum !== S.state.radarState.requestNumber || S.state.store.id !== storeId) return;
       S.state.radarState.loading = false;
       S.state.radarState.error = error.message;
     }
@@ -95,9 +95,8 @@
         <div class='form-field'><label class='input-label' for='advance-method'>Nguồn tiền chi *</label><select class='input' id='advance-method' name='method'><option value='bank_transfer'>Chuyển khoản ngân hàng</option><option value='cash'>Tiền mặt tại két</option></select></div>
         <div class='form-field full'><label class='input-label' for='advance-note'>Ghi chú ứng lương</label><input class='input' id='advance-note' name='note' maxlength='240' placeholder='Ứng lương giữa tháng…'/></div>
       </div>
-      <div class='modal-note'>Slink sẽ tự động tạo phiếu chi trong Sổ quỹ và tự động trừ khoản ứng này khi chốt bảng lương cuối tháng của <strong>${S.fn.esc(name)}</strong>.</div>
     </form>`;
-    S.fn.showModal(`Ứng lương · ${name}`, 'Ghi nhận khoản tạm ứng lương nhanh 1 chạm.', form, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Hủy</button><button class='btn btn-primary' type='submit' form='entity-form'>Xác nhận chi ứng lương</button>`);
+    S.fn.showModal(`Ứng lương · ${name}`, '', form, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Hủy</button><button class='btn btn-primary' type='submit' form='entity-form'>Xác nhận chi</button>`);
   }
 
 
@@ -397,7 +396,7 @@
 
 
   S.fn.renderStaff = function renderStaff() {
-    if (S.state.store.role !== 'owner') return `<section class='panel locked-page'><div class='empty-icon'>${S.fn.icon('users', 23)}</div><h2>Không có quyền quản lý nhân viên</h2><p>Chỉ chủ cửa hàng mới có thể mời, phân quyền hoặc tạm khóa thành viên.</p></section>`;
+    if (S.state.store.role !== 'owner') return `<section class='panel locked-page'><div class='empty-icon'>${S.fn.icon('users', 23)}</div><h2>Không có quyền quản lý nhân viên</h2></section>`;
     const q = S.state.staffSearchTerm.trim().toLocaleLowerCase('vi');
     const filteredMembers = S.state.staffState.members.filter(function (member) {
       if (S.state.staffRoleFilter && member.role !== S.state.staffRoleFilter) return false;
@@ -537,8 +536,8 @@
       <div class='form-field'><label class='input-label'>Lương cơ bản (đ/tháng)</label><input class='input' name='baseSalaryVnd' type='number' min='0' step='1' value='0'/></div>
       <div class='form-field'><label class='input-label'>Hoa hồng doanh số (%)</label><input class='input' name='commissionPercent' type='number' min='0' max='100' step='0.1' value='0'/></div>
       <div class='form-field full'><label class='input-label'>Ghi chú nhân sự</label><input class='input' name='note' maxlength='500' placeholder='Ghi chú ca trực, chi nhánh, hợp đồng...'/></div>
-    </div><details class='staff-perms' data-direct-perms><summary style='cursor:pointer;font-weight:700;font-size:13px'>Quyền chi tiết theo nhân viên (tùy chọn)</summary><div class='staff-perm-grid' style='margin-top:10px'>${permToggles}</div><label class='staff-perm-discount'><span>Mức giảm giá tối đa tại POS (%)</span><input class='input' type='number' min='0' max='100' step='1' data-direct-perm='pos_max_discount_pct' value='${S.fn.esc(String(defaultEff.pos_max_discount_pct ?? 10))}'/></label></details><div class='modal-note'>Tài khoản kích hoạt ngay để đăng nhập trên web hoặc Android.</div></form>`;
-    S.fn.showModal('Tạo nhanh nhân viên', '', form, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Hủy</button><button class='btn btn-primary' type='submit' form='entity-form'>Tạo tài khoản nhân viên</button>`);
+    </div><details class='staff-perms' data-direct-perms><summary style='cursor:pointer;font-weight:700;font-size:13px'>Quyền chi tiết</summary><div class='staff-perm-grid' style='margin-top:10px'>${permToggles}</div><label class='staff-perm-discount'><span>Mức giảm giá tối đa tại POS (%)</span><input class='input' type='number' min='0' max='100' step='1' data-direct-perm='pos_max_discount_pct' value='${S.fn.esc(String(defaultEff.pos_max_discount_pct ?? 10))}'/></label></details></form>`;
+    S.fn.showModal('Tạo nhanh nhân viên', '', form, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Hủy</button><button class='btn btn-primary' type='submit' form='entity-form'>Tạo tài khoản</button>`);
   }
 
 
@@ -683,6 +682,7 @@
 
   S.fn.loadStaffShifts = async function loadStaffShifts(monthOverride) {
     if (!S.state.authSession || !S.state.store.id) return;
+    const storeId = S.state.store.id;
     const st = S.state.shiftScheduleState;
     if (monthOverride) st.month = monthOverride;
     const reqNum = ++st.requestNumber;
@@ -690,15 +690,15 @@
     st.error = '';
     if (S.state.page === 'staff') S.fn.render();
     try {
-      const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/shifts?month=${encodeURIComponent(st.month)}`);
-      if (reqNum !== st.requestNumber) return;
+      const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(storeId)}/shifts?month=${encodeURIComponent(st.month)}`);
+      if (reqNum !== st.requestNumber || S.state.store.id !== storeId) return;
       st.month = res.month || st.month;
       st.shifts = Array.isArray(res.shifts) ? res.shifts : [];
       st.staff = Array.isArray(res.staff) ? res.staff : [];
       st.summary = res.summary || null;
       st.loading = false;
     } catch (error) {
-      if (reqNum !== st.requestNumber) return;
+      if (reqNum !== st.requestNumber || S.state.store.id !== storeId) return;
       st.loading = false;
       st.error = error.message;
     }
@@ -750,7 +750,7 @@
         <div><div class='shift-calendar-grid'>${['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map(w => `<div class='shift-weekday-head'>${w}</div>`).join('')}${cells.join('')}</div></div>
         <div class='panel' style='padding:14px'>
           <div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:10px'><strong>Chi tiết ngày ${S.fn.esc(st.selectedDate)}</strong><button type='button' class='btn btn-secondary' style='padding:4px 10px;font-size:12px' data-action='open-assign-shift'>＋ Phân ca</button></div>
-          ${detailRows ? `<div class='staff-list'>${detailRows}</div>` : `<div class='empty-state'><strong>Chưa có ca làm việc</strong><span>Bấm “＋ Phân ca” để xếp lịch cho nhân viên.</span></div>`}
+          ${detailRows ? `<div class='staff-list'>${detailRows}</div>` : `<div class='empty-state'><strong>Chưa có ca làm việc</strong></div>`}
         </div>
       </div>`}
     </section>`;
@@ -767,7 +767,7 @@
       <div class='form-field'><label class='input-label' for='shift-type'>Ca làm việc *</label><div class='select-wrap'><select class='input' id='shift-type' name='shiftType'><option value='morning'>Ca sáng (08:00–12:00)</option><option value='afternoon'>Ca chiều (13:00–17:30)</option><option value='evening'>Ca tối (17:30–21:30)</option><option value='full'>Cả ngày (08:00–17:30)</option></select></div></div>
       <div class='form-field full'><label class='input-label' for='shift-note'>Ghi chú</label><input class='input' id='shift-note' name='note' maxlength='300' placeholder='VD: Trực quầy POS hoặc kiểm kho…'/></div>
     </div></form>`;
-    S.fn.showModal('Phân ca làm việc', 'Xếp lịch trực ca và chấm công cho nhân viên.', form, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Hủy</button><button class='btn btn-primary' type='submit' form='entity-form'>Lưu phân ca</button>`);
+    S.fn.showModal('Phân ca làm việc', '', form, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Hủy</button><button class='btn btn-primary' type='submit' form='entity-form'>Lưu phân ca</button>`);
   }
 
 

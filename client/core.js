@@ -137,6 +137,7 @@
   };
 
   S.state.page = 'pos';
+  S.state.verticalSubtab = '';
   S.state.taskFocusRoute = '';
   S.state.authSession = null;
   S.state.authMode = 'login';

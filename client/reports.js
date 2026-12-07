@@ -186,7 +186,7 @@
 
   S.fn.renderReports = function renderReports() {
     if (!S.fn.hasPerm('viewReports')) {
-      return `<section class='panel locked-page'><div class='empty-icon'>${S.fn.icon('chart', 23)}</div><h2>Không có quyền xem báo cáo</h2><p>Báo cáo doanh thu, lãi gộp và công nợ chỉ dành cho tài khoản được cấp quyền Xem báo cáo.</p></section>`;
+      return `<section class='panel locked-page'><div class='empty-icon'>${S.fn.icon('chart', 23)}</div><h2>Không có quyền xem báo cáo</h2></section>`;
     }
     const report = S.state.analyticsData || {};
     const summary = report.summary || {};

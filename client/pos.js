@@ -241,10 +241,12 @@
     const batchBtn = product.batchTracked
       ? `<button type='button' class='cart-line-discount-btn ${item.batchId ? 'has-discount' : ''}' data-action='pos-pick-batch' data-id='${S.fn.esc(product.id)}' ${disabledAttr} title='Chọn lô xuất kho (FEFO)'>${item.batchCode ? `Lô: ${S.fn.esc(item.batchCode)}` : 'Chọn lô (FEFO)'}</button>`
       : '';
+    const attrs = Object.entries(product.variantAttributes || {}).map(([k, v]) => `${k}: ${v}`).join(' · ');
+    const attrLine = attrs ? `<div class='pos-cart-attrs'><small class='badge badge-neutral'>${S.fn.esc(attrs)}</small></div>` : '';
     const priceLine = lineDisc > 0
       ? `<div class='cart-item-price'>${S.fn.money(lineNet)} <small class='muted' style='text-decoration:line-through;font-weight:500'>${S.fn.money(lineGross)}</small></div>`
       : `<div class='cart-item-price'>${S.fn.moneyVndText(S.fn.cartUnitPrice(item))} / ${S.fn.esc(product.unit)}</div>`;
-    return `<div class='cart-row' data-cart-product='${S.fn.esc(product.id)}'><div><div class='cart-item-name'>${S.fn.esc(product.name)}</div>${priceLine}<div style='display:flex;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap'>${discountBtn}${batchBtn}</div>${serialChips}</div><div class='qty-control'><button data-action='cart-qty' data-id='${S.fn.esc(product.id)}' data-delta='-1' ${disabledAttr} aria-label='Giảm'>−</button><button data-action='cart-qty-edit' data-id='${S.fn.esc(product.id)}' ${S.state.checkoutPendingPayload || hasSerials ? 'disabled' : ''} aria-label='Sửa số lượng'>${S.fn.number(item.qty)}</button><button data-action='cart-qty' data-id='${S.fn.esc(product.id)}' data-delta='1' ${S.state.checkoutPendingPayload || hasSerials || (product.inventoryTracked && item.qty >= S.fn.availableForSale(product)) ? 'disabled' : ''} aria-label='Tăng'>＋</button></div></div>`;
+    return `<div class='cart-row' data-cart-product='${S.fn.esc(product.id)}'><div><div class='cart-item-name'>${S.fn.esc(product.name)}</div>${attrLine}${priceLine}<div style='display:flex;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap'>${discountBtn}${batchBtn}</div>${serialChips}</div><div class='qty-control'><button data-action='cart-qty' data-id='${S.fn.esc(product.id)}' data-delta='-1' ${disabledAttr} aria-label='Giảm'>−</button><button data-action='cart-qty-edit' data-id='${S.fn.esc(product.id)}' ${S.state.checkoutPendingPayload || hasSerials ? 'disabled' : ''} aria-label='Sửa số lượng'>${S.fn.number(item.qty)}</button><button data-action='cart-qty' data-id='${S.fn.esc(product.id)}' data-delta='1' ${S.state.checkoutPendingPayload || hasSerials || (product.inventoryTracked && item.qty >= S.fn.availableForSale(product)) ? 'disabled' : ''} aria-label='Tăng'>＋</button></div></div>`;
   }
 
 
@@ -398,6 +400,8 @@
     S.state.posBundlePriorDebtActive = false;
     S.state.activePosPrebillId = '';
     S.state.posDraftRestored = false;
+    S.state.checkoutPromotion = null;
+    S.state.posInlineVoucherText = '';
     if (S.state.posBills.length > 1) {
       S.state.posBills = S.state.posBills.filter(b => b.id !== S.state.activePosBillId);
       S.fn.loadPosBillIntoCart(S.state.posBills[0]);
@@ -453,12 +457,16 @@
     const maxPtsForOrder = Math.floor(Math.max(0, totals.total) / redeemUnitVnd);
     const pointsUsed = (S.state.posRedeemPointsActive && matchedCust) ? Math.min(redeemablePts, maxPtsForOrder) : 0;
     const pointsDiscountVnd = pointsUsed * redeemUnitVnd;
-    const orderNetVnd = Math.max(0, totals.total - pointsDiscountVnd);
+    const promoRaw = Number(S.state.checkoutPromotion?.discountVnd || 0);
+    const afterPoints = Math.max(0, totals.total - pointsDiscountVnd);
+    const promotionDiscountVnd = promoRaw > 0 ? Math.min(afterPoints, promoRaw) : 0;
+    const orderNetVnd = Math.max(0, afterPoints - promotionDiscountVnd);
     const priorDebtVnd = matchedCust ? Math.max(0, Number(assist.debt?.balanceVnd || 0)) : 0;
     const bundledDebtVnd = (S.state.posBundlePriorDebtActive && matchedCust && priorDebtVnd > 0) ? priorDebtVnd : 0;
     return {
       pointsUsed,
       pointsDiscountVnd,
+      promotionDiscountVnd,
       orderNetVnd,
       priorDebtVnd,
       bundledDebtVnd,
@@ -528,8 +536,8 @@
       ? [['cash', 'Tiền mặt'], ['bank_transfer', 'Chuyển khoản']]
       : [['cash', 'Tiền mặt'], ['bank_transfer', 'Chuyển khoản'], ['debt', 'Ghi nợ']];
     const payLabel = S.state.posStandardMethod === 'debt'
-      ? 'Ghi nợ khách'
-      : (eff.bundledDebtVnd > 0 ? 'Thu đơn + Nợ cũ' : S.state.posStandardMethod === 'bank_transfer' ? 'Thu chuyển khoản' : 'Thu tiền mặt');
+      ? 'Ghi nợ'
+      : (eff.bundledDebtVnd > 0 ? 'Thanh toán + Nợ' : 'Thanh toán');
     let cashBlock = '';
     if (S.state.posStandardMethod === 'cash' && S.state.cart.length) {
       const presets = S.fn.fastCashPresets(collectTotal);
@@ -542,15 +550,26 @@
       <div class='pos-fast-cash-row'><label class='input-label' for='pos-fast-cash'>Khách đưa</label><input class='input' id='pos-fast-cash' type='number' min='0' step='1' value='${S.fn.esc(S.state.posFastCashInput)}' placeholder='${collectTotal}'/></div>
       ${S.state.posFastCashInput !== '' ? `<div class='pos-fast-change'><span>${validCash ? 'Thối lại' : 'Còn thiếu'}</span><strong>${S.fn.money(validCash ? changeVnd : collectTotal - (Number.isSafeInteger(enteredCash) ? enteredCash : 0))}</strong></div>` : ''}`;
     }
-    const qrBtn = '';
+    const qrBtn = S.state.posStandardMethod === 'bank_transfer' && S.state.cart.length
+      ? `<button class='btn btn-secondary' type='button' data-action='pos-show-vietqr' style='width:100%'>Hiện mã VietQR</button>`
+      : '';
+    const wf = S.state.store.workspaceWorkflow || {};
+    const holdsBtn = (wf.model === 'fashion' || wf.features?.holds)
+      ? `<button class='link-button pos-fast-more' type='button' data-action='pos-open-holds'>Giữ hàng / Sửa đồ</button>`
+      : '';
+    const exchangeBtn = S.fn.hasPerm('voidOrReturnOrder')
+      ? `<button class='link-button pos-fast-more' type='button' data-action='pos-quick-return'>Đổi hàng</button>`
+      : '';
     return `<div class='pos-standard-pay'>
       <div class='pos-standard-methods' role='radiogroup' aria-label='Phương thức thanh toán'>${methods.map(([m, label]) => `<button type='button' class='pos-fast-chip ${S.state.posStandardMethod === m ? 'active' : ''}' data-action='standard-method' data-method='${m}' ${disabled}>${label}</button>`).join('')}</div>
       ${cashBlock}
       ${qrBtn}
       <button class='btn btn-primary' type='button' data-pos-primary-pay data-action='${S.state.posStandardMethod === 'debt' ? 'checkout' : 'standard-pay'}' ${S.state.cart.length ? '' : 'disabled'}>${payLabel} <span style='margin-left:auto'>${S.fn.money(collectTotal)} →</span></button>
-      <div style='display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px'>
-        <button class='link-button pos-fast-more' type='button' data-action='pos-proforma' ${S.state.cart.length ? '' : 'disabled'}>In tạm tính (F8)</button>
-        <button class='link-button pos-fast-more' type='button' data-action='checkout' ${S.state.cart.length ? '' : 'disabled'}>Chia thanh toán / Mã giảm →</button>
+      <div style='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:2px'>
+        ${holdsBtn}
+        ${exchangeBtn}
+        <button class='link-button pos-fast-more' type='button' data-action='pos-proforma' ${S.state.cart.length ? '' : 'disabled'}>Tạm tính</button>
+        <button class='link-button pos-fast-more' type='button' data-action='checkout' ${S.state.cart.length ? '' : 'disabled'}>Chia TT →</button>
       </div>
     </div>`;
   }
@@ -563,6 +582,9 @@
     const orderDiscBtn = S.fn.getMaxDiscountPct() > 0
       ? `<button class='cart-total-line' type='button' data-action='discount' ${disabled} style='border:0;background:transparent;padding:0;text-align:left'><span>Giảm giá đơn <span style='color:#4a7b58'>＋</span></span><strong>${totals.discount ? '−' + S.fn.money(totals.discount) : 'Thêm'}</strong></button>`
       : `<div class='cart-total-line'><span>Giảm giá đơn</span><strong>${totals.discount ? '−' + S.fn.money(totals.discount) : '0đ'}</strong></div>`;
+    const promoLine = eff.promotionDiscountVnd > 0 && S.state.checkoutPromotion
+      ? `<div class='cart-total-line'><span>Mã ${S.fn.esc(S.state.checkoutPromotion.code)} <button type='button' class='link-button' data-action='pos-clear-voucher' style='font-size:11px'>×</button></span><strong style='color:var(--primary-hover)'>−${S.fn.money(eff.promotionDiscountVnd)}</strong></div>`
+      : '';
     const pointsLine = eff.pointsDiscountVnd > 0 ? `<div class='cart-total-line'><span>Trừ ${S.fn.number(eff.pointsUsed)} điểm</span><strong style='color:var(--accent-strong)'>−${S.fn.money(eff.pointsDiscountVnd)}</strong></div>` : '';
     const debtBundleLine = eff.bundledDebtVnd > 0 ? `<div class='cart-total-line'><span>Gộp thu nợ cũ</span><strong class='stock-number low'>+${S.fn.money(eff.bundledDebtVnd)}</strong></div>` : '';
     const rawInlineDigits = String(S.state.posCustomerInlineText || '').replace(/\D/g, '');
@@ -571,9 +593,9 @@
     const earnUnit = Math.max(1000, Number(S.state.store.settings?.loyaltyEarnUnitVnd || 100000));
     const estEarnPts = hasLoyaltyTarget && eff.orderNetVnd > 0 ? Math.floor(eff.orderNetVnd / earnUnit) : 0;
     const earnPreviewLine = estEarnPts > 0
-      ? `<div class='cart-total-line'><span>Tích điểm đơn này</span><strong style='color:var(--success)'>+${S.fn.number(estEarnPts)} điểm</strong></div>`
+      ? `<div class='cart-total-line'><span>Tích điểm</span><strong style='color:var(--success)'>+${S.fn.number(estEarnPts)} điểm</strong></div>`
       : '';
-    return `<div class='cart-total-line'><span>Tạm tính</span><strong>${S.fn.money(totals.subtotal)}</strong></div>${lineDiscLine}${orderDiscBtn}${pointsLine}${debtBundleLine}<div class='cart-total-line total'><span>${eff.bundledDebtVnd > 0 ? 'Tổng thu (Đơn + Nợ cũ)' : 'Khách cần trả'}</span><strong>${S.fn.money(eff.grandCollectVnd)}</strong></div>${earnPreviewLine}`;
+    return `<div class='cart-total-line'><span>Tạm tính</span><strong>${S.fn.money(totals.subtotal)}</strong></div>${lineDiscLine}${orderDiscBtn}${promoLine}${pointsLine}${debtBundleLine}<div class='cart-total-line total'><span>${eff.bundledDebtVnd > 0 ? 'Tổng thu' : 'Khách trả'}</span><strong>${S.fn.money(eff.grandCollectVnd)}</strong></div>${earnPreviewLine}`;
   }
 
 
@@ -585,14 +607,17 @@
     const disabled = S.state.checkoutPendingPayload ? 'disabled' : '';
     const billsBar = S.fn.renderPosBillsTabs(disabled);
     const deliverySection = S.state.posMode === 'delivery' ? S.fn.renderPosDeliverySection(customer, disabled) : '';
+    const voucherRow = S.state.posMode === 'standard' && !S.state.checkoutPendingPayload
+      ? `<div class='pos-inline-voucher-row' style='display:flex;gap:6px;margin-top:6px'><input class='input' id='pos-inline-voucher-input' type='text' maxlength='32' placeholder='Mã voucher / combo…' value='${S.fn.esc(S.state.checkoutPromotion?.code || S.state.posInlineVoucherText || '')}' aria-label='Mã giảm giá hoặc combo' ${disabled}/><button class='btn btn-secondary' type='button' data-action='pos-apply-voucher' ${disabled || !S.state.cart.length ? 'disabled' : ''}>Áp dụng</button></div>`
+      : '';
     const standardNoteRow = S.state.posMode === 'standard'
-      ? `<div class='pos-standard-note-wrap'><input class='input' type='text' data-standard-note maxlength='240' placeholder='Ghi chú đơn hàng…' value='${S.fn.esc(S.state.posStandardNote)}' aria-label='Ghi chú đơn hàng' ${disabled}/></div>`
+      ? `<div class='pos-standard-note-wrap'><input class='input' type='text' data-standard-note maxlength='240' placeholder='Ghi chú đơn hàng…' value='${S.fn.esc(S.state.posStandardNote)}' aria-label='Ghi chú đơn hàng' ${disabled}/>${voucherRow}</div>`
       : '';
     const customerBlock = S.state.posMode === 'fast'
       ? `<div class='cart-customer'>${customer ? `<button data-action='pick-customer' ${disabled}><span class='avatar' style='width:22px;height:22px;font-size:8px'>${S.fn.esc(S.fn.initials(customer.name))}</span><span>${S.fn.esc(customer.name)}</span><strong>${S.fn.esc(customer.phone || 'Đổi')}</strong></button>` : ''}${S.fn.renderPosCustomerAssistantBox(totals, disabled)}</div>`
       : `<div class='cart-customer'><button data-action='pick-customer' ${disabled}><span class='avatar' style='width:24px;height:24px;font-size:8px'>${customer ? S.fn.esc(S.fn.initials(customer.name)) : '+'}</span><span>${customer ? S.fn.esc(customer.name) : 'Chọn khách hàng'}${customer && customer.debt > 0 ? ` <small class='stock-number low'>· Nợ ${S.fn.money(customer.debt)}</small>` : ''}</span><strong>${customer ? S.fn.esc(customer.phone || 'Đổi') : '＋'}</strong></button>${S.fn.renderPosCustomerAssistantBox(totals, disabled)}</div>`;
     const cartTitle = S.state.posMode === 'delivery' ? `<h2>Đơn giao hàng</h2>` : '';
-    return `<section class='panel cart-panel' ${isDesktop ? "data-tour-target='pos-cart-desktop'" : ''}>${billsBar}<div class='cart-heading ${cartTitle ? '' : 'is-compact'}'>${cartTitle}<div class='cart-heading-actions'><span>${S.fn.number(totals.count)} SP</span><button class='cart-close mobile-only' data-action='close-cart' aria-label='Đóng giỏ hàng'>×</button></div></div>${customerBlock}<div class='cart-add-product mobile-only'><button class='btn btn-secondary' data-action='add-more-products' ${disabled}>＋ Thêm sản phẩm</button></div>${pendingNote}<div class='cart-items'>${rows || `<div class='cart-empty'><div>${S.state.checkoutPendingPayload ? 'Đơn đang chờ xác nhận.' : 'Chạm sản phẩm hoặc quét mã vạch'}</div></div>`}</div>${standardNoteRow}${deliverySection}<div class='cart-totals'>${S.fn.cartTotalsHtml(totals, eff, disabled)}</div><div class='cart-footer'>${S.fn.renderPosModeFooter(totals, disabled)}</div></section>`;
+    return `<section class='panel cart-panel slink-split-side' ${isDesktop ? "data-tour-target='pos-cart-desktop'" : ''}>${billsBar}<div class='cart-heading ${cartTitle ? '' : 'is-compact'}'>${cartTitle}<div class='cart-heading-actions'><span>${S.fn.number(totals.count)} SP</span><button class='cart-close mobile-only' data-action='close-cart' aria-label='Đóng giỏ hàng'>×</button></div></div>${customerBlock}<div class='cart-add-product mobile-only'><button class='btn btn-secondary' data-action='add-more-products' ${disabled}>＋ Thêm sản phẩm</button></div>${pendingNote}<div class='cart-items'>${rows || `<div class='cart-empty'><div>${S.state.checkoutPendingPayload ? 'Đơn chờ xác nhận.' : 'Chọn sản phẩm'}</div></div>`}</div>${standardNoteRow}${deliverySection}<div class='cart-totals'>${S.fn.cartTotalsHtml(totals, eff, disabled)}</div><div class='cart-footer'>${S.fn.renderPosModeFooter(totals, disabled)}</div></section>`;
   }
 
 
@@ -677,6 +702,7 @@
     }
     if (drawerWasOpen) { const current = drawer.querySelector('.cart-panel'); if (current) panels.push({ el: current, isDesktop: false }); }
     const totals = S.fn.cartTotals();
+    const eff = S.fn.posEffectivePayable(totals);
     if (changedId && !S.state.checkoutPendingPayload && S.state.posMode === 'standard') panels.forEach(({ el }) => S.fn.updateCartPanelLine(el, changedId, totals));
     else if (panels.length) {
       panels.forEach(function ({ el, isDesktop }) {
@@ -706,7 +732,7 @@
       const label = checkoutButton.querySelector('span');
       const amount = checkoutButton.querySelector('strong');
       if (label) label.textContent = S.state.checkoutPendingPayload ? 'Kiểm tra đơn chờ' : !S.state.cart.length ? 'Chọn mặt hàng' : S.state.posMode === 'fast' ? 'Thu tiền nhanh' : S.state.posMode === 'delivery' ? 'Nhập giao hàng' : 'Thanh toán';
-      if (amount) amount.textContent = `${S.fn.money(S.state.checkoutPendingPayload ? S.state.checkoutPendingPayload.totalVnd : totals.total)} →`;
+      if (amount) amount.textContent = `${S.fn.money(S.state.checkoutPendingPayload ? S.state.checkoutPendingPayload.totalVnd : S.fn.posEffectivePayable(totals).grandCollectVnd)} →`;
     }
 
     if (focusTarget && (!changedId || !activeControl?.isConnected || activeControl.disabled)) window.requestAnimationFrame(function () {
@@ -772,10 +798,48 @@
   }
 
 
+  S.fn.posVariantGroupButton = function posVariantGroupButton(group) {
+    const first = group.items[0];
+    const prices = group.items.map(p => Number(p.price) || 0);
+    const minP = Math.min(...prices);
+    const maxP = Math.max(...prices);
+    const priceLabel = minP === maxP ? S.fn.money(minP) : `${S.fn.money(minP)}–${S.fn.money(maxP)}`;
+    const totalAvail = group.items.reduce((sum, p) => sum + (p.inventoryTracked ? S.fn.availableForSale(p) : 0), 0);
+    const trackedAny = group.items.some(p => p.inventoryTracked);
+    const inCartQty = S.state.cart.reduce((sum, item) => group.items.some(p => p.id === item.id) ? sum + item.qty : sum, 0);
+    const stockText = trackedAny ? `Còn ${S.fn.number(totalAvail)} · ${group.items.length} mẫu` : `${group.items.length} mẫu`;
+    return `<button type='button' class='pos-product pos-variant-parent' data-has-photo='${Boolean(first.imageUrl)}' data-selected='${inCartQty > 0 ? 'true' : 'false'}' data-action='pos-open-variant-matrix' data-group-id='${S.fn.esc(group.groupId)}' data-id='${S.fn.esc(first.id)}'>${S.fn.productThumb(first)}<strong class='pos-product-title'>${S.fn.esc(group.groupName)}</strong><div class='pos-price-row'><span class='pos-price'>${priceLabel}</span><span class='pos-stock'>${stockText}</span>${inCartQty > 0 ? `<span class='selected-quantity' aria-hidden='true'>${S.fn.number(inCartQty)}</span>` : ''}</div></button>`;
+  };
+
   S.fn.renderPosCatalogMarkup = function renderPosCatalogMarkup(products, emptyHtml) {
     if (S.state.posViewMode === 'list') {
       const rows = products.length ? products.map(S.fn.posProductListRow).join('') : `<tr><td colspan='4'>${emptyHtml}</td></tr>`;
       return `<table class='data-table'><thead><tr><th>Sản phẩm / SKU</th><th class='text-right'>Giá bán</th><th class='text-right'>Tồn</th><th class='text-right'>Giỏ</th></tr></thead><tbody>${rows}</tbody></table>`;
+    }
+    const wfModel = S.state.store.workspaceWorkflow?.model;
+    if (wfModel === 'fashion' && !S.state.posSearchTerm && products.length) {
+      const groupBuckets = new Map();
+      const entries = [];
+      for (const p of products) {
+        if (p.variantGroupId) {
+          let bucket = groupBuckets.get(p.variantGroupId);
+          if (!bucket) {
+            bucket = { groupId: p.variantGroupId, groupName: p.variantGroupName || p.name, items: [] };
+            groupBuckets.set(p.variantGroupId, bucket);
+            entries.push({ kind: 'group', bucket });
+          }
+          bucket.items.push(p);
+        } else {
+          entries.push({ kind: 'single', product: p });
+        }
+      }
+      return entries.map(entry => {
+        if (entry.kind === 'group') {
+          if (entry.bucket.items.length > 1) return S.fn.posVariantGroupButton(entry.bucket);
+          return S.fn.posProductButton(entry.bucket.items[0]);
+        }
+        return S.fn.posProductButton(entry.product);
+      }).join('') || emptyHtml;
     }
     return products.map(S.fn.posProductButton).join('') || emptyHtml;
   }
@@ -838,13 +902,14 @@
     const products = S.fn.visiblePosProducts();
     const categories = ['Tất cả'].concat(Array.from(new Set(S.state.posCatalog.map(product => product.category))));
     const totals = S.fn.cartTotals();
+    const eff = S.fn.posEffectivePayable(totals);
     const canManageProducts = S.fn.hasPerm('editProducts');
     const hasCatalog = S.state.productTotal > 0 || S.state.store.products.length > 0;
     let emptyProductState = `<div class='panel empty-state pos-empty-start' style='grid-column:1/-1'><strong>Đang tải mặt hàng…</strong></div>`;
     if (S.state.productError || S.state.warehouseError) {
-      emptyProductState = `<div class='panel empty-state pos-empty-start' role='alert' style='grid-column:1/-1'><strong>Chưa tải được hàng để bán</strong><span>${S.fn.esc(S.state.productError || S.state.warehouseError)}</span><button class='btn btn-secondary' data-action='retry-pos-catalog'>Thử lại</button></div>`;
+      emptyProductState = `<div class='panel empty-state pos-empty-start' role='alert' style='grid-column:1/-1'><strong>Chưa tải được hàng</strong><button class='btn btn-secondary' data-action='retry-pos-catalog'>Thử lại</button></div>`;
     } else if (!S.state.productLoading && (query || S.state.categoryFilter !== 'Tất cả')) {
-      emptyProductState = `<div class='panel empty-state pos-empty-start' style='grid-column:1/-1'><strong>Không tìm thấy mặt hàng phù hợp</strong><span>Thử đổi từ khóa hoặc chọn mục “Tất cả”.</span></div>`;
+      emptyProductState = `<div class='panel empty-state pos-empty-start' style='grid-column:1/-1'><strong>Không có mặt hàng phù hợp</strong></div>`;
     } else if (!S.state.productLoading && !hasCatalog) {
       emptyProductState = canManageProducts
         ? `<section class='panel pos-empty-start' style='grid-column:1/-1'><span class='pos-empty-icon' aria-hidden='true'>＋</span><strong>Chưa có mặt hàng nào</strong><div class='pos-empty-actions'><button class='btn btn-primary' data-action='new-product'>＋ Thêm hàng</button><button class='btn btn-secondary' data-action='import-products'>Nhập CSV</button></div></section>`
@@ -882,7 +947,7 @@
     const topbar = `<header class='pos-topbar'>
       ${canBack ? `<button type='button' class='pos-exit-btn' data-action='exit-pos' aria-label='Về trang quản trị'>${S.fn.icon('back', 16)}<span>Về quản trị</span></button>` : `<span class='pos-exit-btn' style='pointer-events:none' title='${S.fn.esc(S.state.store.settings.storeName || 'Slink POS')}'>${S.fn.icon('store', 16)}<span>${S.fn.esc(S.state.store.settings.storeName || 'Slink POS')}</span></span>`}
       <div class='pos-search-bar'>
-        <div class='search-wrap pos-search' data-tour-target='pos-search'><span class='search-symbol'>⌕</span><input class='input' id='pos-search' type='search' placeholder='Tìm hàng, mã vạch…' value='${S.fn.esc(query)}' aria-label='Tìm sản phẩm'></div>
+        <div class='search-wrap pos-search' data-tour-target='pos-search'><span class='search-symbol'>⌕</span><input class='input' id='pos-search' type='search' autofocus placeholder='Tìm tên, SKU hoặc quét mã vạch…' value='${S.fn.esc(query)}' aria-label='Tìm sản phẩm'></div>
         <button class='pos-topbar-chip' type='button' data-action='pos-scan' aria-label='Quét mã vạch bằng camera' title='Quét mã vạch'>${S.fn.icon('scan', 17)}</button>
       </div>
       <div class='pos-topbar-actions'>
@@ -906,7 +971,14 @@
       ? `<div class='pos-fast-scan-table-wrap' id='pos-products'>${S.fn.renderPosCatalogMarkup(products, emptyProductState)}</div>`
       : `<div class='pos-product-grid' id='pos-products'>${S.fn.renderPosCatalogMarkup(products, emptyProductState)}</div>`;
     const viewSwitchBar = `<div class='pos-view-switch' role='group' aria-label='Kiểu hiển thị sản phẩm'><button type='button' class='pos-view-btn ${S.state.posViewMode === 'grid' ? 'active' : ''}' data-action='pos-view-mode' data-mode='grid'>Lưới ảnh</button><button type='button' class='pos-view-btn ${S.state.posViewMode === 'list' ? 'active' : ''}' data-action='pos-view-mode' data-mode='list'>Danh sách</button></div>`;
-    return `<div class='pos-shell'>${topbar}<div class='pos-workspace-body'>${S.fn.renderLastSale()}${posModesBar}${S.fn.renderAiQuickOrderBar()}<div class='pos-layout'><div><div class='pos-catalog-header'><div class='category-scroll'>${categories.map(function (category) { return `<button class='pos-category ${S.state.categoryFilter === category ? 'active' : ''}' data-action='category' data-category='${S.fn.esc(category)}'>${S.fn.esc(category)}</button>`; }).join('')}</div>${viewSwitchBar}</div>${catalogContainer}</div>${S.fn.cartPanel(totals, true)}</div></div><div class='pos-mobile-cart'><button class='btn pos-mobile-cart-edit' data-action='open-cart' aria-controls='drawer-cart' aria-expanded='false'><span class='mobile-cart-count'>${S.fn.number(totals.count)}</span><span>Giỏ</span></button><button class='btn btn-primary pos-mobile-checkout' data-action='${mobileCheckoutAction}' ${S.state.posMode === 'fast' && !S.state.checkoutPendingPayload ? "data-method='cash'" : ''} data-tour-target='pos-cart-mobile' ${S.state.cart.length || S.state.checkoutPendingPayload ? '' : 'disabled'}><span>${mobileCheckoutLabel}</span><strong>${S.fn.money(S.state.checkoutPendingPayload ? S.state.checkoutPendingPayload.totalVnd : totals.total)} →</strong></button></div><div class='drawer-cart' id='drawer-cart' role='dialog' aria-modal='true' aria-label='Giỏ hàng' aria-hidden='true' inert>${S.fn.cartPanel(totals, false)}</div></div>`;
+    if (S.state.store.workspaceWorkflow?.model === 'fashion') {
+      window.requestAnimationFrame(function () {
+        if (S.state.page === 'pos' && S.dom.modal.hidden && (!document.activeElement || document.activeElement === document.body || document.activeElement === S.dom.root)) {
+          document.getElementById('pos-search')?.focus({ preventScroll: true });
+        }
+      });
+    }
+    return `<div class='pos-shell'>${topbar}<div class='pos-workspace-body'>${S.fn.renderLastSale()}${posModesBar}${S.fn.renderAiQuickOrderBar()}<div class='pos-layout slink-split'><div><div class='pos-catalog-header'><div class='category-scroll'>${categories.map(function (category) { return `<button class='pos-category ${S.state.categoryFilter === category ? 'active' : ''}' data-action='category' data-category='${S.fn.esc(category)}'>${S.fn.esc(category)}</button>`; }).join('')}</div>${viewSwitchBar}</div>${catalogContainer}</div>${S.fn.cartPanel(totals, true)}</div></div><div class='pos-mobile-cart'><button class='btn pos-mobile-cart-edit' data-action='open-cart' aria-controls='drawer-cart' aria-expanded='false'><span class='mobile-cart-count'>${S.fn.number(totals.count)}</span><span>Giỏ</span></button><button class='btn btn-primary pos-mobile-checkout' data-action='${mobileCheckoutAction}' ${S.state.posMode === 'fast' && !S.state.checkoutPendingPayload ? "data-method='cash'" : ''} data-tour-target='pos-cart-mobile' ${S.state.cart.length || S.state.checkoutPendingPayload ? '' : 'disabled'}><span>${mobileCheckoutLabel}</span><strong>${S.fn.money(S.state.checkoutPendingPayload ? S.state.checkoutPendingPayload.totalVnd : eff.grandCollectVnd)} →</strong></button></div><div class='drawer-cart' id='drawer-cart' role='dialog' aria-modal='true' aria-label='Giỏ hàng' aria-hidden='true' inert>${S.fn.cartPanel(totals, false)}</div></div>`;
   }
 
 
@@ -1036,7 +1108,6 @@
     const pending = S.state.checkoutPendingPayload;
     const changes = pending ? [] : S.fn.cartPriceChanges();
     if (changes.length) return S.fn.openCartPriceReview(changes);
-    if (!pending) S.state.checkoutPromotion = null;
     const baseTotals = pending ? { total: Number(pending.totalVnd), count: pending.items.reduce(function (sum, item) { return sum + Number(item.quantity); }, 0) } : S.fn.cartTotals();
     const eff = pending ? { pointsDiscountVnd: 0 } : S.fn.posEffectivePayable(baseTotals);
     if (pending && pending.promotionCode) S.state.checkoutPromotion = { code: pending.promotionCode, discountVnd: String(pending.promotionDiscountVnd || '0'), customerId: pending.customerId || null };
@@ -1070,8 +1141,10 @@
     const customers = `<option value=''>Khách lẻ</option>` + S.state.store.customers.map(function (c) { return `<option value='${c.id}' ${selectedCustomer === c.id ? 'selected' : ''}>${S.fn.esc(c.name)} · ${S.fn.esc(c.phone)}</option>`; }).join('');
     if (!S.state.checkoutIdempotencyKey) S.state.checkoutIdempotencyKey = S.fn.newIdempotencyKey();
     const openOptional = Boolean(selectedCustomer || selectedNote || (S.state.posMode === 'standard' && S.state.posStandardMethod === 'debt'));
-    const optionalFields = `<details class='checkout-more' ${openOptional ? 'open' : ''}><summary>Thêm thông tin nếu cần</summary><div class='form-grid'><div class='form-field full'><label class='input-label'>Khách hàng</label><div class='select-wrap'><select class='input' name='customerId' ${disabled}>${customers}</select></div></div>${pending ? '' : `<div class='form-field full'><label class='input-label' for='checkout-promotion-code'>Mã giảm giá</label><div class='form-field-inline'><input class='input' id='checkout-promotion-code' name='promotionCode' maxlength='32' autocomplete='off' placeholder='Chỉ nhập khi khách có mã'/><button class='btn btn-secondary' type='button' data-action='apply-promotion'>Kiểm tra</button></div><small id='checkout-promotion-status' class='muted' aria-live='polite'>Mã sẽ được kiểm tra trước khi lưu đơn.</small></div>`}<div class='form-field full'><label class='input-label'>Ghi chú</label><input class='input' name='note' value='${S.fn.esc(selectedNote)}' placeholder='Không bắt buộc' ${disabled}/></div></div></details>`;
-    const body = `<form id='entity-form' data-form='checkout' data-base-total-vnd='${baseTotals.total}' data-promotion-discount-vnd='${promotionDiscount}' data-total-vnd='${totals.total}'><div class='checkout-total'><span>${pending ? 'Đơn đang chờ · kiểm tra số tiền' : 'Khách cần thanh toán'}</span><strong id='checkout-due'>${S.fn.money(totals.total)}</strong></div><details class='work-details checkout-lines'><summary>Xem ${S.fn.number(totals.count)} sản phẩm</summary><div class='checkout-items' aria-label='Mặt hàng trong đơn'>${itemSummary}</div></details><div class='checkout-payment'><span class='input-label'>Khách trả bằng</span><div id='checkout-tenders'>${selectedTenders.map(function (tender, index) { return S.fn.checkoutTenderRow(tender, index, selectedTenders.length, disabled); }).join('')}</div>${pending ? '' : `<button class='link-button' type='button' data-action='add-tender'>＋ Chia nhiều cách trả</button>`}<div id='checkout-tender-summary' class='checkout-tender-summary' aria-live='polite'></div><div id='checkout-vietqr-box'></div></div>${optionalFields}${pending ? `<div class='modal-note'>Gửi lại cùng yêu cầu để tránh tạo đơn trùng.</div>` : ''}</form>`;
+    const promoVal = S.state.checkoutPromotion?.code || '';
+    const promoStatusInit = S.state.checkoutPromotion?.code ? `${S.state.checkoutPromotion.code}: −${S.fn.money(promotionDiscount)}` : '';
+    const optionalFields = `<details class='checkout-more' ${openOptional ? 'open' : ''}><summary>Thêm thông tin</summary><div class='form-grid'><div class='form-field full'><label class='input-label'>Khách hàng</label><div class='select-wrap'><select class='input' name='customerId' ${disabled}>${customers}</select></div></div>${pending ? '' : `<div class='form-field full'><label class='input-label' for='checkout-promotion-code'>Mã giảm giá</label><div class='form-field-inline'><input class='input' id='checkout-promotion-code' name='promotionCode' maxlength='32' autocomplete='off' value='${S.fn.esc(promoVal)}' placeholder='Nhập mã'/><button class='btn btn-secondary' type='button' data-action='apply-promotion'>Kiểm tra</button></div><small id='checkout-promotion-status' class='muted' aria-live='polite'>${S.fn.esc(promoStatusInit)}</small></div>`}<div class='form-field full'><label class='input-label'>Ghi chú</label><input class='input' name='note' value='${S.fn.esc(selectedNote)}' placeholder='Không bắt buộc' ${disabled}/></div></div></details>`;
+    const body = `<form id='entity-form' data-form='checkout' data-base-total-vnd='${baseAfterPoints}' data-promotion-discount-vnd='${promotionDiscount}' data-total-vnd='${totals.total}'><div class='checkout-total'><span>${pending ? 'Đơn đang chờ · kiểm tra số tiền' : 'Khách cần thanh toán'}</span><strong id='checkout-due'>${S.fn.money(totals.total)}</strong></div><details class='work-details checkout-lines'><summary>Xem ${S.fn.number(totals.count)} sản phẩm</summary><div class='checkout-items' aria-label='Mặt hàng trong đơn'>${itemSummary}</div></details><div class='checkout-payment'><span class='input-label'>Khách trả bằng</span><div id='checkout-tenders'>${selectedTenders.map(function (tender, index) { return S.fn.checkoutTenderRow(tender, index, selectedTenders.length, disabled); }).join('')}</div>${pending ? '' : `<button class='link-button' type='button' data-action='add-tender'>＋ Chia nhiều cách trả</button>`}<div id='checkout-tender-summary' class='checkout-tender-summary' aria-live='polite'></div><div id='checkout-vietqr-box'></div></div>${optionalFields}${pending ? `<div class='modal-note'>Gửi lại cùng yêu cầu để tránh tạo đơn trùng.</div>` : ''}</form>`;
     S.fn.showModal(pending ? 'Kiểm tra đơn đang chờ' : 'Xác nhận thanh toán', `${totals.count} sản phẩm`, body, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Để sau</button><button class='btn btn-primary' type='submit' form='entity-form'>${pending ? 'Thử lại đơn hàng' : 'Đã nhận tiền · Lưu đơn'}</button>`);
     S.fn.updateCheckoutTenderSummary(S.dom.modal.querySelector('[data-form="checkout"]'));
   }
@@ -1503,6 +1576,7 @@
       return S.fn.toast('Không có quyền giảm giá', 'Tài khoản này chưa được cấp hạn mức giảm giá tại quầy.', 'error');
     }
     const totals = S.fn.cartTotals();
+    const eff = S.fn.posEffectivePayable(totals);
     const subtotal = totals.subtotal;
     const totalCap = S.fn.maxAllowedDiscountVnd(subtotal);
     const maxVnd = Math.max(0, Math.min(subtotal - totals.lineDiscount, totalCap - totals.lineDiscount));
@@ -1531,6 +1605,7 @@
     const product = S.fn.productById(productId);
     if (!item || !product) return;
     const totals = S.fn.cartTotals();
+    const eff = S.fn.posEffectivePayable(totals);
     const lineGross = S.fn.cartLineGross(item);
     const currentLineDisc = Math.max(0, Math.min(lineGross, Math.round(Number(item.discountVnd) || 0)));
     const otherLinesDiscount = Math.max(0, totals.lineDiscount - currentLineDisc);
@@ -1563,6 +1638,7 @@
     const rawVal = Math.max(0, Number(fd.get('discount')) || 0);
     const lineGross = S.fn.cartLineGross(item);
     const totals = S.fn.cartTotals();
+    const eff = S.fn.posEffectivePayable(totals);
     const currentLineDisc = Math.max(0, Math.min(lineGross, Math.round(Number(item.discountVnd) || 0)));
     const otherLinesDiscount = Math.max(0, totals.lineDiscount - currentLineDisc);
     const totalAllowance = S.fn.maxAllowedDiscountVnd(totals.subtotal);
@@ -1942,8 +2018,8 @@
     if (!item || !product) return;
     const available = S.fn.availableForSale(product);
     const stockLimit = product.inventoryTracked ? `max='${available}'` : '';
-    const stockNote = product.inventoryTracked ? `Có thể bán ${S.fn.number(available)} ${S.fn.esc(product.unit)}` : 'Mặt hàng này không theo dõi tồn kho.';
-    const form = `<form id='entity-form' data-form='cart-quantity' data-id='${product.id}'><div class='form-field'><label class='input-label'>Số lượng · ${S.fn.esc(product.unit)}</label><input class='input' name='quantity' type='number' min='0.001' ${stockLimit} step='0.001' value='${item.qty}' required/><small class='muted'>${stockNote}</small></div><div class='modal-note'>Số lượng được ghi vào đơn khi bạn hoàn tất thanh toán.</div></form>`;
+    const stockNote = product.inventoryTracked ? `Có thể bán ${S.fn.number(available)} ${S.fn.esc(product.unit)}` : 'Không theo dõi tồn';
+    const form = `<form id='entity-form' data-form='cart-quantity' data-id='${product.id}'><div class='form-field'><label class='input-label'>Số lượng · ${S.fn.esc(product.unit)}</label><input class='input' name='quantity' type='number' min='0.001' ${stockLimit} step='0.001' value='${item.qty}' required/><small class='muted'>${stockNote}</small></div></form>`;
     S.fn.showModal('Thay đổi số lượng', product.name, form, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Hủy</button><button class='btn btn-primary' type='submit' form='entity-form'>Cập nhật</button>`);
   }
 
@@ -2189,11 +2265,13 @@
       settlePriorDebt: Boolean(S.state.posBundlePriorDebtActive && eff.bundledDebtVnd > 0),
       prebillEventId: S.state.activePosPrebillId || undefined,
       discountVnd: totals.discount,
+      promotionCode: S.state.checkoutPromotion?.code || undefined,
+      promotionDiscountVnd: S.state.checkoutPromotion?.discountVnd || '0',
       method: safeMethod,
       tenders: received > 0 ? [{ method: safeMethod, amountReceivedVnd: received }] : [],
       amountReceivedVnd: received,
       note: 'Bán nhanh tại quầy',
-      totalVnd: totals.total,
+      totalVnd: eff.orderNetVnd,
       warehouseId: S.state.selectedWarehouseId || undefined,
     };
     return S.fn.submitSalePayload(button);
@@ -2222,7 +2300,7 @@
       amountVnd: String(collectTotal),
       note: `${S.state.store.settings.storeName || 'SLINK'} ${collectTotal}`.slice(0, 45),
     });
-    const fullscreenBody = `<div class='vietqr-fullscreen-body'><div class='vietqr-fullscreen-amount'>${S.fn.money(collectTotal)}</div>${eff.bundledDebtVnd > 0 ? `<p class='muted' style='text-align:center;margin:4px 0 8px'>Đã gộp đơn mới (${S.fn.money(eff.orderNetVnd)}) + nợ cũ (${S.fn.money(eff.bundledDebtVnd)})</p>` : ''}${qrHtml}<p class='vietqr-fullscreen-note'>Thu ngân kiểm tra tiền đã vào tài khoản ngân hàng, sau đó bấm nút bên dưới để xác nhận thủ công và xuất bill.</p></div>`;
+    const fullscreenBody = `<div class='vietqr-fullscreen-body'><div class='vietqr-fullscreen-amount'>${S.fn.money(collectTotal)}</div>${eff.bundledDebtVnd > 0 ? `<p class='muted' style='text-align:center;margin:4px 0 8px'>Đơn mới (${S.fn.money(eff.orderNetVnd)}) + nợ cũ (${S.fn.money(eff.bundledDebtVnd)})</p>` : ''}${qrHtml}</div>`;
     const fullscreenFooter = `<div class='vietqr-fullscreen-actions'><button class='btn btn-secondary' type='button' data-action='close-modal'>Đóng</button><button class='btn btn-primary' type='button' data-action='pos-confirm-vietqr'>Đã nhận tiền · Xuất bill (${S.fn.money(collectTotal)})</button></div>`;
     S.fn.showModal('Quét VietQR thanh toán', '', fullscreenBody, fullscreenFooter, true);
     S.dom.modal.classList.add('modal-vietqr-fullscreen');
@@ -2265,11 +2343,13 @@
       settlePriorDebt: Boolean(S.state.posBundlePriorDebtActive && eff.bundledDebtVnd > 0),
       prebillEventId: S.state.activePosPrebillId || undefined,
       discountVnd: totals.discount,
+      promotionCode: S.state.checkoutPromotion?.code || undefined,
+      promotionDiscountVnd: S.state.checkoutPromotion?.discountVnd || '0',
       method: safeMethod,
       tenders: received > 0 ? [{ method: safeMethod, amountReceivedVnd: received }] : [],
       amountReceivedVnd: received,
       note: String(S.state.posStandardNote || '').trim().slice(0, 500),
-      totalVnd: totals.total,
+      totalVnd: eff.orderNetVnd,
       warehouseId: S.state.selectedWarehouseId || undefined,
     };
     return S.fn.submitSalePayload(button);
@@ -2334,6 +2414,7 @@
       }
     }
     const totals = S.fn.cartTotals();
+    const eff = S.fn.posEffectivePayable(totals);
     const maxAllowedDisc = S.fn.maxAllowedDiscountVnd(totals.subtotal);
     if (totals.manualDiscountTotal > maxAllowedDisc) {
       return S.fn.toast('Vượt hạn mức giảm giá', `Tài khoản này chỉ được giảm tối đa ${S.fn.number(S.fn.getMaxDiscountPct())}% (${S.fn.money(maxAllowedDisc)}).`, 'error');
@@ -2347,7 +2428,6 @@
       collection === 'cod' ? 'Thu hộ COD' : collection === 'debt' ? 'Ghi công nợ' : 'Đã trả trước',
       extraNote || null,
     ].filter(Boolean);
-    const eff = S.fn.posEffectivePayable(totals);
     S.state.checkoutIdempotencyKey = S.fn.newIdempotencyKey();
     S.state.checkoutPendingPayload = {
       _slinkOfflineVersion: 1,
@@ -2357,11 +2437,13 @@
       sellerId: S.state.posSellerId || S.state.authSession?.user?.id || undefined,
       redeemPoints: Boolean(S.state.posRedeemPointsActive && eff.pointsUsed > 0),
       discountVnd: totals.discount,
+      promotionCode: S.state.checkoutPromotion?.code || undefined,
+      promotionDiscountVnd: S.state.checkoutPromotion?.discountVnd || '0',
       method: prepaid ? 'bank_transfer' : 'cash',
-      tenders: prepaid && totals.total > 0 ? [{ method: 'bank_transfer', amountReceivedVnd: totals.total }] : [],
-      amountReceivedVnd: prepaid ? totals.total : 0,
+      tenders: prepaid && eff.orderNetVnd > 0 ? [{ method: 'bank_transfer', amountReceivedVnd: eff.orderNetVnd }] : [],
+      amountReceivedVnd: prepaid ? eff.orderNetVnd : 0,
       note: noteParts.join(' · ').slice(0, 500),
-      totalVnd: totals.total,
+      totalVnd: eff.orderNetVnd,
       warehouseId: S.state.selectedWarehouseId || undefined,
     };
     return S.fn.submitSalePayload(button);
@@ -2609,6 +2691,7 @@
   S.fn.printProformaBill = async function printProformaBill() {
     if (!S.state.cart.length) return S.fn.toast('Giỏ hàng đang trống', 'Thêm sản phẩm trước khi in tạm tính.', 'error');
     const totals = S.fn.cartTotals();
+    const eff = S.fn.posEffectivePayable(totals);
     const customer = S.fn.customerById(S.state.cartCustomerId);
     if (navigator.onLine && S.state.store.id) {
       S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/pos/prebill-events`, {
@@ -2911,18 +2994,256 @@
     const product = S.fn.productById(productId);
     const cartItem = S.state.cart.find(i => i.id === productId);
     if (!product || !cartItem) return;
-    S.fn.showModal(`Chọn lô hàng · ${product.name}`, 'Chọn lô xuất kho hoặc để hệ thống tự động chọn theo hạn sử dụng sớm nhất (FEFO).', `<div class='empty-state'><strong>Đang tải danh sách lô…</strong></div>`, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Đóng</button>`);
+    S.fn.showModal(`Chọn lô hàng · ${product.name}`, '', `<div class='empty-state'><strong>Đang tải…</strong></div>`, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Đóng</button>`);
     try {
       const wh = S.state.selectedWarehouseId ? `&warehouseId=${encodeURIComponent(S.state.selectedWarehouseId)}` : '';
       const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/batches?productId=${encodeURIComponent(productId)}${wh}`);
       const batches = Array.isArray(res.batches) ? res.batches : [];
       const rows = batches.map(b => `<tr><td><strong>${S.fn.esc(b.batch_code)}</strong></td><td>${b.expiry_date ? S.fn.esc(b.expiry_date) : '—'}</td><td class='text-right'>${S.fn.number(Number(b.quantity))}</td><td class='text-right'><button type='button' class='btn ${cartItem.batchId === b.id ? 'btn-primary' : 'btn-secondary'}' style='padding:4px 10px;font-size:12px' data-action='pos-select-batch' data-id='${S.fn.esc(productId)}' data-batch-id='${S.fn.esc(b.id)}' data-batch-code='${S.fn.esc(b.batch_code)}'>${cartItem.batchId === b.id ? 'Đang chọn' : 'Chọn lô'}</button></td></tr>`).join('');
       const body = `<div class='table-wrap'><table class='data-table'><thead><tr><th>Mã lô</th><th>Hạn sử dụng</th><th class='text-right'>Tồn</th><th></th></tr></thead><tbody>${rows || `<tr><td colspan='4'><div class='empty-state'><strong>Chưa có lô còn tồn</strong></div></td></tr>`}</tbody></table></div>`;
-      const footer = `<button class='btn btn-secondary' type='button' data-action='pos-select-batch' data-id='${S.fn.esc(productId)}' data-batch-id='' data-batch-code=''>Để hệ thống tự chọn (FEFO)</button><button class='btn btn-secondary' type='button' data-action='close-modal'>Đóng</button>`;
-      S.fn.showModal(`Chọn lô hàng · ${product.name}`, 'Chọn lô xuất kho hoặc để hệ thống tự động chọn theo hạn sử dụng sớm nhất (FEFO).', body, footer);
+      const footer = `<button class='btn btn-secondary' type='button' data-action='pos-select-batch' data-id='${S.fn.esc(productId)}' data-batch-id='' data-batch-code=''>Tự chọn (FEFO)</button><button class='btn btn-secondary' type='button' data-action='close-modal'>Đóng</button>`;
+      S.fn.showModal(`Chọn lô hàng · ${product.name}`, '', body, footer);
     } catch (error) {
       S.fn.toast('Chưa tải được lô hàng', error.message, 'error');
     }
   }
+
+  S.fn.applyPosInlineVoucher = async function applyPosInlineVoucher() {
+    const input = document.getElementById('pos-inline-voucher-input');
+    const code = String(input?.value || S.state.posInlineVoucherText || '').trim().toUpperCase();
+    S.state.posInlineVoucherText = code;
+    if (!code) {
+      S.state.checkoutPromotion = null;
+      S.fn.refreshCartPanels();
+      return;
+    }
+    if (!S.state.cart.length) return S.fn.toast('Giỏ hàng trống', '', 'error');
+    try {
+      const result = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/promotions/preview`, {
+        method: 'POST',
+        body: {
+          code,
+          subtotalVnd: String(S.fn.cartTotals().subtotal),
+          customerId: S.state.cartCustomerId || null,
+        },
+      });
+      const promo = result.promotion;
+      S.state.checkoutPromotion = {
+        code: promo.code,
+        discountVnd: String(promo.discountVnd),
+        customerId: S.state.cartCustomerId || null,
+      };
+      S.fn.refreshCartPanels();
+      S.fn.toast(`Đã áp mã ${promo.code}`, `Giảm ${S.fn.money(promo.discountVnd)}`);
+    } catch (error) {
+      S.state.checkoutPromotion = null;
+      S.fn.refreshCartPanels();
+      S.fn.toast('Mã chưa hợp lệ', error.message, 'error');
+    }
+  };
+
+  S.fn.openPosVariantMatrix = function openPosVariantMatrix(groupId, fallbackProductId) {
+    const all = S.state.posCatalog.length ? S.state.posCatalog : S.state.store.products;
+    const variants = all.filter(p => (groupId && p.variantGroupId === groupId) || p.id === fallbackProductId);
+    if (!variants.length) return;
+    if (variants.length === 1) { S.fn.addToCart(variants[0].id); return; }
+
+    const groupName = variants[0].variantGroupName || variants[0].name;
+    const attrKeys = [];
+    for (const v of variants) {
+      for (const k of Object.keys(v.variantAttributes || {})) {
+        if (!attrKeys.includes(k)) attrKeys.push(k);
+      }
+    }
+    const colorKey = attrKeys.find(k => /màu|color/i.test(k)) || attrKeys[0] || '';
+    const sizeKey = attrKeys.find(k => /cỡ|size/i.test(k) && k !== colorKey) || attrKeys.find(k => k !== colorKey) || '';
+
+    const inCartMap = new Map(S.state.cart.map(item => [item.id, item.qty]));
+    let matrixHtml = '';
+    if (colorKey && sizeKey) {
+      const colors = Array.from(new Set(variants.map(v => String(v.variantAttributes?.[colorKey] || 'Mặc định'))));
+      const sizes = Array.from(new Set(variants.map(v => String(v.variantAttributes?.[sizeKey] || 'Free'))));
+      const lookup = new Map();
+      variants.forEach(v => {
+        const c = String(v.variantAttributes?.[colorKey] || 'Mặc định');
+        const s = String(v.variantAttributes?.[sizeKey] || 'Free');
+        lookup.set(`${c}|||${s}`, v);
+      });
+      const head = `<tr><th>${S.fn.esc(colorKey)} \\ ${S.fn.esc(sizeKey)}</th>${sizes.map(sz => `<th class='text-center'>${S.fn.esc(sz)}</th>`).join('')}</tr>`;
+      const rows = colors.map(col => {
+        const cells = sizes.map(sz => {
+          const v = lookup.get(`${col}|||${sz}`);
+          if (!v) return `<td class='text-center muted'>—</td>`;
+          const avail = v.inventoryTracked ? S.fn.availableForSale(v) : Infinity;
+          const inCart = inCartMap.get(v.id) || 0;
+          const out = v.inventoryTracked && avail <= 0;
+          return `<td class='text-center'><button type='button' class='btn ${inCart > 0 ? 'btn-primary' : 'btn-secondary'}' style='min-width:74px;padding:6px 8px;display:inline-flex;flex-direction:column;gap:2px;align-items:center' data-action='pos-matrix-pick' data-id='${S.fn.esc(v.id)}' data-group-id='${S.fn.esc(groupId || '')}' ${out ? 'disabled' : ''}><strong>${S.fn.money(v.price)}</strong><small>${v.inventoryTracked ? `Tồn ${S.fn.number(avail)}` : '∞'}${inCart > 0 ? ` · ×${S.fn.number(inCart)}` : ''}</small></button></td>`;
+        }).join('');
+        return `<tr><td><strong>${S.fn.esc(col)}</strong></td>${cells}</tr>`;
+      }).join('');
+      matrixHtml = `<div class='table-wrap'><table class='data-table'><thead>${head}</thead><tbody>${rows}</tbody></table></div>`;
+    } else {
+      matrixHtml = `<div style='display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px'>${variants.map(v => {
+        const label = Object.entries(v.variantAttributes || {}).map(([k, val]) => `${k}: ${val}`).join(' · ') || v.sku;
+        const avail = v.inventoryTracked ? S.fn.availableForSale(v) : Infinity;
+        const inCart = inCartMap.get(v.id) || 0;
+        const out = v.inventoryTracked && avail <= 0;
+        return `<button type='button' class='btn ${inCart > 0 ? 'btn-primary' : 'btn-secondary'}' style='padding:10px;display:flex;flex-direction:column;align-items:flex-start;gap:4px' data-action='pos-matrix-pick' data-id='${S.fn.esc(v.id)}' data-group-id='${S.fn.esc(groupId || '')}' ${out ? 'disabled' : ''}><strong>${S.fn.esc(label)}</strong><span>${S.fn.money(v.price)} · ${v.inventoryTracked ? `Còn ${S.fn.number(avail)}` : '∞'}${inCart > 0 ? ` · Giỏ ×${S.fn.number(inCart)}` : ''}</span></button>`;
+      }).join('')}</div>`;
+    }
+
+    const branchBtn = variants.map(v => {
+      const label = Object.entries(v.variantAttributes || {}).map(([, val]) => val).join('/') || v.sku;
+      return `<option value='${S.fn.esc(v.id)}'>${S.fn.esc(label)} (${S.fn.esc(v.sku)})</option>`;
+    }).join('');
+    const branchBox = `<div style='margin-top:14px;border-top:1px solid var(--border);padding-top:12px'><div style='display:flex;gap:8px;align-items:center;flex-wrap:wrap'><select class='input' id='pos-branch-stock-product' style='flex:1;min-width:160px'>${branchBtn}</select><button type='button' class='btn btn-secondary' data-action='pos-variant-branch-stock'>Tồn các chi nhánh</button></div><div id='pos-variant-branch-result' style='margin-top:10px'></div></div>`;
+
+    S.fn.showModal(groupName, '', `${matrixHtml}${branchBox}`, `<button class='btn btn-primary' type='button' data-action='close-modal'>Xong</button>`);
+  };
+
+  S.fn.loadPosVariantBranchStock = async function loadPosVariantBranchStock(productId) {
+    const target = S.dom.modal.querySelector('#pos-variant-branch-result');
+    if (!target || !productId || !S.state.store.id) return;
+    target.innerHTML = `<div class='empty-state'><strong>Đang tải tồn chi nhánh…</strong></div>`;
+    try {
+      const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/products/${encodeURIComponent(productId)}/stock-card`);
+      const rows = (res.balances || []).map(b => {
+        const onHand = Number(b.on_hand || 0);
+        const reserved = Number(b.reserved || 0);
+        const avail = Math.max(0, onHand - reserved);
+        return `<tr><td><strong>${S.fn.esc(b.warehouse_name)}</strong>${b.is_default ? ` <span class='badge badge-neutral'>Chính</span>` : ''}</td><td class='text-right'>${S.fn.number(onHand)}</td><td class='text-right'>${S.fn.number(reserved)}</td><td class='text-right'><strong>${S.fn.number(avail)}</strong></td></tr>`;
+      }).join('');
+      target.innerHTML = `<div class='table-wrap'><table class='data-table'><thead><tr><th>Chi nhánh / Kho</th><th class='text-right'>Tồn</th><th class='text-right'>Giữ</th><th class='text-right'>Khả dụng</th></tr></thead><tbody>${rows || `<tr><td colspan='4'><div class='empty-state'><strong>Chưa có dữ liệu kho</strong></div></td></tr>`}</tbody></table></div>`;
+    } catch (error) {
+      target.innerHTML = `<div class='auth-message error'>${S.fn.esc(error.message)}</div>`;
+    }
+  };
+
+  S.fn.openPosHoldsModal = async function openPosHoldsModal() {
+    if (!S.state.store.id) return;
+    const products = S.state.posCatalog.length ? S.state.posCatalog : S.state.store.products;
+    const firstCartId = S.state.cart[0]?.id || '';
+    const prodOpts = products.filter(p => p.inventoryTracked).map(p => `<option value='${S.fn.esc(p.id)}' ${p.id === firstCartId ? 'selected' : ''}>${S.fn.esc(p.name)} (${S.fn.number(S.fn.availableForSale(p))})</option>`).join('');
+    const custOpts = `<option value=''>Khách lẻ</option>` + S.state.store.customers.map(c => `<option value='${S.fn.esc(c.id)}' ${c.id === S.state.cartCustomerId ? 'selected' : ''}>${S.fn.esc(c.name)}${c.phone ? ' · ' + S.fn.esc(c.phone) : ''}</option>`).join('');
+    const whId = S.state.selectedWarehouseId || S.state.warehouses.find(w => w.is_default)?.id || S.state.warehouses[0]?.id || '';
+    const whOpts = S.state.warehouses.map(w => `<option value='${S.fn.esc(w.id)}' ${w.id === whId ? 'selected' : ''}>${S.fn.esc(w.name)}</option>`).join('');
+
+    const formHtml = `<form id='pos-hold-form' data-form='pos-hold-create'>
+      <div class='form-grid'>
+        <div class='form-field'><label class='input-label' for='hold-kind'>Loại phiếu</label><select class='input' id='hold-kind' name='holdKind'><option value='hold'>Giữ hàng</option><option value='alteration'>Sửa đồ theo số đo</option></select></div>
+        <div class='form-field'><label class='input-label' for='hold-qty'>Số lượng *</label><input class='input' id='hold-qty' name='quantity' type='number' min='1' step='1' value='1' required/></div>
+        <div class='form-field full'><label class='input-label' for='hold-product'>Sản phẩm *</label><select class='input' id='hold-product' name='productId' required>${prodOpts || `<option value=''>Chưa có sản phẩm theo dõi tồn</option>`}</select></div>
+        <div class='form-field'><label class='input-label' for='hold-warehouse'>Kho *</label><select class='input' id='hold-warehouse' name='warehouseId' required>${whOpts}</select></div>
+        <div class='form-field'><label class='input-label' for='hold-customer'>Khách hàng</label><select class='input' id='hold-customer' name='customerId'>${custOpts}</select></div>
+        <div class='form-field'><label class='input-label' for='hold-deposit'>Tiền cọc (VNĐ)</label><input class='input' id='hold-deposit' name='depositVnd' type='number' min='0' step='1000' value='0'/></div>
+        <div class='form-field'><label class='input-label' for='hold-method'>Hình thức cọc</label><select class='input' id='hold-method' name='depositMethod'><option value='cash'>Tiền mặt</option><option value='bank_transfer'>Chuyển khoản</option></select></div>
+        <div class='form-field full'><label class='input-label' for='hold-notes'>Ghi chú / Số đo sửa</label><input class='input' id='hold-notes' name='notes' maxlength='240' placeholder='VD: Cắt gấu 2cm, hẹn thứ 6 lấy'/></div>
+      </div>
+      <div class='modal-footer' style='padding:12px 0 0'><button class='btn btn-primary' type='submit'>Tạo phiếu giữ / sửa đồ</button></div>
+    </form>
+    <div id='pos-holds-list' style='margin-top:14px'><div class='empty-state'><strong>Đang tải danh sách phiếu…</strong></div></div>`;
+
+    S.fn.showModal('Giữ hàng &amp; Sửa đồ', '', formHtml, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Đóng</button>`);
+    await S.fn.refreshPosHoldsList();
+  };
+
+  S.fn.refreshPosHoldsList = async function refreshPosHoldsList() {
+    const listEl = S.dom.modal.querySelector('#pos-holds-list');
+    if (!listEl || !S.state.store.id) return;
+    try {
+      const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/ops/holds`);
+      const holds = res.holds || [];
+      const rows = holds.map(h => {
+        const isOpen = h.status === 'open';
+        const kindLabel = h.hold_kind === 'alteration' ? 'Sửa đồ' : 'Giữ hàng';
+        const statusBadge = isOpen ? `<span class='badge badge-warning'>Đang mở</span>` : (h.status === 'completed' ? `<span class='badge badge-success'>Hoàn tất</span>` : `<span class='badge badge-neutral'>Đã hủy</span>`);
+        const actions = isOpen
+          ? `<button type='button' class='btn btn-primary btn-sm' data-action='pos-hold-status' data-id='${S.fn.esc(h.id)}' data-status='completed'>Xong</button> <button type='button' class='btn btn-secondary btn-sm' data-action='pos-hold-status' data-id='${S.fn.esc(h.id)}' data-status='cancelled'>Hủy</button>`
+          : statusBadge;
+        return `<tr><td><strong>${S.fn.esc(h.product_name)}</strong><br><small class='muted'>${kindLabel} · ×${S.fn.number(h.quantity)}${h.notes ? ' · ' + S.fn.esc(h.notes) : ''}</small></td><td class='text-right'>${S.fn.moneyVndText(h.deposit_vnd)}</td><td class='text-right'>${actions}</td></tr>`;
+      }).join('');
+      listEl.innerHTML = `<div class='table-wrap'><table class='data-table'><thead><tr><th>Phiếu giữ / sửa</th><th class='text-right'>Cọc</th><th class='text-right'>Thao tác</th></tr></thead><tbody>${rows || `<tr><td colspan='3'><div class='empty-state'><strong>Chưa có phiếu giữ hàng</strong></div></td></tr>`}</tbody></table></div>`;
+    } catch (error) {
+      listEl.innerHTML = `<div class='auth-message error'>${S.fn.esc(error.message)}</div>`;
+    }
+  };
+
+  document.addEventListener('click', function (ev) {
+    const btn = ev.target?.closest?.('[data-action]');
+    if (!btn) return;
+    const action = btn.dataset.action;
+    if (action === 'pos-open-variant-matrix') {
+      S.fn.openPosVariantMatrix(btn.dataset.groupId || '', btn.dataset.id || '');
+    } else if (action === 'pos-matrix-pick') {
+      const added = S.fn.addToCart(btn.dataset.id);
+      if (added) {
+        S.fn.openPosVariantMatrix(btn.dataset.groupId || '', btn.dataset.id || '');
+      }
+    } else if (action === 'pos-variant-branch-stock') {
+      const sel = S.dom.modal.querySelector('#pos-branch-stock-product');
+      if (sel?.value) S.fn.loadPosVariantBranchStock(sel.value);
+    } else if (action === 'pos-apply-voucher') {
+      S.fn.applyPosInlineVoucher();
+    } else if (action === 'pos-clear-voucher') {
+      S.state.checkoutPromotion = null;
+      S.state.posInlineVoucherText = '';
+      S.fn.refreshCartPanels();
+    } else if (action === 'pos-open-holds') {
+      S.fn.openPosHoldsModal();
+    } else if (action === 'pos-hold-status') {
+      const holdId = btn.dataset.id;
+      const status = btn.dataset.status;
+      if (!holdId || !status) return;
+      btn.disabled = true;
+      S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/ops/holds/${encodeURIComponent(holdId)}/status`, {
+        method: 'POST', body: { status },
+      }).then(async () => {
+        S.fn.toast(status === 'completed' ? 'Đã hoàn tất giữ/sửa đồ' : 'Đã hủy giữ hàng');
+        await Promise.all([S.fn.refreshPosHoldsList(), S.fn.loadProductsPage(S.state.posSearchTerm, 0, { preferFresh: true, silentLoading: true })]);
+      }).catch(err => {
+        S.fn.toast('Chưa cập nhật được phiếu', err.message, 'error');
+        if (btn.isConnected) btn.disabled = false;
+      });
+    }
+  });
+
+  document.addEventListener('submit', async function (ev) {
+    const form = ev.target;
+    if (!(form instanceof HTMLFormElement) || form.dataset.form !== 'pos-hold-create') return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    const fd = new FormData(form);
+    const submitBtn = form.querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      await S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/ops/holds`, {
+        method: 'POST',
+        body: {
+          warehouseId: String(fd.get('warehouseId') || ''),
+          productId: String(fd.get('productId') || ''),
+          customerId: String(fd.get('customerId') || '') || null,
+          quantity: Number(fd.get('quantity') || 1),
+          holdKind: String(fd.get('holdKind') || 'hold'),
+          depositVnd: String(fd.get('depositVnd') || '0').trim() || '0',
+          depositMethod: String(fd.get('depositMethod') || 'cash'),
+          notes: String(fd.get('notes') || '').trim(),
+        },
+      });
+      form.reset();
+      S.fn.toast('Đã tạo phiếu giữ hàng / sửa đồ');
+      await Promise.all([S.fn.refreshPosHoldsList(), S.fn.loadProductsPage(S.state.posSearchTerm, 0, { preferFresh: true, silentLoading: true })]);
+    } catch (error) {
+      S.fn.toast('Chưa tạo được phiếu giữ hàng', error.message, 'error');
+    } finally {
+      if (submitBtn && submitBtn.isConnected) submitBtn.disabled = false;
+    }
+  }, true);
+
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter' && ev.target?.id === 'pos-inline-voucher-input') {
+      ev.preventDefault();
+      S.fn.applyPosInlineVoucher();
+    }
+  });
 
 })(window.Slink = window.Slink || { dom: {}, c: {}, state: {}, fn: {}, charts: {} });

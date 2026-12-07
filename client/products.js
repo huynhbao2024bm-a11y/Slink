@@ -632,7 +632,7 @@
         ? `<div class='import-barcode-bar'><span>Có <strong>${S.fn.number(missingBarcodeCount)}</strong> sản phẩm chưa có mã vạch.</span><button class='btn btn-secondary' type='button' data-action='import-fill-barcodes'>Tự tạo ${S.fn.number(missingBarcodeCount)} mã EAN-13</button></div>`
         : '';
       preview.innerHTML = `<div class='notice-item'><span>${S.fn.icon('check', 18)}</span><span><strong>${S.fn.number(S.state.productImportRows.length)} sản phẩm sẵn sàng${variantSummary}${serialRowsCount ? ` · ${S.fn.number(serialRowsCount)} SP mã riêng` : ''}</strong><small>${warehouseSummary}Tổng tồn đầu: ${S.fn.totalImportQuantity(S.state.productImportRows)}.</small></span></div>${barcodeActionBanner}<div class='table-wrap'><table class='data-table'><thead><tr><th>SKU / mã</th><th>Sản phẩm</th><th class='text-right'>Giá bán / vốn</th><th class='text-right'>Tồn đầu</th><th>Quản lý</th></tr></thead><tbody>${S.state.productImportRows.map(function (item) { const attributes = Object.entries(item.variantAttributes || {}).map(function (entry) { return `${entry[0]}=${entry[1]}`; }).join('; '); const displayName = item.variantGroupName ? `${item.variantGroupName} · ${Object.values(item.variantAttributes || {}).join(' · ')}` : item.name; const codeSub = item.serialTracked ? `${S.fn.number(item.serialCodes?.length || 0)} mã riêng` : (item.barcode || 'Chưa có mã'); return `<tr><td><span class='product-name-stack'><strong>${S.fn.esc(item.sku)}</strong><small>${S.fn.esc(codeSub)}</small></span></td><td><span class='product-name-stack'><strong>${S.fn.esc(displayName)}</strong><small>${item.variantGroupName ? `${S.fn.esc(item.variantGroupName)} · ${S.fn.esc(attributes)}` : `${S.fn.esc(item.category)} · ${S.fn.esc(item.unit)}`}</small></span></td><td class='text-right'><span class='product-name-stack'><strong>${S.fn.money(Number(item.salePriceVnd))}</strong><small>Vốn ${S.fn.money(Number(item.costVnd))}</small></span></td><td class='text-right'><strong>${S.fn.formatImportQuantity(item.openingQuantity)} ${S.fn.esc(item.unit)}</strong></td><td>${item.serialTracked ? 'Mã riêng' : item.inventoryTracked ? 'Số lượng' : 'Không tồn'}</td></tr>`; }).join('')}</tbody></table></div>`;
-    } else preview.innerHTML = `<div class='empty-state'><strong>Chưa chọn tệp</strong><span>Tải tệp mẫu CSV, điền hàng hóa rồi chọn tệp để xem trước.</span></div>`;
+    } else preview.innerHTML = `<div class='empty-state'><strong>Chưa chọn tệp</strong></div>`;
     const selectedWarehouseId = warehouseSelect?.value || '';
     const verified = S.state.productImportPending || S.state.productImportVerifiedWarehouseId === selectedWarehouseId;
     if (submit) submit.disabled = S.state.productImportReading || S.state.productImportRows.length === 0 || S.state.productImportErrors.length > 0 || !verified;
@@ -701,7 +701,7 @@
       };
       preview.innerHTML = `<div class='notice-item'><span>${S.fn.icon('check', 18)}</span><span><strong>${S.fn.number(S.state.productBulkUpdateRows.length)} dòng · ${S.fn.number(changedCount)} có thay đổi · ${S.fn.number(unchangedCount)} giữ nguyên</strong><small>Giá trị “trước” được lấy trực tiếp từ cửa hàng. Khi lưu, máy chủ sẽ khóa và kiểm tra lại toàn bộ lô; nếu một dòng lỗi hoặc đã đổi, mọi cập nhật đều bị hủy.</small></span></div><div class='table-wrap'><table class='data-table'><thead><tr><th>Dòng / mã sản phẩm</th><th>Giá trị hiện tại → giá trị mới</th></tr></thead><tbody>${S.state.productBulkUpdateRows.map(function (item) { const keys = Object.keys(labels).filter(function (key) { return Object.hasOwn(item, key) || (key === 'barcode' && item.clearBarcode); }); const changes = keys.map(function (key) { const before = item.before && Object.hasOwn(item.before, key) ? displayValue(key, item.before[key]) : 'Không có trong tệp'; const after = item.clearBarcode && key === 'barcode' ? 'Xóa mã vạch' : displayValue(key, item[key]); return `<span class='product-name-stack'><strong>${labels[key]}</strong><small>${before} → ${after}</small></span>`; }).join(''); return `<tr><td><span class='product-name-stack'><strong>Dòng ${S.fn.number(item.sourceLine)}</strong><small>${S.fn.esc(item.productId)}</small>${item.unchanged ? '<small>Không đổi</small>' : ''}</span></td><td>${changes}</td></tr>`; }).join('')}</tbody></table></div>`;
     } else {
-      preview.innerHTML = `<div class='empty-state'><strong>Chưa chọn tệp</strong><span>Xuất danh sách sản phẩm, sửa những cột cần thiết rồi tải CSV lên để xem trước.</span></div>`;
+      preview.innerHTML = `<div class='empty-state'><strong>Chưa chọn tệp</strong></div>`;
     }
     if (submit) submit.disabled = S.state.productBulkUpdateReading || S.state.productBulkUpdateRows.length === 0 || S.state.productBulkUpdateErrors.length > 0;
   }
@@ -714,7 +714,7 @@
     S.state.productBulkUpdateErrors = [];
     const body = `<form id='entity-form' data-form='product-bulk-update'><div class='form-field full'><label class='input-label' for='product-bulk-update-file'>Chọn tệp CSV sản phẩm đã chỉnh sửa</label><input class='input' id='product-bulk-update-file' type='file' accept='.csv,text/csv' ${pending ? 'disabled' : ''}/></div><div id='product-bulk-update-preview' class='product-import-preview' aria-live='polite'></div></form>`;
     const footer = `<button class='btn btn-secondary' type='button' data-action='close-modal'>${pending ? 'Để sau' : 'Hủy'}</button><button class='btn btn-primary' type='submit' form='entity-form'>${pending ? 'Gửi lại cập nhật đang chờ' : 'Cập nhật sản phẩm'}</button>`;
-    S.fn.showModal(pending ? 'Kiểm tra cập nhật đang chờ' : 'Cập nhật nhiều sản phẩm', pending ? 'Gửi lại đúng lô trước đó để xác nhận, không nhân đôi thay đổi.' : '', body, footer, true);
+    S.fn.showModal(pending ? 'Kiểm tra cập nhật đang chờ' : 'Cập nhật nhiều sản phẩm', '', body, footer, true);
     S.fn.renderProductBulkUpdatePreview();
   }
 
@@ -1792,7 +1792,7 @@
 
   S.fn.renderWarrantyLookupResult = function renderWarrantyLookupResult(data, code) {
     if (!data || data.matchType !== 'serial' || !data.serial) {
-      return `<div class='empty-state'><strong>Không tìm thấy Serial / IMEI “${S.fn.esc(code)}”</strong><span>Kiểm tra lại mã hoặc tìm theo sản phẩm khác.</span></div>`;
+      return `<div class='empty-state'><strong>Không tìm thấy Serial / IMEI “${S.fn.esc(code)}”</strong></div>`;
     }
     const s = data.serial;
     const prod = data.product ? S.fn.mapProduct(data.product) : null;
@@ -1855,9 +1855,9 @@
         <p id='scan-camera-status' role='status' aria-live='polite'></p>
         <button class='btn btn-secondary' type='button' data-action='stop-warranty-camera'>Đóng camera</button>
       </section>
-      <div data-warranty-lookup-result style='margin-top:14px'>${initialCode ? `<div class='empty-state'><span>Đang tra cứu…</span></div>` : `<div class='empty-state'><strong>Nhập hoặc quét Serial / IMEI</strong><span>Kiểm tra ngày bán, khách hàng và hạn bảo hành còn lại.</span></div>`}</div>
+      <div data-warranty-lookup-result style='margin-top:14px'>${initialCode ? `<div class='empty-state'><span>Đang tra cứu…</span></div>` : `<div class='empty-state'><strong>Nhập hoặc quét Serial / IMEI</strong></div>`}</div>
     </form>`;
-    S.fn.showModal('Tra cứu bảo hành Serial / IMEI', 'Kiểm tra hạn bảo hành theo mã riêng của sản phẩm đã bán.', body, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Đóng</button>`, true);
+    S.fn.showModal('Tra cứu bảo hành Serial / IMEI', '', body, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Đóng</button>`, true);
     if (initialCode) S.fn.lookupWarrantyBySerial(initialCode);
   }
 
@@ -2053,7 +2053,7 @@
       <div class='table-wrap barcode-pick-table'><table class='data-table'><thead><tr><th>In</th><th>Sản phẩm &amp; quản lý mã vạch</th><th class='text-right'>Giá</th><th>Số tem</th></tr></thead><tbody>${rowHtml}</tbody></table></div>
       <div class='barcode-preview-wrap'><strong>Xem trước tem in</strong><div data-barcode-sheet-preview></div></div>
     </form>`;
-    S.fn.showModal('Quản lý mã vạch & In tem', 'Gắn hoặc sinh mã EAN-13 trực tiếp từng món, lọc mã thiếu/trùng và in tem nhiệt hoặc decal A4.', body, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Đóng</button><button class='btn btn-primary' type='button' data-action='confirm-print-barcodes'>In tem ngay</button>`, true);
+    S.fn.showModal('Quản lý mã vạch & In tem', '', body, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Đóng</button><button class='btn btn-primary' type='button' data-action='confirm-print-barcodes'>In tem ngay</button>`, true);
     const form = S.dom.modal.querySelector('[data-form="barcode-print"]');
     form.addEventListener('input', S.fn.updateBarcodePrintPreview);
     form.addEventListener('change', S.fn.updateBarcodePrintPreview);
@@ -2565,7 +2565,7 @@
       </div>
       ${p.serialTracked
         ? `<button type='button' class='btn btn-secondary' data-action='view-product-serials' data-id='${S.fn.esc(p.id)}'>Mở danh sách Serial / IMEI →</button>`
-        : `<div class='modal-note'>Không bật quản lý Serial / IMEI riêng.</div>`}`;
+        : `<div class='empty-state'><strong>Không bật quản lý Serial / IMEI riêng</strong></div>`}`;
     }
     return `${tabBar}<div data-product-detail-panel>${content}</div>`;
   }
