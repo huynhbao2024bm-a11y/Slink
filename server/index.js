@@ -409,7 +409,7 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
         scriptSrc: ["'self'", 'https://www.gstatic.com', 'https://apis.google.com'],
         connectSrc: ["'self'", 'https://identitytoolkit.googleapis.com', 'https://securetoken.googleapis.com', 'https://www.googleapis.com'],
         frameSrc: ["'self'", firebaseAuthOrigin, 'https://accounts.google.com'],
-        imgSrc: ["'self'", 'data:', 'blob:', 'https://lh3.googleusercontent.com', 'https://www.gstatic.com'],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https://lh3.googleusercontent.com', 'https://www.gstatic.com', 'https://img.vietqr.io'],
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
       },
@@ -477,6 +477,16 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
       || pathName === '/mau-cai-thien-ai'
     ) {
       reply.header('x-robots-tag', 'noindex, nofollow');
+    }
+    if (
+      pathName === '/quan-tri-noi-bo'
+      || pathName.startsWith('/quan-tri-noi-bo/')
+      || pathName === '/goi-slink'
+      || pathName === '/yeu-cau-du-lieu'
+      || pathName === '/mau-cai-thien-ai'
+    ) {
+      reply.header('cache-control', 'no-store');
+      reply.header('pragma', 'no-cache');
     }
     if (pathName.startsWith('/api/') && !reply.getHeader('cache-control')) {
       reply.header('cache-control', 'no-store');

@@ -38,6 +38,11 @@ test('privacy requests: requester, store owner, decision audit, and revocation o
   const endpoint = '/api/privacy/requests';
   const payload = {kind:'erase-store',storeId:owner.storeId,key:randomUUID(),note:'Tôi cần xem lại phạm vi'};
   assert.equal((await req('POST',endpoint,owner.headers,payload)).statusCode,403,'email verification is required');
+  const anonPage = await req('GET','/yeu-cau-du-lieu',{});
+  assert.equal(anonPage.statusCode,200,'unauthenticated visitors get privacy portal HTML instead of raw 401 JSON');
+  assert.equal(anonPage.headers['x-robots-tag'],'noindex, nofollow');
+  assert.equal(anonPage.headers['cache-control'],'no-store');
+  assert.equal((await req('GET',endpoint,{})).statusCode,401,'privacy requests API remains strictly authenticated');
   await db.pool.query('RESET ROLE');
   for (const actor of [owner,reviewer,outsider,ops]) {
     await db.pool.query('UPDATE users SET email_verified_at=now() WHERE id=$1',[actor.id]);

@@ -56,3 +56,33 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      - key: GEMINI_PURCHASE_API_KEY
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_REPLY_TO
+        sync: false
+      - key: SLINK_SUPER_ADMIN_EMAILS
+        sync: false
+      - key: SLINK_ADMIN_OTP_SECRET
+        sync: false
+      - key: SLINK_ORIGIN_SECRET
+        sync: false
+      - key: SLINK_PAYOS_SUBSCRIPTIONS_ENABLED
+        value: "false"
+      - key: SLINK_PAYOS_CLIENT_ID
+        sync: false
+      - key: SLINK_PAYOS_API_KEY
+        sync: false
+      - key: SLINK_PAYOS_CHECKSUM_KEY
+        sync: false
+      - key: CAPTCHA_SECRET
+        sync: false
+      - key: REQUIRE_AUTH_CAPTCHA
+        value: "false"
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: SLINK_ALERT_EMAIL
+        sync: false

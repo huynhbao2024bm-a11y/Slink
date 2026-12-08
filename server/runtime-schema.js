@@ -29,10 +29,35 @@ async function assertRuntimeSchema(pool) {
       AND to_regclass('public.staff_payslips') IS NOT NULL
       AND to_regclass('public.pos_prebill_events') IS NOT NULL
       AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='users' AND column_name='firebase_uid')
-      AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='users' AND column_name='auth_provider') AS compatible
+      AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='users' AND column_name='auth_provider')
+      AND to_regclass('public.product_batches') IS NOT NULL
+      AND to_regclass('public.staff_shifts') IS NOT NULL
+      AND to_regclass('public.platform_admins') IS NOT NULL
+      AND to_regclass('public.platform_subscription_checkouts') IS NOT NULL
+      AND to_regclass('public.platform_privacy_requests') IS NOT NULL
+      AND to_regclass('public.platform_ai_global_usage') IS NOT NULL
+      AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='users' AND column_name='token_version')
+      AND to_regclass('public.platform_support_tickets') IS NOT NULL
+      AND to_regclass('public.lodging_rooms') IS NOT NULL
+      AND to_regclass('public.lodging_folio_entries') IS NOT NULL
+      AND to_regclass('public.lodging_housekeeping_jobs') IS NOT NULL
+      AND to_regclass('public.lodging_guests') IS NOT NULL
+      AND to_regclass('public.dining_tables') IS NOT NULL
+      AND to_regclass('public.dining_settlements') IS NOT NULL
+      AND to_regclass('public.dining_reservations') IS NOT NULL
+      AND to_regclass('public.wholesale_quotes') IS NOT NULL
+      AND to_regclass('public.wholesale_customer_advances') IS NOT NULL
+      AND to_regclass('public.wholesale_buyers') IS NOT NULL
+      AND to_regclass('public.finance_period_locks') IS NOT NULL
+      AND to_regclass('public.einvoice_documents') IS NOT NULL
+      AND to_regclass('public.retail_holds_alterations') IS NOT NULL
+      AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='stores' AND column_name='workflow_model')
+      AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='stores' AND column_name='workflow_locked')
+      AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='stores' AND column_name='workflow_features')
+      AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='stores' AND column_name='onboarding_completed_at') AS compatible
   `);
   if (result.rows[0]?.compatible !== true) {
-    throw new Error('Database schema is behind this application. Apply migrations through 20261126160000_firebase_auth_identities.sql before deploying.');
+    throw new Error('Database schema is behind this application. Apply migrations through 20261206180000_onboarding_wizard_lock_and_modules.sql before deploying.');
   }
 }
 

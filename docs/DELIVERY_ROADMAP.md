@@ -1,5 +1,19 @@
 # Slink — Delivery roadmap and evidence ledger
 
+## 2026-12-08 — Chuẩn hóa mức Production, Bảo mật/SEO & Diễn tập PostgreSQL 18
+
+- **Scope:** Khắc phục lỗ hổng dependency production, đồng bộ `assertRuntimeSchema` tới migration `20261206180000_onboarding_wizard_lock_and_modules.sql`, sửa quyền execute `slink_app` trên PGlite cho control-plane RPC, cho phép `https://img.vietqr.io` trong Helmet CSP, chuẩn hóa portal `/yeu-cau-du-lieu` (`noindex, nofollow`, `Cache-Control: no-store`, luồng đăng nhập sạch giữ 401/403 trên `/api/privacy/requests*`), đồng bộ hợp đồng biến môi trường (`render.yaml`, `.env.example`) và thêm cổng kiểm tra `scripts/production-preflight.js` (`pnpm prod:preflight`).
+- **Evidence passed:**
+  - `corepack pnpm audit --prod --audit-level=low` -> `No known vulnerabilities found` (0 lỗ hổng nhờ overrides `websocket-driver >= 0.8.3` và `unzipper >= 0.12.4`).
+  - `node scripts/android-assets.js` -> `Prepared Android app assets 649c49ba1a2ac900de2d`.
+  - `node scripts/production-preflight.js` -> PASS (67 runtime `ASSETS` trong `Dockerfile`, `node --check` 216 tệp JS, 3 CSS bundles cân ngoặc, 81 migration SQL UTF-8 + RLS, `/api/health`, `/api/ready`, CSP `imgSrc` chứa `https://img.vietqr.io`, 8 URL công khai hợp lệ JSON-LD/canonical, `/robots.txt`, `/sitemap.xml`, `X-Robots-Tag: noindex, nofollow`, `/api/privacy/requests` -> 401, `/api/stores/:id/subscription-status` -> 200).
+  - `node --test server/test/*.test.js` -> 181 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo.
+  - Chrome Playwright E2E (`onboarding-and-settings-browser.js`, `commercial-responsive.js`, `dining-remedy-browser.js`, `lodging-rates-browser.js`, `wholesale-pricing-browser.js`) + `SLINK_ADMIN_BROWSER_TEST=true` (`platform-privacy.test.js`, `platform-subscriptions.test.js`) -> PASS.
+  - Native PostgreSQL 18 Acceptance + Encrypted Backup/Restore (`scripts/postgres-native-acceptance.ps1 -IncludeBackupRestore -LocalStateRoot D:\Slink`) -> PASS: chạy sạch 81 migration, xác minh quyền `slink_migrator`/`slink_app` & RLS đa cửa hàng/Control Plane, tạo bản sao lưu mã hóa (`852283 bytes`), phục hồi vào DB trống và khớp từng dòng trên `129/129` bảng `public`.
+- **Cổng go-live cloud/thiết bị bên ngoài còn lại (chủ dự án thực hiện trước cutover):**
+  - Điền đủ secrets trong GitHub Environment `production` và Render (`sync: false`: `PUBLIC_ORIGIN`, `APP_DATABASE_URL`, `SLINK_SUPER_ADMIN_EMAILS`, `SLINK_ADMIN_OTP_SECRET`, `INTEGRATION_ENCRYPTION_KEY`, `RESEND_API_KEY`/`EMAIL_*`, Firebase, `SLINK_PAYOS_*`, `GEMINI_*`, `TELEGRAM_*`, `SLINK_ORIGIN_SECRET`).
+  - Chạy workflow `production-migrate.yml` trên nhánh trước khi merge vào `main`, chạy `node scripts/production-preflight.js --check-env` trên môi trường đích, diễn tập backup/restore trên Supabase thật, xác minh sandbox Resend/Google Sign-In/payOS/Gemini OCR và kiểm thử thiết bị Android 10+ / iOS thật.
+
 ## 2026-12-04 — Phát hành đường nâng cấp khóa ký Android
 
 - **Đã phát hành:** PR #116 gộp vào `main` `20baa27`; GitHub run `47327851580` công bố bản chuyển tiếp [0.10.1](https://github.com/huynhbao2024bm-a11y/Slink/releases/tag/android-v0.10.1) có `versionCode 3046`, chứng chỉ cũ và SHA-256 khớp manifest. GitHub run `47328425179` công bố [0.10.2](https://github.com/huynhbao2024bm-a11y/Slink/releases/tag/android-v0.10.2) có `versionCode 3047`, chứng chỉ mới và SHA-256 khớp manifest. `latest` vẫn là 0.10.1, còn `android-current` có manifest 0.10.2 và APK cho người cài mới.
