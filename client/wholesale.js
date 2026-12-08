@@ -173,7 +173,7 @@
     if (S.state.store.role !== 'owner') return '';
     const p = s.policy, group = s.policyGroup || 'agency', rule = p?.rules[group];
     const products = s.products.map(x => opt(x, x.name, p?.productId)).join('');
-    return `<section class='panel lodging-box'><details data-ws-pricing${s.policyOpen ? ' open' : ''}><summary>Bảng giá bậc &amp; MOQ theo nhóm khách</summary>
+    return `<section class='panel slink-action-drawer'><details data-ws-pricing${s.policyOpen ? ' open' : ''}><summary>Bảng giá bậc &amp; MOQ theo nhóm khách</summary>
       <div style='margin-top:8px'>
       ${products ? fm('policy-open', '', `<label>Mặt hàng<select name='productId' required>${products}</select></label>` + btn('Mở quy tắc bán sỉ')) : `<span class='badge badge-neutral'>Tìm hàng trước để cấu hình</span>`}
       ${p ? `<h3 style='margin-top:8px'>${e(p.name)} · v${e(p.version)}</h3>` +
@@ -265,7 +265,7 @@
       ['quotes', 'Báo giá'],
       ['fulfillment', 'Giao hàng'],
     ];
-    return `<div class='inventory-subtabs' role='tablist' aria-label='Nghiệp vụ bán sỉ'>
+    return `<div class='inventory-subtabs slink-desktop-hide-dup-tabs' role='tablist' aria-label='Nghiệp vụ bán sỉ'>
       ${tabs.map(([id, label]) => `<button type='button' role='tab' class='inventory-subtab ${tab === id ? 'active' : ''}' aria-selected='${tab === id ? 'true' : 'false'}' data-ws-tab='${e(id)}'>${e(label)}</button>`).join('')}
     </div>`;
   }
@@ -298,7 +298,7 @@
       }).join('')}
       ${s.lines.length && s.customers.length && s.warehouses.length ? `<button type='submit' formnovalidate value='preview' class='btn btn-secondary'>Tính giá bán sỉ</button>` + btn('Lưu báo giá', true) : ''}`;
 
-    return `<section class='panel lodging-box'><details${isOpen ? ' open' : ''}><summary>+ Tạo đơn sỉ / báo giá</summary>
+    return `<section class='panel slink-action-drawer'><details${isOpen ? ' open' : ''}><summary>+ Tạo đơn sỉ / báo giá</summary>
       <div style='margin-top:8px;display:grid;gap:8px'>
         ${fm('customer', '', "<label>Tìm khách sỉ<input name='search' required maxlength='80'></label>" + btn('Tìm khách sỉ'))}
         ${s.customerSearched && !s.customers.length ? `<span class='badge badge-danger'>Chưa có khách sỉ/đại lý</span>` : ''}
@@ -382,32 +382,34 @@
     const aging = d.aging || { currentVnd: '0', overdue1to30Vnd: '0', overdue31to60Vnd: '0', overdueOver60Vnd: '0' };
     const advances = Array.isArray(d.advances) ? d.advances : [];
     const openDueDeliveries = (d.quotes || []).flatMap(q => (q.deliveries || []).filter(del => del.status !== 'voided' && BigInt(del.due_vnd || '0') > 0n).map(del => ({ id: del.sale_order_id, customerId: q.customer_id, label: `${del.order_number} (${q.customer_name}) · còn ${money(del.due_vnd)}`, due: del.due_vnd })));
-    const agingBar = `<section class='panel lodging-box'>
-      <div class='tabular' style='display:flex;gap:14px;flex-wrap:wrap;align-items:center'>
-        <span>Trong hạn: <strong>${e(money(aging.currentVnd))}</strong></span>
-        <span>Quá hạn 1–30 ngày: <strong>${e(money(aging.overdue1to30Vnd))}</strong></span>
-        <span>Quá hạn 31–60 ngày: <strong>${e(money(aging.overdue31to60Vnd))}</strong></span>
-        <span>Quá hạn &gt;60 ngày: <strong>${e(money(aging.overdueOver60Vnd))}</strong></span>
+    const agingBar = `<div style='display:grid;gap:10px;margin-bottom:12px'>
+      <div class='ws-aging-grid'>
+        <article class='ws-aging-kpi'><span>Trong hạn</span><strong>${e(money(aging.currentVnd))}</strong></article>
+        <article class='ws-aging-kpi is-warn'><span>Quá hạn 1–30 ngày</span><strong>${e(money(aging.overdue1to30Vnd))}</strong></article>
+        <article class='ws-aging-kpi is-alert'><span>Quá hạn 31–60 ngày</span><strong>${e(money(aging.overdue31to60Vnd))}</strong></article>
+        <article class='ws-aging-kpi is-danger'><span>Quá hạn &gt;60 ngày</span><strong>${e(money(aging.overdueOver60Vnd))}</strong></article>
       </div>
-      <details style='margin-top:8px'><summary>Cọc ứng trước (${e(advances.length)}) &amp; Hợp đồng khung B2B</summary>
-        <div style='margin-top:8px;display:grid;gap:8px'>
-          ${s.customers.length ? fm('advance-create', '',
-            `<label>Khách sỉ<select name='customerId' required>${s.customers.map(c => opt(c, c.name, s.metadata.customerId)).join('')}</select></label>
-            <label>Số tiền cọc (₫)<input name='amountVnd' type='number' min='1' step='1' required></label>
-            <label>Phương thức<select name='method'><option value='bank_transfer'>Chuyển khoản</option><option value='cash'>Tiền mặt</option></select></label>
-            <label>Ghi chú<input name='note' maxlength='240'></label>` + btn('Ghi nhận tiền cọc', true)) : ''}
-          ${advances.length ? `<ul>${advances.map(a => {
-            const rem = BigInt(a.remaining_vnd || '0');
-            const targets = openDueDeliveries.filter(x => x.customerId === a.customer_id);
-            const applyForm = rem > 0n && targets.length ? fm('advance-apply', a.id, `<label>Đơn nợ<select name='saleOrderId' required>${targets.map(t => `<option value='${e(t.id)}'>${e(t.label)}</option>`).join('')}</select></label><label>Cấn trừ (₫)<input name='amountVnd' type='number' min='1' max='${e(a.remaining_vnd)}' step='1' required></label>` + btn('Cấn trừ cọc')) : '';
-            const refundForm = rem > 0n ? `<details><summary>Hoàn cọc</summary>${fm('advance-refund', a.id, `<label>Số tiền hoàn (₫)<input name='amountVnd' type='number' min='1' max='${e(a.remaining_vnd)}' step='1' required></label><label>Phương thức<select name='method'><option value='bank_transfer'>Chuyển khoản</option><option value='cash'>Tiền mặt</option></select></label><label>Lý do<input name='reason' required minlength='2' maxlength='240'></label>` + btn('Hoàn tiền cọc'))}</details>` : '';
-            return `<li class='tabular'><strong>${e(a.customer_name)}</strong> · Cọc ${e(money(a.amount_vnd))} · Còn <strong>${e(money(a.remaining_vnd))}</strong>${applyForm}${refundForm}</li>`;
-          }).join('')}</ul>` : ''}
-          <div class='lodging-form'>${fm('b2b-load', '', btn('Tải hợp đồng & báo cáo đại lý'))}</div>
-          ${s.b2b ? `<div class='tabular'>Hợp đồng khung: <strong>${e((s.b2b.contracts || []).length)}</strong> · Đối tác đại lý: <strong>${e((s.b2b.agencies || []).length)}</strong></div>` : ''}
-        </div>
-      </details>
-    </section>`;
+      <div class='slink-drawer-bar'>
+        <details class='slink-action-drawer'><summary>Cọc ứng trước (${e(advances.length)}) &amp; Hợp đồng khung B2B</summary>
+          <div style='margin-top:8px;display:grid;gap:8px'>
+            ${s.customers.length ? fm('advance-create', '',
+              `<label>Khách sỉ<select name='customerId' required>${s.customers.map(c => opt(c, c.name, s.metadata.customerId)).join('')}</select></label>
+              <label>Số tiền cọc (₫)<input name='amountVnd' type='number' min='1' step='1' required></label>
+              <label>Phương thức<select name='method'><option value='bank_transfer'>Chuyển khoản</option><option value='cash'>Tiền mặt</option></select></label>
+              <label>Ghi chú<input name='note' maxlength='240'></label>` + btn('Ghi nhận tiền cọc', true)) : ''}
+            ${advances.length ? `<ul>${advances.map(a => {
+              const rem = BigInt(a.remaining_vnd || '0');
+              const targets = openDueDeliveries.filter(x => x.customerId === a.customer_id);
+              const applyForm = rem > 0n && targets.length ? fm('advance-apply', a.id, `<label>Đơn nợ<select name='saleOrderId' required>${targets.map(t => `<option value='${e(t.id)}'>${e(t.label)}</option>`).join('')}</select></label><label>Cấn trừ (₫)<input name='amountVnd' type='number' min='1' max='${e(a.remaining_vnd)}' step='1' required></label>` + btn('Cấn trừ cọc')) : '';
+              const refundForm = rem > 0n ? `<details><summary>Hoàn cọc</summary>${fm('advance-refund', a.id, `<label>Số tiền hoàn (₫)<input name='amountVnd' type='number' min='1' max='${e(a.remaining_vnd)}' step='1' required></label><label>Phương thức<select name='method'><option value='bank_transfer'>Chuyển khoản</option><option value='cash'>Tiền mặt</option></select></label><label>Lý do<input name='reason' required minlength='2' maxlength='240'></label>` + btn('Hoàn tiền cọc'))}</details>` : '';
+              return `<li class='tabular'><strong>${e(a.customer_name)}</strong> · Cọc ${e(money(a.amount_vnd))} · Còn <strong>${e(money(a.remaining_vnd))}</strong>${applyForm}${refundForm}</li>`;
+            }).join('')}</ul>` : ''}
+            <div class='lodging-form'>${fm('b2b-load', '', btn('Tải hợp đồng & báo cáo đại lý'))}</div>
+            ${s.b2b ? `<div class='tabular'>Hợp đồng khung: <strong>${e((s.b2b.contracts || []).length)}</strong> · Đối tác đại lý: <strong>${e((s.b2b.agencies || []).length)}</strong></div>` : ''}
+          </div>
+        </details>
+      </div>
+    </div>`;
 
     let listQuotes = d.quotes || [];
     let filterButtons = [];
@@ -464,7 +466,7 @@
       const isSel = selected && selected.id === q.id;
       const daysLeft = daysBetween(d.today, q.valid_until);
       const expTag = q.state === 'issued' && daysLeft <= 3 && daysLeft >= 0 ? ` · Còn ${daysLeft}d` : '';
-      return `<article class='lodging-room' style='cursor:pointer;${isSel ? 'border-color:var(--primary);background:var(--primary-soft);' : ''}' data-ws-select='${e(q.id)}'>
+      return `<article class='lodging-room ws-order-card is-${e(stateKey)}${isSel ? ' is-selected' : ''}' style='cursor:pointer' data-ws-select='${e(q.id)}'>
         <div style='display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap'>
           <h3 class='tabular' style='margin:0'>${e(q.reference)} · ${e(q.customer_name)}</h3>
           <span class='badge badge-neutral'>${e(status[stateKey] || stateKey)}${e(expTag)}</span>
@@ -478,7 +480,7 @@
       <div style='display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px'>
         ${filterButtons.map(([id, label]) => `<button type='button' class='btn ${currentFilter === id ? 'btn-primary' : 'btn-secondary'}' data-ws-filter='${e(id)}'>${e(label)}</button>`).join('')}
       </div>
-      ${tab !== 'fulfillment' ? renderComposerPanel(s, d, tab === 'quotes') + renderPolicy(s) : ''}
+      ${tab !== 'fulfillment' ? `<div class='slink-drawer-bar'>${renderComposerPanel(s, d, tab === 'quotes')}${renderPolicy(s)}</div>` : ''}
       <section class='panel lodging-box'>
         <h2>${tab === 'quotes' ? 'Danh sách báo giá' : tab === 'fulfillment' ? 'Đơn chờ soạn &amp; giao hàng' : 'Danh sách đơn sỉ'}</h2>
         <div style='display:grid;gap:8px;margin-top:8px'>${listCards || `<div class='empty-state'>Chưa có dữ liệu phù hợp.</div>`}</div>

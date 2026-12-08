@@ -107,7 +107,7 @@
 
   function rateAdmin(d) {
     if (S.state.store.role !== 'owner' || !d.rooms.length) return '';
-    return `<section class='panel lodging-box'><details><summary>Biểu giá phòng theo ngày</summary>
+    return `<section class='panel slink-action-drawer'><details><summary>Biểu giá phòng theo ngày</summary>
       <form data-lodging='rate-calendar' class='lodging-form' data-record='' style='margin-top:8px'>
       <label>Phòng<select name='roomId' required>${d.rooms.map(r => `<option value='${e(r.id)}'>${e(r.room_code)} · ${e(price(r.nightly_vnd))}</option>`).join('')}</select></label>
       <label>Từ ngày<input type='date' name='from' min='${e(d.today)}' required value='${e(d.today)}'></label>
@@ -124,7 +124,7 @@
   function hourlyRateAdmin(d, selectedRoomId) {
     if (S.state.store.role !== 'owner' || !d.rooms.length) return '';
     const r = d.rooms.find(x => x.id === selectedRoomId) || d.rooms[0];
-    return `<section class='panel lodging-box'><details><summary>Giá phòng theo giờ</summary>
+    return `<section class='panel slink-action-drawer'><details><summary>Giá phòng theo giờ</summary>
       <form data-lodging='hourly-rates' class='lodging-form' data-record='${e(r.id)}' style='margin-top:8px'>
         <label>Phòng<select name='roomId' required>${d.rooms.map(x => `<option value='${e(x.id)}'${x.id === r.id ? ' selected' : ''}>${e(x.room_code)}</option>`).join('')}</select></label>
         <label>Giờ khung đầu<input type='number' name='hourlyBaseHours' min='1' max='12' step='1' value='${e(r.hourly_base_hours || 2)}' required></label>
@@ -316,7 +316,7 @@
       ['housekeeping', 'Buồng phòng'],
       ['audit', 'Chốt ngày'],
     ];
-    return `<div class='inventory-subtabs' role='tablist' aria-label='Nghiệp vụ lưu trú'>
+    return `<div class='inventory-subtabs slink-desktop-hide-dup-tabs' role='tablist' aria-label='Nghiệp vụ lưu trú'>
       ${tabs.map(([id, label]) => `<button type='button' role='tab' class='inventory-subtab ${tab === id ? 'active' : ''}' aria-selected='${tab === id ? 'true' : 'false'}' data-lodging-tab='${e(id)}'>${e(label)}</button>`).join('')}
     </div>`;
   }
@@ -408,13 +408,17 @@
     const folioState = S.fn.getLodgingFolioState?.();
     const otherFolioOpen = folioState?.folio && (!stay || folioState.folio.stay?.id !== stay.id);
 
-    const gridCards = visibleRooms.map(({ r, stay: st }) => {
+    const gridCards = visibleRooms.map(({ r, stay: st, isInHouse, isArriving, isDirty }) => {
       const isSelected = selected && r.id === selected.id;
       const condLabel = r.condition === 'out_of_service' ? 'Khóa' : r.condition === 'dirty' ? 'Bẩn' : inspectedToday.has(r.id) ? 'Đã kiểm' : 'Sạch';
-      const condBadge = r.condition === 'out_of_service' ? 'badge-danger' : r.condition === 'dirty' ? 'badge-neutral' : 'badge-success';
+      const condBadge = r.condition === 'out_of_service' ? 'badge-danger' : r.condition === 'dirty' ? 'badge-danger' : 'badge-success';
       const modeTag = st ? (st.stay_mode === 'hourly' ? 'Giờ' : 'Đêm') : 'Đêm';
-      const selectedStyle = isSelected ? 'border-color:var(--primary);background:var(--primary-soft);' : 'background:var(--surface);';
-      return `<button type='button' class='lodging-room' data-lodging-select-room='${e(r.id)}' style='text-align:left;cursor:pointer;${selectedStyle}'>
+      const stateCls = r.condition === 'out_of_service' ? 'is-locked'
+        : isDirty ? 'is-dirty'
+        : isInHouse ? 'is-inhouse'
+        : isArriving || (st && st.status === 'reserved') ? 'is-arriving'
+        : 'is-vacant';
+      return `<button type='button' class='lodging-room ${stateCls}${isSelected ? ' is-selected' : ''}' data-lodging-select-room='${e(r.id)}' style='text-align:left;cursor:pointer'>
         <div style='display:flex;justify-content:space-between;align-items:center;gap:6px;width:100%'>
           <strong class='tabular'>${e(r.room_code)}</strong>
           <span class='badge ${condBadge}'>${e(condLabel)}</span>
@@ -440,16 +444,18 @@
       ${s.roomView === 'calendar' ? renderCalendarTable(d, occupied) : `<section class='panel lodging-box'>
         ${visibleRooms.length ? `<div class='lodging-rooms'>${gridCards}</div>` : `<div class='empty-state'>Không có phòng khớp bộ lọc.</div>`}
       </section>`}
-      <section class='panel lodging-box'><details${d.rooms.length ? '' : ' open'}><summary>+ Thêm phòng</summary>
-        <form data-lodging='room' class='lodging-form' style='margin-top:8px'>
-          <label>Mã phòng<input name='code' required maxlength='24' placeholder='101'></label>
-          <label>Loại phòng<input name='type' required maxlength='80'></label>
-          <label>Sức chứa<input name='capacity' type='number' required min='1' max='50' value='2'></label>
-          <label>Giá/đêm (₫)<input name='nightlyVnd' type='number' required min='0' max='999999999999' step='1'></label>
-          <button class='btn btn-primary' type='submit'>Thêm phòng</button>
-        </form></details></section>
-      ${rateAdmin(d)}
-      ${hourlyRateAdmin(d, selected?.id)}
+      <div class='slink-drawer-bar'>
+        <section class='panel slink-action-drawer'><details${d.rooms.length ? '' : ' open'}><summary>+ Thêm phòng</summary>
+          <form data-lodging='room' class='lodging-form' style='margin-top:8px'>
+            <label>Mã phòng<input name='code' required maxlength='24' placeholder='101'></label>
+            <label>Loại phòng<input name='type' required maxlength='80' placeholder='Đơn / VIP'></label>
+            <label>Sức chứa<input name='capacity' type='number' required min='1' max='50' value='2'></label>
+            <label>Giá/đêm (₫)<input name='nightlyVnd' type='number' required min='0' max='999999999999' step='1' placeholder='450000'></label>
+            <button class='btn btn-primary' type='submit'>Thêm phòng</button>
+          </form></details></section>
+        ${rateAdmin(d)}
+        ${hourlyRateAdmin(d, selected?.id)}
+      </div>
     </div>`;
 
     let sideContent = `<div class='empty-state'>Chọn hoặc thêm phòng để thao tác.</div>`;

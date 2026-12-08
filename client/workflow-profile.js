@@ -7,6 +7,8 @@
     {
       id: 'cafe',
       name: 'Quán cà phê / Đồ uống',
+      tagline: 'Quầy · Bar · Định lượng',
+      tone: 'tone-cafe',
       icon: 'coffee',
       defaultRoute: 'dining',
       defaults: { pos: true, dining: true, lodging: false, wholesale: false, inventory: true, multiWarehouse: false, promotions: true, channels: false, staff: true, recipes: true, hourlyRates: false, housekeeping: false, holds: false, qrOrdering: true },
@@ -21,6 +23,8 @@
     {
       id: 'restaurant',
       name: 'Nhà hàng phục vụ bàn',
+      tagline: 'Sơ đồ bàn · Bếp · Đặt bàn',
+      tone: 'tone-restaurant',
       icon: 'utensils',
       defaultRoute: 'dining',
       defaults: { pos: true, dining: true, lodging: false, wholesale: false, inventory: true, multiWarehouse: false, promotions: true, channels: false, staff: true, recipes: true, hourlyRates: false, housekeeping: false, holds: false, qrOrdering: true },
@@ -35,6 +39,8 @@
     {
       id: 'hotel',
       name: 'Khách sạn / Lưu trú',
+      tagline: 'Phòng · Buồng · Chốt ngày',
+      tone: 'tone-hotel',
       icon: 'bed',
       defaultRoute: 'lodging',
       defaults: { pos: false, dining: false, lodging: true, wholesale: false, inventory: false, multiWarehouse: false, promotions: false, channels: false, staff: true, recipes: false, hourlyRates: true, housekeeping: true, holds: false, qrOrdering: false },
@@ -47,6 +53,8 @@
     {
       id: 'fashion',
       name: 'Shop quần áo / Thời trang',
+      tagline: 'POS · Size/Màu · Đổi trả',
+      tone: 'tone-fashion',
       icon: 'shirt',
       defaultRoute: 'pos',
       defaults: { pos: true, dining: false, lodging: false, wholesale: false, inventory: true, multiWarehouse: true, promotions: true, channels: true, staff: true, recipes: false, hourlyRates: false, housekeeping: false, holds: true, qrOrdering: false },
@@ -60,6 +68,8 @@
     {
       id: 'wholesale',
       name: 'Đại lý / Bán sỉ',
+      tagline: 'Đơn sỉ · Báo giá · Công nợ',
+      tone: 'tone-wholesale',
       icon: 'boxes',
       defaultRoute: 'wholesale',
       defaults: { pos: false, dining: false, lodging: false, wholesale: true, inventory: true, multiWarehouse: true, promotions: false, channels: false, staff: true, recipes: false, hourlyRates: false, housekeeping: false, holds: false, qrOrdering: false },
@@ -360,8 +370,9 @@
           ${MODEL_CATALOG.map(m => {
             const active = draft.model === m.id;
             return `<button type='button' class='model-card onb-model-card ${active ? 'is-selected' : ''}' data-action='wizard-select-model' data-workflow-model='${e(m.id)}' data-model='${e(m.id)}' aria-pressed='${active ? 'true' : 'false'}'>
-              <span class='onb-model-icon' aria-hidden='true'>${S.fn.icon(m.icon, 28)}</span>
+              <span class='onb-model-icon ${e(m.tone || '')}' aria-hidden='true'>${S.fn.icon(m.icon, 28)}</span>
               <span class='onb-model-name'>${e(m.name)}</span>
+              <span class='onb-model-tagline'>${e(m.tagline || '')}</span>
             </button>`;
           }).join('')}
         </div>
@@ -374,7 +385,7 @@
         <form id='ob-step2-form' class='onboarding-form-grid' data-ob-step2>
           <div class='form-field full'>
             <label class='input-label' for='ob-store-name'>Tên cửa hàng *</label>
-            <input class='input' id='ob-store-name' name='storeName' value='${e(draft.storeName)}' required minlength='2' maxlength='160'/>
+            <input class='input' id='ob-store-name' name='storeName' value='${e(draft.storeName)}' required minlength='2' maxlength='160' placeholder='VD: Tiệm Cà Phê Sáng'/>
           </div>
           <div class='form-field'>
             <label class='input-label' for='ob-phone'>Số điện thoại *</label>
@@ -382,7 +393,7 @@
           </div>
           <div class='form-field'>
             <label class='input-label' for='ob-address'>Địa chỉ *</label>
-            <input class='input' id='ob-address' name='address' value='${e(draft.address)}' required minlength='3' maxlength='300'/>
+            <input class='input' id='ob-address' name='address' value='${e(draft.address)}' required minlength='3' maxlength='300' placeholder='VD: 45 Nguyễn Huệ, Quận 1'/>
           </div>
         </form>
       </section>`;

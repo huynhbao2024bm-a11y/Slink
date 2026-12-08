@@ -100,8 +100,8 @@
       </div>
       <div class='auth-aside-pills'>${pillsHtml}</div>
       <div class='auth-aside-meta'>
-        <span class='auth-aside-stat'><strong>VND</strong><span>Số nguyên chuẩn xác</span></span>
-        <span class='auth-aside-stat'><strong>5 mô hình</strong><span>Không gian riêng biệt</span></span>
+        <span class='auth-aside-stat'><strong>5 mô hình</strong><span>Không gian chuẩn từng ngành</span></span>
+        <span class='auth-aside-stat'><strong>Đa thiết bị</strong><span>Web · Mobile · In hóa đơn</span></span>
       </div>
     </aside>`;
   };
