@@ -397,8 +397,31 @@
     const description = meta.description;
     const rawOrigin = options && typeof options.origin === 'string' ? options.origin.replace(/\/+$/, '') : '';
     const canonicalUrl = rawOrigin ? `${rawOrigin}${pathSegment}` : '';
+    const ogImage = rawOrigin ? `${rawOrigin}/assets/slink-og-cover.png` : '/assets/slink-og-cover.png';
     const identity = options?.identity || {};
     const identityParts = [identity.legalName, identity.registrationNumber ? `Mã số: ${identity.registrationNumber}` : '', identity.address, identity.phone ? `Hotline: ${identity.phone}` : '', identity.email].filter(Boolean);
+    const jsonLd = canonicalUrl ? {
+      '@context': 'https://schema.org',
+      '@graph': [
+        {
+          '@type': 'WebPage',
+          '@id': `${canonicalUrl}#webpage`,
+          name: title,
+          description,
+          url: canonicalUrl,
+          inLanguage: 'vi',
+          dateModified: options?.published?.updatedAt || LAST_UPDATED_ISO,
+          isPartOf: { '@type': 'WebSite', name: 'Slink', url: `${rawOrigin}/` },
+        },
+        {
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'Trang chủ', item: `${rawOrigin}/` },
+            { '@type': 'ListItem', position: 2, name: meta.shortTitle, item: canonicalUrl },
+          ],
+        },
+      ],
+    } : null;
     return `<!doctype html>
 <html lang="vi">
 <head>
@@ -412,19 +435,17 @@
   <meta property="og:site_name" content="Slink" />
   <meta property="og:title" content="${esc(title)}" />
   <meta property="og:description" content="${esc(description)}" />
-  ${canonicalUrl ? `<meta property="og:url" content="${esc(canonicalUrl)}" />\n  <link rel="canonical" href="${esc(canonicalUrl)}" />` : ''}
+  <meta property="og:image" content="${esc(ogImage)}" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  ${canonicalUrl ? `<meta property="og:url" content="${esc(canonicalUrl)}" />\n  <link rel="canonical" href="${esc(canonicalUrl)}" />\n  <link rel="alternate" hreflang="vi-VN" href="${esc(canonicalUrl)}" />\n  <link rel="alternate" hreflang="x-default" href="${esc(canonicalUrl)}" />` : ''}
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="${esc(title)}" />
+  <meta name="twitter:description" content="${esc(description)}" />
+  <meta name="twitter:image" content="${esc(ogImage)}" />
   <link rel="icon" href="/favicon.ico" sizes="any" />
   <title>${esc(title)}</title>
-  ${canonicalUrl ? `<script type="application/ld+json">${JSON.stringify({
-    '@context': 'https://schema.org',
-    '@type': 'WebPage',
-    name: title,
-    description,
-    url: canonicalUrl,
-    inLanguage: 'vi',
-    dateModified: options?.published?.updatedAt || LAST_UPDATED_ISO,
-    isPartOf: { '@type': 'WebSite', name: 'Slink', url: `${rawOrigin}/` },
-  }).replace(/</g, '\\u003c')}</script>` : ''}
+  ${jsonLd ? `<script type="application/ld+json">${JSON.stringify(jsonLd).replace(/</g, '\\u003c')}</script>` : ''}
   <style>${STANDALONE_SHARED_CSS}</style>
 </head>
 <body>
@@ -437,6 +458,7 @@
       ${options?.published ? `<div class="legal-doc"><div class="legal-meta-bar"><span>Phiên bản <strong>${esc(options.published.revision)}</strong></span><span>Cập nhật: ${esc(options.published.updatedAt?.slice(0, 10))}</span></div>${typeof options.publishedMarkup === 'string' ? `<div style="overflow-wrap:anywhere">${options.publishedMarkup}</div>` : `<div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(options.published.value.body)}</div>`}</div>` : renderLegalSectionsHtml(kind)}
       ${identityParts.length ? `<div class="legal-identity">${esc(identityParts.join(' · '))}</div>` : ''}
       <footer class="legal-footer-links">
+        <a href="/huong-dan">Hướng dẫn sử dụng</a>
         <a href="/yeu-cau-du-lieu">Gửi yêu cầu dữ liệu cá nhân</a>
         <a href="/goi-slink">Bảng giá &amp; Gói dịch vụ</a>
         <a href="/lien-he">Liên hệ hỗ trợ</a>
@@ -452,16 +474,55 @@
     const origin = String(opts.origin || '').replace(/\/+$/, '');
     const identity = opts.identity || {};
     const supportEmail = identity.email || 'support@slink.com.vn';
-    const canonical = origin ? `<link rel="canonical" href="${esc(origin + '/lien-he')}">` : '';
+    const canonicalUrl = origin ? `${origin}/lien-he` : '';
+    const ogImage = origin ? `${origin}/assets/slink-og-cover.png` : '/assets/slink-og-cover.png';
+    const pageTitle = 'Liên hệ & Hỗ trợ — Slink';
+    const description = 'Kênh liên hệ hỗ trợ kỹ thuật, thanh toán, hướng dẫn vận hành và hợp tác kinh doanh chính thức của phần mềm bán hàng Slink.';
+    const jsonLd = canonicalUrl ? {
+      '@context': 'https://schema.org',
+      '@graph': [
+        {
+          '@type': 'ContactPage',
+          '@id': `${canonicalUrl}#webpage`,
+          name: pageTitle,
+          description,
+          url: canonicalUrl,
+          inLanguage: 'vi',
+          isPartOf: { '@type': 'WebSite', name: 'Slink', url: `${origin}/` },
+        },
+        {
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'Trang chủ', item: `${origin}/` },
+            { '@type': 'ListItem', position: 2, name: 'Liên hệ & Hỗ trợ', item: canonicalUrl },
+          ],
+        },
+      ],
+    } : null;
     return `<!doctype html>
 <html lang="vi">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Liên hệ &amp; Hỗ trợ — Slink</title>
-  <meta name="description" content="Kênh liên hệ hỗ trợ kỹ thuật, thanh toán và hợp tác kinh doanh chính thức của Slink.">
-  ${canonical}
-  <link rel="icon" href="/favicon.ico" sizes="any">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="theme-color" content="#0F6B4E" />
+  <title>${esc(pageTitle)}</title>
+  <meta name="description" content="${esc(description)}" />
+  <meta name="robots" content="index,follow" />
+  <meta property="og:type" content="website" />
+  <meta property="og:locale" content="vi_VN" />
+  <meta property="og:site_name" content="Slink" />
+  <meta property="og:title" content="${esc(pageTitle)}" />
+  <meta property="og:description" content="${esc(description)}" />
+  <meta property="og:image" content="${esc(ogImage)}" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  ${canonicalUrl ? `<meta property="og:url" content="${esc(canonicalUrl)}" />\n  <link rel="canonical" href="${esc(canonicalUrl)}" />\n  <link rel="alternate" hreflang="vi-VN" href="${esc(canonicalUrl)}" />\n  <link rel="alternate" hreflang="x-default" href="${esc(canonicalUrl)}" />` : ''}
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="${esc(pageTitle)}" />
+  <meta name="twitter:description" content="${esc(description)}" />
+  <meta name="twitter:image" content="${esc(ogImage)}" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  ${jsonLd ? `<script type="application/ld+json">${JSON.stringify(jsonLd).replace(/</g, '\\u003c')}</script>` : ''}
   <style>${STANDALONE_SHARED_CSS}</style>
 </head>
 <body>
@@ -488,8 +549,10 @@
         </section>
       </div>
       <footer class="legal-footer-links">
+        <a href="/huong-dan">Hướng dẫn sử dụng</a>
         <a href="/legal/terms">Điều khoản sử dụng</a>
         <a href="/legal/privacy">Chính sách bảo vệ dữ liệu</a>
+        <a href="/legal/payment-policy">Thanh toán &amp; Hoàn tiền</a>
         <a href="/legal/service-policy">Cam kết SLA</a>
         <a href="/legal/dpa">Thỏa thuận DPA</a>
       </footer>

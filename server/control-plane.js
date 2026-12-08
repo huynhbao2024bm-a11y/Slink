@@ -22,6 +22,44 @@ function esc(value) {
     .replace(/'/g, '&#39;');
 }
 
+const GUIDE_MODEL_CARDS = [
+  {
+    id: 'model-cafe',
+    title: 'Quán cà phê / Đồ uống',
+    badge: 'F&B · Bar',
+    summary: 'Gọi món nhanh tại quầy hoặc mã QR tại bàn, đẩy đơn thẳng ra màn hình pha chế (Bar) và trừ định lượng nguyên liệu tự động.',
+    body: '1. Tạo thực đơn đồ uống, topping và công thức định lượng nguyên liệu.\n2. Thu ngân nhận đơn tại quầy hoặc khách quét QR tại bàn; màn hình Bar cập nhật trạng thái pha chế theo thời gian thực.\n3. Cuối ca đối chiếu tiền mặt, chuyển khoản VietQR và chi phí trong ngày.',
+  },
+  {
+    id: 'model-restaurant',
+    title: 'Nhà hàng phục vụ bàn',
+    badge: 'Sơ đồ bàn · KDS',
+    summary: 'Quản lý sơ đồ khu vực bàn, đặt bàn trước, tách/gộp bàn và gửi phiếu chế biến xuống bếp (KDS) theo lượt phục vụ.',
+    body: '1. Thiết lập khu vực và sơ đồ bàn trống, đang phục vụ hoặc đã đặt trước.\n2. Phục vụ chọn bàn, gọi thêm món nhiều đợt vào cùng hóa đơn và đẩy lệnh xuống bếp (KDS).\n3. Tách, gộp hoặc chuyển bàn linh hoạt và thanh toán gộp nhiều hình thức kèm VietQR.',
+  },
+  {
+    id: 'model-hotel',
+    title: 'Khách sạn / Lưu trú',
+    badge: 'Phòng · Buồng',
+    summary: 'Theo dõi sơ đồ phòng 4 trạng thái, tính giá theo giờ, qua đêm hoặc dài ngày và điều phối buồng phòng đồng bộ.',
+    body: '1. Quản lý hạng phòng và bảng giá theo giờ, qua đêm, dài ngày trên cùng một giao diện.\n2. Tiếp tân thao tác nhận phòng, thêm phụ thu/minibar, trả phòng và in hóa đơn rõ tiền cọc.\n3. Bộ phận buồng phòng cập nhật trạng thái Cần dọn / Sẵn sàng ngay khi khách trả phòng.',
+  },
+  {
+    id: 'model-fashion',
+    title: 'Shop thời trang / Bán lẻ',
+    badge: 'Màu × Size · Tem',
+    summary: 'Quản lý biến thể Màu × Size, in tem mã vạch, nhận đặt cọc giữ hàng, xử lý đổi trả và tra cứu bảo hành Serial/IMEI.',
+    body: '1. Sinh ma trận biến thể Màu sắc × Kích cỡ hàng loạt và in tem mã vạch dán sản phẩm.\n2. Bán nhanh tại quầy POS, nhận đặt cọc giữ hàng hoặc điều chuyển hàng giữa các chi nhánh.\n3. Xử lý đổi trả hoàn tiền minh bạch và theo dõi mã Serial/IMEI cho mặt hàng giá trị cao.',
+  },
+  {
+    id: 'model-wholesale',
+    title: 'Đại lý / Bán sỉ',
+    badge: 'B2B · Công nợ',
+    summary: 'Lên báo giá theo bảng giá cấp đại lý, giao hàng nhiều đợt và kiểm soát hạn mức, tuổi nợ phải thu chính xác.',
+    body: '1. Cấu hình bảng giá chiết khấu theo nhóm đại lý và bậc số lượng.\n2. Lập báo giá nhanh, chuyển thành đơn bán sỉ và ghi nhận xuất kho giao hàng nhiều đợt.\n3. Theo dõi hạn mức tín dụng và báo cáo tuổi nợ 0–30 / 31–60 / >60 ngày.',
+  },
+];
+
 function renderGuidesHtml(guides, identity, origin) {
   const title = guides?.title || DEFAULT_CONFIG_ENTRIES.guides.title;
   const subtitle = guides?.subtitle || DEFAULT_CONFIG_ENTRIES.guides.subtitle;
@@ -29,9 +67,33 @@ function renderGuidesHtml(guides, identity, origin) {
     ? guides.categories
     : DEFAULT_CONFIG_ENTRIES.guides.categories;
   const email = identity?.email || 'hotro@slink.com.vn';
-  const canonical = origin ? `${origin.replace(/\/+$/, '')}/huong-dan` : '';
+  const baseOrigin = origin ? origin.replace(/\/+$/, '') : '';
+  const canonical = baseOrigin ? `${baseOrigin}/huong-dan` : '';
+  const seoTitle = title === DEFAULT_CONFIG_ENTRIES.guides.title
+    ? 'Hướng dẫn sử dụng Slink cho 5 mô hình bán hàng | Slink'
+    : `${title} — Slink`;
+  const seoDescription = subtitle === DEFAULT_CONFIG_ENTRIES.guides.subtitle
+    ? 'Hướng dẫn sử dụng Slink từ A-Z cho Quán cà phê, Nhà hàng, Khách sạn, Shop thời trang và Đại lý bán sỉ: bán hàng POS, tồn kho, sổ quỹ VND và in bill.'
+    : subtitle;
+  const ogImage = baseOrigin ? `${baseOrigin}/assets/slink-og-cover.png` : '/assets/slink-og-cover.png';
 
-  const sectionsHtml = categories.map((cat) => `
+  const modelCardsHtml = `
+    <section class="guide-cat" data-cat="business-models">
+      <h2>Hướng dẫn vận hành 5 mô hình kinh doanh trên Slink</h2>
+      <div class="guide-grid">
+        ${GUIDE_MODEL_CARDS.map((m) => `
+          <article class="guide-card" id="${esc(m.id)}" data-search="${esc(('5 mô hình kinh doanh ' + m.title + ' ' + m.summary + ' ' + m.body).toLowerCase())}">
+            <div class="guide-head">
+              <h3>${esc(m.title)}</h3>
+              <span class="guide-badge">${esc(m.badge)}</span>
+            </div>
+            <p class="guide-summary">${esc(m.summary)}</p>
+            <div class="guide-body">${esc(m.body)}</div>
+          </article>`).join('')}
+      </div>
+    </section>`;
+
+  const sectionsHtml = modelCardsHtml + categories.map((cat) => `
     <section class="guide-cat" data-cat="${esc(cat.id)}">
       <h2>${esc(cat.name)}</h2>
       <div class="guide-grid">
@@ -47,18 +109,85 @@ function renderGuidesHtml(guides, identity, origin) {
       </div>
     </section>`).join('');
 
+  const howToSteps = [
+    ...GUIDE_MODEL_CARDS.map((m) => ({
+      '@type': 'HowToStep',
+      name: m.title,
+      text: `${m.summary} ${m.body.replace(/\n+/g, ' ')}`,
+      url: canonical ? `${canonical}#${m.id}` : undefined,
+    })),
+    ...categories.flatMap((cat) => (cat.articles || []).map((a) => ({
+      '@type': 'HowToStep',
+      name: `${cat.name}: ${a.title}`,
+      text: `${a.summary} ${a.body}`,
+    }))),
+  ];
+
+  const jsonLd = canonical ? {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Trang chủ', item: `${baseOrigin}/` },
+          { '@type': 'ListItem', position: 2, name: 'Hướng dẫn sử dụng', item: canonical },
+        ],
+      },
+      {
+        '@type': 'Article',
+        headline: title,
+        description: seoDescription,
+        inLanguage: 'vi',
+        mainEntityOfPage: { '@type': 'WebPage', '@id': canonical },
+        author: { '@type': 'Organization', name: 'Slink', url: `${baseOrigin}/` },
+        publisher: {
+          '@type': 'Organization',
+          name: 'Slink',
+          url: `${baseOrigin}/`,
+          logo: { '@type': 'ImageObject', url: `${baseOrigin}/assets/slink-icon-512.png` },
+        },
+        image: ogImage,
+      },
+      {
+        '@type': 'HowTo',
+        name: 'Hướng dẫn thiết lập và vận hành 5 mô hình kinh doanh trên Slink',
+        description: seoDescription,
+        inLanguage: 'vi',
+        step: howToSteps,
+      },
+    ],
+  } : null;
+
   return `<!doctype html>
 <html lang="vi">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>${esc(title)} — Slink</title>
-  <meta name="description" content="${esc(subtitle)}" />
-  ${canonical ? `<link rel="canonical" href="${esc(canonical)}" />` : ''}
+  <meta name="theme-color" content="#0F6B4E" />
+  <title>${esc(seoTitle)}</title>
+  <meta name="description" content="${esc(seoDescription)}" />
+  <meta name="robots" content="index,follow" />
+  <meta property="og:type" content="article" />
+  <meta property="og:locale" content="vi_VN" />
+  <meta property="og:site_name" content="Slink" />
+  <meta property="og:title" content="${esc(seoTitle)}" />
+  <meta property="og:description" content="${esc(seoDescription)}" />
+  ${canonical ? `<meta property="og:url" content="${esc(canonical)}" />\n  <link rel="canonical" href="${esc(canonical)}" />\n  <link rel="alternate" hreflang="vi-VN" href="${esc(canonical)}" />\n  <link rel="alternate" hreflang="x-default" href="${esc(canonical)}" />` : ''}
+  <meta property="og:image" content="${esc(ogImage)}" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Trung tâm Hướng dẫn Sử dụng phần mềm bán hàng đa mô hình Slink" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="${esc(seoTitle)}" />
+  <meta name="twitter:description" content="${esc(seoDescription)}" />
+  <meta name="twitter:image" content="${esc(ogImage)}" />
   <link rel="icon" href="/favicon.ico" sizes="any" />
+  ${jsonLd ? `<script type="application/ld+json">${JSON.stringify(jsonLd).replace(/</g, '\\u003c')}</script>` : ''}
   <style>
     body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#F5F6F8;color:#1D1D1F;line-height:1.6}
     .wrap{max-width:1040px;margin:0 auto;padding:28px 18px 48px}
+    .breadcrumb{display:flex;gap:8px;align-items:center;font-size:13px;color:#55585E;margin-bottom:14px}
+    .breadcrumb a{color:#0F6B4E;font-weight:600;text-decoration:none}
     .hero{background:rgba(255,255,255,.82);backdrop-filter:blur(16px);border:1px solid rgba(190,198,208,.55);border-radius:16px;padding:24px;margin-bottom:20px}
     h1{margin:0 0 6px;font-size:26px}
     .sub{margin:0 0 14px;color:#55585E;font-size:15px}
@@ -79,20 +208,27 @@ function renderGuidesHtml(guides, identity, origin) {
 </head>
 <body>
   <main class="wrap">
+    <nav class="breadcrumb" aria-label="Đường dẫn">
+      <a href="/">Trang chủ Slink</a>
+      <span aria-hidden="true">›</span>
+      <span aria-current="page">Hướng dẫn sử dụng</span>
+    </nav>
     <header class="hero">
       <h1>${esc(title)}</h1>
       <p class="sub">${esc(subtitle)}</p>
-      <input id="guide-q" class="search" type="search" placeholder="Tìm hướng dẫn nhanh (VD: in bill, kiểm kê, TT152, AI, VietQR)..." aria-label="Tìm hướng dẫn" />
+      <input id="guide-q" class="search" type="search" placeholder="Tìm hướng dẫn nhanh (VD: cà phê, nhà hàng, khách sạn, thời trang, bán sỉ, in bill, TT152, VietQR)..." aria-label="Tìm hướng dẫn" />
     </header>
     <div id="guide-list">${sectionsHtml}</div>
     <p id="guide-empty" role="status" hidden>Không tìm thấy hướng dẫn phù hợp.</p>
-    <nav class="nav">
+    <nav class="nav" aria-label="Liên kết hữu ích Slink">
       <a href="/">← Quay lại Slink POS</a>
-      <a href="/goi-slink">Bảng giá gói Slink</a>
       <a href="/lien-he">Liên hệ &amp; Hỗ trợ</a>
-      <a href="/legal/terms">Điều khoản</a>
-      <a href="/legal/privacy">Bảo mật</a>
-      <a href="/legal/dpa">DPA</a>
+      <a href="/legal/terms">Điều khoản sử dụng</a>
+      <a href="/legal/privacy">Chính sách bảo mật</a>
+      <a href="/legal/payment-policy">Chính sách thanh toán</a>
+      <a href="/legal/service-policy">Cam kết dịch vụ SLA</a>
+      <a href="/legal/dpa">Thỏa thuận DPA</a>
+      <a href="/goi-slink">Bảng giá gói Slink</a>
       <span style="color:#666">Hỗ trợ: ${esc(email)}</span>
     </nav>
   </main>

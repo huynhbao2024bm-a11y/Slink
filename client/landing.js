@@ -201,7 +201,7 @@
 
     const industryTabs = industryKeys.map(function (key) {
       const item = landingIndustryBlueprints[key];
-      return `<button type='button' class='lp-industry-tab ${key === activeKey ? 'active' : ''}' data-action='lp-industry' data-industry='${key}'>${esc(item.shortTab)}</button>`;
+      return `<button type='button' role='tab' aria-selected='${key === activeKey}' class='lp-industry-tab ${key === activeKey ? 'active' : ''}' data-action='lp-industry' data-industry='${key}'>${esc(item.shortTab)}</button>`;
     }).join('');
 
     const industryPoints = current.points.map(function (pt) {
@@ -254,8 +254,8 @@
             <div class='lp-stage-wrap'>
               <div class='lp-stage-controls'>
                 <div class='lp-stage-tabs' data-tab-glider-host role='tablist' aria-label='Xem màn hình thực tế của Slink'>
-                  <button type='button' class='lp-stage-tab ${landingStageView === 'pos' ? 'active' : ''}' data-action='lp-stage-view' data-view='pos'>Màn hình Bán hàng</button>
-                  <button type='button' class='lp-stage-tab ${landingStageView === 'dashboard' ? 'active' : ''}' data-action='lp-stage-view' data-view='dashboard'>Báo cáo Doanh thu</button>
+                  <button type='button' role='tab' aria-selected='${landingStageView === 'pos'}' class='lp-stage-tab ${landingStageView === 'pos' ? 'active' : ''}' data-action='lp-stage-view' data-view='pos'>Màn hình Bán hàng</button>
+                  <button type='button' role='tab' aria-selected='${landingStageView === 'dashboard'}' class='lp-stage-tab ${landingStageView === 'dashboard' ? 'active' : ''}' data-action='lp-stage-view' data-view='dashboard'>Báo cáo Doanh thu</button>
                 </div>
               </div>
               <div class='lp-3d-stage'>
@@ -744,13 +744,13 @@
       if (event.pointerType === 'touch') return;
       ambientState.targetX = event.clientX;
       ambientState.targetY = event.clientY;
-      const card = event.target.closest('.lp-sheen-host');
+      const card = event.target?.closest?.('.lp-sheen-host');
       if (card) {
         const rect = card.getBoundingClientRect();
         card.style.setProperty('--sheen-x', Math.round(event.clientX - rect.left) + 'px');
         card.style.setProperty('--sheen-y', Math.round(event.clientY - rect.top) + 'px');
       }
-      const stageWrap = event.target.closest('.lp-stage-wrap');
+      const stageWrap = event.target?.closest?.('.lp-stage-wrap');
       const stage = stageWrap?.querySelector('.lp-3d-stage');
       if (stage && !reducedMotionEnabled()) {
         const rect = stage.getBoundingClientRect();

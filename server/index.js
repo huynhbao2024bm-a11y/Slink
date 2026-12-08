@@ -465,7 +465,17 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
   app.addHook('onSend', async (request, reply, payload) => {
     const pathName = request.url.split('?')[0];
     reply.header('permissions-policy', 'camera=(self), microphone=(self), geolocation=(), payment=()');
-    if (pathName.startsWith('/api/') || pathName === '/verify' || pathName === '/invite' || pathName.startsWith('/download/')) {
+    if (
+      pathName.startsWith('/api/')
+      || pathName === '/verify'
+      || pathName === '/invite'
+      || pathName.startsWith('/download/')
+      || pathName === '/quan-tri-noi-bo'
+      || pathName.startsWith('/quan-tri-noi-bo/')
+      || pathName === '/goi-slink'
+      || pathName === '/yeu-cau-du-lieu'
+      || pathName === '/mau-cai-thien-ai'
+    ) {
       reply.header('x-robots-tag', 'noindex, nofollow');
     }
     if (pathName.startsWith('/api/') && !reply.getHeader('cache-control')) {
@@ -506,26 +516,51 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
     return reply
       .header('cache-control', 'public, max-age=3600')
       .type('text/plain; charset=utf-8')
-      .send(`User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /verify\nDisallow: /invite\nDisallow: /download/\nSitemap: ${origin}/sitemap.xml\n`);
+      .send([
+        'User-agent: *',
+        'Allow: /',
+        'Allow: /huong-dan',
+        'Allow: /lien-he',
+        'Allow: /legal/',
+        'Allow: /assets/',
+        'Disallow: /api/',
+        'Disallow: /verify',
+        'Disallow: /invite',
+        'Disallow: /download/',
+        'Disallow: /quan-tri-noi-bo',
+        'Disallow: /goi-slink',
+        'Disallow: /yeu-cau-du-lieu',
+        'Disallow: /mau-cai-thien-ai',
+        `Sitemap: ${origin}/sitemap.xml`,
+        '',
+      ].join('\n'));
   });
   app.get('/sitemap.xml', async (request, reply) => {
     const origin = resolvePublicOrigin(request, env);
     const legalLastMod = legalContent.LAST_UPDATED_ISO || SITEMAP_HOME_LASTMOD;
+    const escapeXml = (str) => String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
     const homeImages = [
       { loc: `${origin}/assets/slink-og-cover.png`, title: 'Slink — Phần mềm quản lý bán hàng POS và đa kho' },
       { loc: `${origin}/assets/slink-showcase-web-pos.webp`, title: 'Màn hình bán hàng tại quầy (POS) Slink trên máy tính' },
       { loc: `${origin}/assets/slink-showcase-web-dashboard.webp`, title: 'Tổng quan doanh thu, lãi gộp và tồn kho Slink' },
       { loc: `${origin}/assets/slink-showcase-mobile-pos.webp`, title: 'Ứng dụng bán hàng Slink trên điện thoại Android' },
     ]
-      .map((img) => `\n    <image:image><image:loc>${img.loc}</image:loc><image:title>${img.title}</image:title></image:image>`)
+      .map((img) => `\n    <image:image><image:loc>${escapeXml(img.loc)}</image:loc><image:title>${escapeXml(img.title)}</image:title></image:image>`)
       .join('');
     const entries = [
-      `  <url>\n    <loc>${origin}/</loc>\n    <lastmod>${SITEMAP_HOME_LASTMOD}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>1.0</priority>${homeImages}\n  </url>`,
-      `  <url>\n    <loc>${origin}/legal/privacy</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.5</priority>\n  </url>`,
-      `  <url>\n    <loc>${origin}/legal/terms</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.5</priority>\n  </url>`,
-      `  <url>\n    <loc>${origin}/legal/dpa</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.4</priority>\n  </url>`,
-      `  <url>\n    <loc>${origin}/huong-dan</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.7</priority>\n  </url>`,
-      `  <url>\n    <loc>${origin}/lien-he</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.6</priority>\n  </url>`,
+      `  <url>\n    <loc>${escapeXml(origin)}/</loc>\n    <lastmod>${SITEMAP_HOME_LASTMOD}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>1.0</priority>${homeImages}\n  </url>`,
+      `  <url>\n    <loc>${escapeXml(origin)}/huong-dan</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.8</priority>\n  </url>`,
+      `  <url>\n    <loc>${escapeXml(origin)}/lien-he</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.6</priority>\n  </url>`,
+      `  <url>\n    <loc>${escapeXml(origin)}/legal/terms</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.5</priority>\n  </url>`,
+      `  <url>\n    <loc>${escapeXml(origin)}/legal/privacy</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.5</priority>\n  </url>`,
+      `  <url>\n    <loc>${escapeXml(origin)}/legal/payment-policy</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.5</priority>\n  </url>`,
+      `  <url>\n    <loc>${escapeXml(origin)}/legal/service-policy</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.5</priority>\n  </url>`,
+      `  <url>\n    <loc>${escapeXml(origin)}/legal/dpa</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.4</priority>\n  </url>`,
     ].join('\n');
     return reply
       .header('cache-control', 'public, max-age=3600')

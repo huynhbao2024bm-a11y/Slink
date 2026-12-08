@@ -407,7 +407,7 @@
           <span class='workflow-lock-badge'>Đã khóa</span>
         </div>
         <div class='workflow-locked-model'>
-          <span class='model-card-badge'>${S.fn.esc(meta.badge || '')}</span>
+          <span class='model-card-badge'>${S.fn.esc(meta.badge || meta.tagline || meta.name)}</span>
           <strong>${S.fn.esc(meta.name)}</strong>
         </div>
       </section>`;
@@ -418,7 +418,7 @@
         ${S.state.store.role === 'owner' ? `<button type='button' class='btn btn-primary' data-action='open-onboarding-wizard'>Thiết lập &amp; Khóa</button>` : ''}
       </div>
       <div class='workflow-locked-model'>
-        <span class='model-card-badge'>${S.fn.esc(meta.badge || '')}</span>
+        <span class='model-card-badge'>${S.fn.esc(meta.badge || meta.tagline || meta.name)}</span>
         <strong>${S.fn.esc(meta.name)}</strong>
       </div>
     </section>`;

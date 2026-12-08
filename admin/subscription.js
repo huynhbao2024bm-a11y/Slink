@@ -8,10 +8,20 @@ const endpoint = '/api/stores/' + encodeURIComponent(storeId || '') + '/subscrip
 const pendingKey = 'slink.billing.pending.' + storeId;
 const money = value => new Intl.NumberFormat('vi-VN', { style:'currency', currency:'VND' }).format(value);
 let busy = false;
+let refreshSeq = 0;
 let currentReward = null;
 let activePromoCode = '';
 let activePromoInfo = null;
 let lastPlans = [];
+
+function setNotice(message, isHtml = false) {
+  const el = $('billing-notice');
+  if (!el) return;
+  const text = String(message || '');
+  if (isHtml) el.innerHTML = text;
+  else el.textContent = text;
+  el.hidden = !el.textContent.trim();
+}
 
 function discountedAmount(plan, includePromo = true) {
   let base = plan.promoVnd ?? plan.priceVnd;
@@ -77,7 +87,7 @@ function showOrder(order) {
       busy = false;
       await refresh();
     } catch (error) {
-      $('billing-notice').textContent = error.message;
+      setNotice(error.message);
       busy = false;
     } finally {
       cancel.disabled = false;
@@ -97,7 +107,7 @@ function showOrder(order) {
 async function create(plan, existingRequestId = null, fixedAmount = null) {
   if (busy) return;
   busy = true;
-  $('billing-notice').textContent = '';
+  setNotice('');
   for (const button of $('billing-plans').querySelectorAll('button')) button.disabled = true;
   try {
     const amount = fixedAmount ?? discountedAmount(plan, false);
@@ -113,7 +123,7 @@ async function create(plan, existingRequestId = null, fixedAmount = null) {
     if (!$('billing-link').hidden) $('billing-link').focus();
   } catch (error) {
     if (['subscription_price_changed','subscription_referral_manual','subscription_invalid','subscription_checkout_open'].includes(error.code)) sessionStorage.removeItem(pendingKey);
-    $('billing-notice').textContent = error.message;
+    setNotice(error.message);
   } finally {
     busy = false;
     for (const button of $('billing-plans').querySelectorAll('button')) button.disabled = false;
@@ -122,18 +132,20 @@ async function create(plan, existingRequestId = null, fixedAmount = null) {
 
 async function refresh() {
   if (busy) return;
+  const seq = ++refreshSeq;
   try {
     const bootstrap = await fetch('/api/platform/bootstrap', { credentials: 'same-origin' }).then((r) => r.ok ? r.json() : {}).catch(() => ({}));
+    if (seq !== refreshSeq) return;
     const vietqrCfg = bootstrap.vietqrPublic || { enabled: false };
     const plans = $('billing-plans');
-    plans.replaceChildren();
 
     if (!storeId) {
-      $('billing-notice').innerHTML = 'Chọn cửa hàng từ bên trong Slink (Cài đặt → Gói dịch vụ) để thanh toán. <a href="/">Mở Slink →</a>';
+      setNotice('Chọn cửa hàng từ bên trong Slink (Cài đặt → Gói dịch vụ) để thanh toán. <a href="/">Mở Slink →</a>', true);
       const promoBox = $('promo-apply-btn')?.closest('.promo-bar');
       if (promoBox) promoBox.hidden = true;
       const pubPlans = (bootstrap.pricing?.plans || []).filter((p) => !p.hidden);
       lastPlans = pubPlans;
+      plans.replaceChildren();
       for (const plan of pubPlans) {
         const card = document.createElement('div');
         const months = Number(plan.months) || 1;
@@ -148,24 +160,23 @@ async function refresh() {
     }
 
     const current = await request();
+    if (seq !== refreshSeq) return;
     currentReward = current.reward || null;
     showOrder(current.order);
     const anyPaymentEnabled = Boolean(current.checkoutEnabled || (vietqrCfg.enabled && vietqrCfg.bankBin && vietqrCfg.accountNo));
     const promoBox = $('promo-apply-btn')?.closest('.promo-bar');
     if (promoBox) promoBox.hidden = !anyPaymentEnabled;
 
-    const noticeEl = $('billing-notice');
-    noticeEl.textContent = anyPaymentEnabled
+    setNotice(anyPaymentEnabled
       ? (currentReward ? `Đang áp dụng ưu đãi giới thiệu -${currentReward.percent}% (còn ${currentReward.monthsLeft} tháng).` : '')
-      : 'Cổng thanh toán trực tuyến đang tạm đóng. Liên hệ hỗ trợ Slink để gia hạn.';
-    noticeEl.hidden = !noticeEl.textContent.trim();
+      : 'Cổng thanh toán trực tuyến đang tạm đóng. Liên hệ hỗ trợ Slink để gia hạn.');
 
     const planList = current.plans?.length ? current.plans : (bootstrap.pricing?.plans || []).filter((p) => !p.hidden);
     lastPlans = planList;
     if (!planList.length) {
-      noticeEl.textContent = 'Chưa có gói mở bán.';
-      noticeEl.hidden = false;
+      setNotice('Chưa có gói mở bán.');
     }
+    plans.replaceChildren();
     for (const plan of planList) {
       const card = document.createElement('div');
       const months = Number(plan.months) || 1;
@@ -214,7 +225,9 @@ async function refresh() {
     }
     if (vietqrCfg.enabled) await refreshVietqrHistory();
     await refreshSubscriptionStatus();
-  } catch (error) { $('billing-notice').textContent = error.message; }
+  } catch (error) {
+    if (seq === refreshSeq) setNotice(error.message);
+  }
 }
 
 async function refreshSubscriptionStatus() {

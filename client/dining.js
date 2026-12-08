@@ -343,8 +343,8 @@
         ];
     const title = tabs.find(t => t.id === subtab)?.label || tabs[0].label;
     return `<header class='dining-topbar'>
+      <h1>${e(title)}</h1>
       <div class='dining-subtabs' role='tablist' aria-label='Phân hệ F&B'>
-        <h1>${e(title)}</h1>
         ${tabs.map(t => `<button type='button' role='tab' aria-selected='${subtab === t.id ? 'true' : 'false'}' class='dining-subtab${subtab === t.id ? ' is-active' : ''}${t.id === 'recipes' ? '' : ' is-dup-sidebar'}' data-dining-subtab='${e(t.id)}'>${e(t.label)}</button>`).join('')}
       </div>
       <div>${form('reload', '', submitBtn('Làm mới'))}</div>
