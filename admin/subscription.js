@@ -130,14 +130,18 @@ async function refresh() {
 
     if (!storeId) {
       $('billing-notice').innerHTML = 'Chọn cửa hàng từ bên trong Slink (Cài đặt → Gói dịch vụ) để thanh toán. <a href="/">Mở Slink →</a>';
-      const promoBox = $('promo-apply-btn')?.closest('div, section, form');
+      const promoBox = $('promo-apply-btn')?.closest('.promo-bar');
       if (promoBox) promoBox.hidden = true;
       const pubPlans = (bootstrap.pricing?.plans || []).filter((p) => !p.hidden);
       lastPlans = pubPlans;
       for (const plan of pubPlans) {
         const card = document.createElement('div');
-        card.className = 'plan-card';
-        card.innerHTML = `<strong>${esc(plan.name || (plan.months + ' tháng'))}</strong><div class="plan-price">${esc(money(plan.promoVnd ?? plan.priceVnd))}</div>`;
+        const months = Number(plan.months) || 1;
+        const finalPrice = plan.promoVnd ?? plan.priceVnd;
+        const perMonth = Math.round(finalPrice / Math.max(1, months));
+        const badge = months >= 12 ? 'Tiết kiệm nhất' : months >= 6 ? 'Phổ biến' : '';
+        card.className = 'plan-card' + (months === 12 ? ' is-featured' : '');
+        card.innerHTML = `${badge ? `<span class="plan-badge">${esc(badge)}</span>` : ''}<strong class="plan-title">${esc(plan.name || (months + ' tháng'))}</strong><div class="plan-price">${esc(money(finalPrice))}</div><div class="plan-per-month">~${esc(money(perMonth))} / tháng</div>`;
         plans.append(card);
       }
       return;
@@ -147,30 +151,48 @@ async function refresh() {
     currentReward = current.reward || null;
     showOrder(current.order);
     const anyPaymentEnabled = Boolean(current.checkoutEnabled || (vietqrCfg.enabled && vietqrCfg.bankBin && vietqrCfg.accountNo));
-    const promoBox = $('promo-apply-btn')?.closest('div, section, form');
+    const promoBox = $('promo-apply-btn')?.closest('.promo-bar');
     if (promoBox) promoBox.hidden = !anyPaymentEnabled;
 
-    $('billing-notice').textContent = anyPaymentEnabled
+    const noticeEl = $('billing-notice');
+    noticeEl.textContent = anyPaymentEnabled
       ? (currentReward ? `Đang áp dụng ưu đãi giới thiệu -${currentReward.percent}% (còn ${currentReward.monthsLeft} tháng).` : '')
       : 'Cổng thanh toán trực tuyến đang tạm đóng. Liên hệ hỗ trợ Slink để gia hạn.';
+    noticeEl.hidden = !noticeEl.textContent.trim();
 
     const planList = current.plans?.length ? current.plans : (bootstrap.pricing?.plans || []).filter((p) => !p.hidden);
     lastPlans = planList;
-    if (!planList.length) $('billing-notice').textContent = 'Chưa có gói mở bán.';
+    if (!planList.length) {
+      noticeEl.textContent = 'Chưa có gói mở bán.';
+      noticeEl.hidden = false;
+    }
     for (const plan of planList) {
       const card = document.createElement('div');
-      card.className = 'plan-card';
+      const months = Number(plan.months) || 1;
       const basePrice = plan.promoVnd ?? plan.priceVnd;
       const finalPrice = discountedAmount(plan);
+      const perMonth = Math.round(finalPrice / Math.max(1, months));
+      const badge = months >= 12 ? 'Tiết kiệm nhất' : months >= 6 ? 'Phổ biến' : '';
+      card.className = 'plan-card' + (months === 12 ? ' is-featured' : '');
+      if (badge) {
+        const badgeEl = document.createElement('span');
+        badgeEl.className = 'plan-badge';
+        badgeEl.textContent = badge;
+        card.append(badgeEl);
+      }
       const title = document.createElement('strong');
-      title.textContent = plan.name || (plan.months + ' tháng');
+      title.className = 'plan-title';
+      title.textContent = plan.name || (months + ' tháng');
       const priceEl = document.createElement('div');
       priceEl.className = 'plan-price';
       priceEl.innerHTML = finalPrice < basePrice
         ? `<del class="muted-small">${esc(money(basePrice))}</del> ${esc(money(finalPrice))}`
         : esc(money(finalPrice));
+      const perMonthEl = document.createElement('div');
+      perMonthEl.className = 'plan-per-month';
+      perMonthEl.textContent = `~${money(perMonth)} / tháng`;
       const btnWrap = document.createElement('div');
-      btnWrap.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-top:10px';
+      btnWrap.className = 'plan-cta-stack';
       if (current.checkoutEnabled) {
         const payosBtn = document.createElement('button');
         payosBtn.type = 'button';
@@ -187,7 +209,7 @@ async function refresh() {
         qrBtn.addEventListener('click', () => startVietqr(plan, vietqrCfg));
         btnWrap.append(qrBtn);
       }
-      card.append(title, priceEl, btnWrap);
+      card.append(title, priceEl, perMonthEl, btnWrap);
       plans.append(card);
     }
     if (vietqrCfg.enabled) await refreshVietqrHistory();

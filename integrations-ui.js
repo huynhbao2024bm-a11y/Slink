@@ -154,8 +154,13 @@
       : `<div class='empty-state'><strong>Chưa có tài khoản nhận VietQR</strong><span>Điền ngân hàng và số tài khoản để xem trước mã VietQR.</span></div>`;
 
     return `<section class='panel settings-panel settings-card integrations-panel' id='integrations-panel'>
-      <div class='settings-card-head'><h2>Tài khoản ngân hàng &amp; Mã số thuế</h2></div>
-      <p class='muted' style='margin:0 0 12px'>Mã VietQR được tạo trực tiếp theo chuẩn NAPAS / EMVCo (không kết nối bên thứ ba). Thu ngân tự kiểm tra tiền về tài khoản và bấm xác nhận thủ công khi thu tiền.</p>
+      <div class='settings-card-head'>
+        <div>
+          <h2>Tài khoản ngân hàng VietQR &amp; Mã số thuế</h2>
+          <small class='muted'>Sinh mã VietQR động theo từng đơn hàng; thu ngân kiểm tra giao dịch và xác nhận thu.</small>
+        </div>
+        <span class='badge ${settings.bankBin && settings.bankAccountNumber ? 'badge-success' : 'badge-neutral'}'>${settings.bankBin && settings.bankAccountNumber ? 'Đã cấu hình VietQR' : 'Chưa gắn tài khoản'}</span>
+      </div>
       ${loading ? `<div class='install-hint' role='status'>Đang tải…</div>` : ''}
       ${error ? `<div class='auth-message error' role='alert'>${esc(error)}</div>` : ''}
       <form id='integration-settings-form' data-form='integration-settings'>
@@ -173,7 +178,7 @@
             <input class='input' id='int-bank-owner' name='bankAccountName' value='${esc(settings.bankAccountName || '')}' maxlength='120' placeholder='VD: NGUYEN VAN A' ${disabled}/>
           </div>
           <div class='form-field'>
-            <label class='input-label' for='int-tax-code'>Mã số thuế (Hộ kinh doanh — Sổ TT 152/2025)</label>
+            <label class='input-label' for='int-tax-code'>Mã số thuế hộ / doanh nghiệp</label>
             <input class='input' id='int-tax-code' name='taxCode' value='${esc(settings.taxCode || '')}' maxlength='32' autocomplete='off' placeholder='VD: 0123456789' ${disabled}/>
           </div>
         </div>

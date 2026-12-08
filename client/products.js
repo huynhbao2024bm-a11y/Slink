@@ -158,32 +158,36 @@
 
 
   S.fn.productRow = function productRow(product) {
+    const caps = S.fn.modelCaps ? S.fn.modelCaps() : { supportsVariants: true, supportsSerialWarranty: true, supportsBarcodePrimary: true };
     const canEdit = S.fn.hasPerm('editProducts');
     const canViewPriceHistory = S.fn.hasPerm('viewCostPrice') || S.fn.hasPerm('editProducts') || S.fn.hasPerm('viewReports');
     const showCost = S.fn.hasPerm('viewCostPrice');
     const attributes = Object.entries(product.variantAttributes || {}).map(function (entry) { return `${entry[0]}: ${entry[1]}`; }).join(' · ');
-    const serialBadge = product.serialTracked ? ` <span class='badge badge-neutral'>Mã riêng</span>` : '';
+    const serialBadge = (caps.supportsSerialWarranty || product.serialTracked) && product.serialTracked ? ` <span class='badge badge-neutral'>Mã riêng</span>` : '';
     const batchBadge = product.batchTracked ? ` <span class='badge badge-info'>Lô/HSD</span>` : '';
-    const warrantyBadge = product.warrantyMonths > 0 ? ` <span class='badge badge-info serial-warranty-badge'>BH ${S.fn.number(product.warrantyMonths)}T</span>` : '';
+    const warrantyBadge = (caps.supportsSerialWarranty || product.warrantyMonths > 0) && product.warrantyMonths > 0 ? ` <span class='badge badge-info serial-warranty-badge'>BH ${S.fn.number(product.warrantyMonths)}T</span>` : '';
     const checked = S.state.selectedProductIds && S.state.selectedProductIds.has(product.id) ? 'checked' : '';
     const barcodeSvg = product.barcode && S.fn.renderMiniBarcodeSvg
       ? S.fn.renderMiniBarcodeSvg(product.barcode)
       : '';
     const barcodeCell = product.barcode
       ? `<button type='button' class='product-barcode-btn' data-action='print-barcode-single' data-id='${S.fn.esc(product.id)}' title='Bấm để in tem mã vạch'>${barcodeSvg}<small>${S.fn.esc(product.barcode)}</small></button>`
-      : `<button type='button' class='link-button' data-action='print-barcode-batch' style='font-size:12px'>＋ Gắn mã</button>`;
+      : (caps.supportsBarcodePrimary ? `<button type='button' class='link-button' data-action='print-barcode-batch' style='font-size:12px'>＋ Gắn mã</button>` : `<span class='muted'>—</span>`);
     const priceCell = showCost
       ? `<span class='product-name-stack'><strong>${S.fn.money(product.price)}</strong><small>Vốn ${product.cost == null ? '—' : S.fn.money(product.cost)}</small></span>`
       : `<strong>${S.fn.money(product.price)}</strong>`;
-    return `<tr><td><input type='checkbox' data-action='product-select' data-id='${S.fn.esc(product.id)}' ${checked} aria-label='Chọn ${S.fn.esc(product.name)}'/></td><td><div class='product-cell'>${S.fn.productThumb(product)}<span class='product-name-stack'><button type='button' class='link-button' data-action='product-detail' data-id='${S.fn.esc(product.id)}' style='padding:0;text-align:left;color:var(--ink)'><strong>${S.fn.esc(product.name)}</strong></button>${serialBadge}${batchBadge}${warrantyBadge}${attributes ? `<small>${S.fn.esc(attributes)}</small>` : ''}</span></div></td><td><span class='muted' style='font-size:12.5px'>${S.fn.esc(product.sku)}</span></td><td>${barcodeCell}</td><td>${S.fn.esc(product.category)}</td><td>${S.fn.esc(product.unit)}</td><td class='text-right'>${priceCell}</td><td class='text-right'><span class='stock-number ${product.inventoryTracked && product.stock <= 0 ? 'out' : product.inventoryTracked && product.stock <= product.minStock ? 'low' : ''}'>${product.inventoryTracked ? S.fn.number(product.stock) : '—'}</span></td><td>${S.fn.stockBadge(product)}</td><td class='text-right'><div class='row-action-group'><button class='row-action' data-action='product-detail' data-id='${S.fn.esc(product.id)}' aria-label='Chi tiết &amp; Thẻ kho ${S.fn.esc(product.name)}' title='Chi tiết &amp; Thẻ kho'>${S.fn.icon('layers', 15)}</button>${canEdit ? `<button class='row-action' data-action='add-product-units' data-id='${product.id}' aria-label='Thêm tồn hoặc quét mã cho ${S.fn.esc(product.name)}' title='Thêm tồn / Quét mã'>＋</button>` : ''}${product.batchTracked && S.fn.hasPerm('manageInventory') ? `<button class='row-action' data-action='open-product-batches' data-id='${product.id}' aria-label='Quản lý lô &amp; HSD ${S.fn.esc(product.name)}' title='Lô hàng &amp; HSD'>Lô</button>` : ''}${product.serialTracked ? `<button class='row-action' data-action='view-product-serials' data-id='${product.id}' aria-label='Xem danh sách mã riêng của ${S.fn.esc(product.name)}' title='Danh sách mã riêng'>#</button>` : ''}<button class='row-action' data-action='print-barcode-single' data-id='${product.id}' aria-label='In tem mã vạch ${S.fn.esc(product.name)}' title='In tem mã vạch'>${S.fn.icon('scan', 15)}</button>${canViewPriceHistory ? `<button class='row-action' data-action='product-price-history' data-id='${product.id}' aria-label='Xem lịch sử giá ${S.fn.esc(product.name)}' title='Lịch sử giá'>${S.fn.icon('clock', 15)}</button>` : ''}${canEdit ? `<button class='row-action' data-action='edit-product' data-id='${product.id}' aria-label='Sửa ${S.fn.esc(product.name)}'>•••</button>` : ''}</div></td></tr>`;
+    const barcodeColumn = caps.supportsBarcodePrimary ? `<td>${barcodeCell}</td>` : '';
+    const barcodeAction = (caps.supportsBarcodePrimary || product.barcode) ? `<button class='row-action' data-action='print-barcode-single' data-id='${product.id}' aria-label='In tem mã vạch ${S.fn.esc(product.name)}' title='In tem mã vạch'>${S.fn.icon('scan', 15)}</button>` : '';
+    return `<tr><td><input type='checkbox' data-action='product-select' data-id='${S.fn.esc(product.id)}' ${checked} aria-label='Chọn ${S.fn.esc(product.name)}'/></td><td><div class='product-cell'>${S.fn.productThumb(product)}<span class='product-name-stack'><button type='button' class='link-button' data-action='product-detail' data-id='${S.fn.esc(product.id)}' style='padding:0;text-align:left;color:var(--ink)'><strong>${S.fn.esc(product.name)}</strong></button>${serialBadge}${batchBadge}${warrantyBadge}${attributes ? `<small>${S.fn.esc(attributes)}</small>` : ''}</span></div></td><td><span class='muted' style='font-size:12.5px'>${S.fn.esc(product.sku)}</span></td>${barcodeColumn}<td>${S.fn.esc(product.category)}</td><td>${S.fn.esc(product.unit)}</td><td class='text-right'>${priceCell}</td><td class='text-right'><span class='stock-number ${product.inventoryTracked && product.stock <= 0 ? 'out' : product.inventoryTracked && product.stock <= product.minStock ? 'low' : ''}'>${product.inventoryTracked ? S.fn.number(product.stock) : '—'}</span></td><td>${S.fn.stockBadge(product)}</td><td class='text-right'><div class='row-action-group'><button class='row-action' data-action='product-detail' data-id='${S.fn.esc(product.id)}' aria-label='Chi tiết &amp; Thẻ kho ${S.fn.esc(product.name)}' title='Chi tiết &amp; Thẻ kho'>${S.fn.icon('layers', 15)}</button>${canEdit ? `<button class='row-action' data-action='add-product-units' data-id='${product.id}' aria-label='Thêm tồn hoặc quét mã cho ${S.fn.esc(product.name)}' title='Thêm tồn / Quét mã'>＋</button>` : ''}${product.batchTracked && S.fn.hasPerm('manageInventory') ? `<button class='row-action' data-action='open-product-batches' data-id='${product.id}' aria-label='Quản lý lô &amp; HSD ${S.fn.esc(product.name)}' title='Lô hàng &amp; HSD'>Lô</button>` : ''}${product.serialTracked ? `<button class='row-action' data-action='view-product-serials' data-id='${product.id}' aria-label='Xem danh sách mã riêng của ${S.fn.esc(product.name)}' title='Danh sách mã riêng'>#</button>` : ''}${barcodeAction}${canViewPriceHistory ? `<button class='row-action' data-action='product-price-history' data-id='${product.id}' aria-label='Xem lịch sử giá ${S.fn.esc(product.name)}' title='Lịch sử giá'>${S.fn.icon('clock', 15)}</button>` : ''}${canEdit ? `<button class='row-action' data-action='edit-product' data-id='${product.id}' aria-label='Sửa ${S.fn.esc(product.name)}'>•••</button>` : ''}</div></td></tr>`;
   }
 
 
   S.fn.productMobileCard = function productMobileCard(product) {
+    const caps = S.fn.modelCaps ? S.fn.modelCaps() : { supportsSerialWarranty: true };
     const canEdit = S.fn.hasPerm('editProducts');
     const attributes = Object.entries(product.variantAttributes || {}).map(function (entry) { return `${entry[0]}: ${entry[1]}`; }).join(' · ');
-    const serialTag = product.serialTracked ? 'Mã riêng' : '';
-    const warrantyTag = product.warrantyMonths > 0 ? `BH ${S.fn.number(product.warrantyMonths)}T` : '';
+    const serialTag = (caps.supportsSerialWarranty || product.serialTracked) && product.serialTracked ? 'Mã riêng' : '';
+    const warrantyTag = (caps.supportsSerialWarranty || product.warrantyMonths > 0) && product.warrantyMonths > 0 ? `BH ${S.fn.number(product.warrantyMonths)}T` : '';
     const productMain = `${S.fn.productThumb(product)}<span class='product-mobile-info'><strong>${S.fn.esc(product.name)}</strong><small>${S.fn.esc([product.sku, serialTag, warrantyTag, attributes || product.category].filter(Boolean).join(' · '))}</small></span><span class='product-mobile-side'><strong>${S.fn.money(product.price)}</strong><small>${product.inventoryTracked ? (product.stock <= 0 ? 'Hết hàng' : `Còn ${S.fn.number(product.stock)} ${S.fn.esc(product.unit)}`) : 'Không theo dõi tồn'}</small></span>`;
     return `<article class='product-mobile-card'>${canEdit ? `<button class='product-mobile-main' data-action='edit-product' data-id='${product.id}' aria-label='Sửa ${S.fn.esc(product.name)}'>${productMain}</button>` : `<div class='product-mobile-main'>${productMain}</div>`}<button class='product-card-menu-button' data-action='product-card-menu' data-id='${product.id}' aria-label='Thao tác với ${S.fn.esc(product.name)}' title='Thao tác'>${S.fn.icon('more', 21)}</button></article>`;
   }
@@ -192,6 +196,7 @@
   S.fn.openProductCardMenu = function openProductCardMenu(id) {
     const product = S.fn.productById(id);
     if (!product) return;
+    const caps = S.fn.modelCaps ? S.fn.modelCaps() : { supportsBarcodePrimary: true };
     const canEdit = S.fn.hasPerm('editProducts');
     const canViewHistory = S.fn.hasPerm('viewCostPrice') || S.fn.hasPerm('editProducts') || S.fn.hasPerm('viewReports');
     const actions = [
@@ -199,7 +204,7 @@
       canEdit ? ['add-units', '＋ Thêm tồn / Quét mã'] : null,
       product.serialTracked ? ['serials', 'Danh sách mã riêng'] : null,
       canEdit ? ['edit', 'Sửa mặt hàng'] : null,
-      ['print', 'In tem mã vạch'],
+      (caps.supportsBarcodePrimary || product.barcode) ? ['print', 'In tem mã vạch'] : null,
       canViewHistory ? ['history', 'Lịch sử giá'] : null,
       S.fn.hasPerm('manageInventory') && product.inventoryTracked && !product.serialTracked ? ['stock', 'Kiểm kê tồn kho'] : null,
     ].filter(Boolean);
@@ -208,22 +213,24 @@
 
 
   S.fn.renderProducts = function renderProducts() {
+    const caps = S.fn.modelCaps ? S.fn.modelCaps() : { supportsVariants: true, supportsSerialWarranty: true, supportsBarcodePrimary: true, catalogTitle: 'Sản phẩm', itemNoun: 'sản phẩm' };
     const canEdit = S.fn.hasPerm('editProducts');
     const pf = S.state.productFilters || { category: 'Tất cả', stock: 'all' };
     const categories = ['Tất cả'].concat(Array.from(new Set((S.state.store.products || []).map(p => p.category).filter(Boolean))));
-    const moreActions = (canEdit ? `<button class='btn btn-secondary' data-action='import-products'>Nhập danh sách</button><button class='btn btn-secondary' data-action='new-product-variant-group'>Thêm nhiều màu, cỡ</button><button class='btn btn-secondary' data-action='bulk-update-products'>Cập nhật hàng loạt</button>` : '') + `<button class='btn btn-secondary' data-action='print-barcode-batch'>In tem mã vạch</button><button class='btn btn-secondary' data-action='open-warranty-lookup'>Tra cứu bảo hành</button>` + (S.fn.canExportData() ? `<button class='btn btn-secondary' data-action='open-export'>Xuất CSV</button>` : '');
-    const actions = (canEdit ? `<button class='btn btn-primary' data-action='new-product'>＋ Thêm hàng</button><button class='btn btn-secondary desktop-only-btn' data-action='new-product-variant-group'>＋ Nhiều màu, cỡ</button><button class='btn btn-secondary desktop-only-btn' data-action='import-products'>Nhập danh sách</button>` : '') + `<button class='btn btn-secondary desktop-only-btn' data-action='print-barcode-batch'>Quản lý mã vạch &amp; In tem</button>` + (moreActions ? `<details class='catalog-more'><summary class='btn btn-secondary'>Khác</summary><div>${moreActions}</div></details>` : '');
+    const moreActions = (canEdit ? `<button class='btn btn-secondary' data-action='import-products'>Nhập danh sách</button>${caps.supportsVariants ? `<button class='btn btn-secondary' data-action='new-product-variant-group'>Thêm nhiều màu, cỡ</button>` : ''}<button class='btn btn-secondary' data-action='bulk-update-products'>Cập nhật hàng loạt</button>` : '') + `<button class='btn btn-secondary' data-action='print-barcode-batch'>In tem mã vạch</button>` + (caps.supportsSerialWarranty ? `<button class='btn btn-secondary' data-action='open-warranty-lookup'>Tra cứu bảo hành</button>` : '') + (S.fn.canExportData() ? `<button class='btn btn-secondary' data-action='open-export'>Xuất CSV</button>` : '');
+    const actions = (canEdit ? `<button class='btn btn-primary' data-action='new-product'>＋ Thêm ${S.fn.esc(caps.itemNoun)}</button>${caps.supportsVariants ? `<button class='btn btn-secondary desktop-only-btn' data-action='new-product-variant-group'>＋ Nhiều màu, cỡ</button>` : ''}<button class='btn btn-secondary desktop-only-btn' data-action='import-products'>Nhập danh sách</button>` : '') + (caps.supportsBarcodePrimary ? `<button class='btn btn-secondary desktop-only-btn' data-action='print-barcode-batch'>Quản lý mã vạch &amp; In tem</button>` : '') + (moreActions ? `<details class='catalog-more'><summary class='btn btn-secondary'>Khác</summary><div>${moreActions}</div></details>` : '');
     const filterBar = `<div class='product-filter-bar'>
       <div class='select-wrap' style='min-width:170px'><select class='input' id='product-category-filter' aria-label='Lọc nhóm hàng'>${categories.map(c => `<option value='${S.fn.esc(c)}' ${pf.category === c ? 'selected' : ''}>${c === 'Tất cả' ? 'Nhóm hàng: Tất cả' : S.fn.esc(c)}</option>`).join('')}</select></div>
       <div class='pill-row' role='group' aria-label='Lọc trạng thái kho'>${[['all', 'Tất cả'], ['in_stock', 'Còn hàng'], ['low', 'Sắp hết'], ['out', 'Hết hàng']].map(([k, lbl]) => `<button type='button' class='pill ${pf.stock === k ? 'active' : ''}' data-action='product-stock-filter' data-stock='${k}'>${lbl}</button>`).join('')}</div>
       ${(pf.category !== 'Tất cả' || pf.stock !== 'all' || S.state.searchTerms.products) ? `<button type='button' class='link-button' data-action='clear-product-filters'>Xóa bộ lọc</button>` : ''}
     </div>`;
-    return S.fn.pageHeading('Sản phẩm', '', actions) +
-      `<div class='toolbar'><div class='toolbar-left'><div class='search-wrap product-search-wrap'><span class='search-symbol'>⌕</span><input class='input' id='product-search' type='search' placeholder='Tìm tên, SKU hoặc mã vạch…' value='${S.fn.esc(S.state.searchTerms.products)}' aria-label='Tìm sản phẩm'><button class='icon-button inventory-scan' type='button' data-action='product-scan' aria-label='Quét mã vạch tìm sản phẩm' title='Quét mã vạch'>${S.fn.icon('scan', 19)}</button></div><span class='result-count' data-product-result-count>${S.state.productLoading ? 'Đang tải…' : `${S.fn.number(S.state.productTotal)} sản phẩm`}</span></div></div>` + filterBar + S.fn.renderProductList();
+    return S.fn.pageHeading(caps.catalogTitle, '', actions) +
+      `<div class='toolbar'><div class='toolbar-left'><div class='search-wrap product-search-wrap'><span class='search-symbol'>⌕</span><input class='input' id='product-search' type='search' placeholder='Tìm tên, mã hàng${caps.supportsBarcodePrimary ? ' hoặc mã vạch' : ''}…' value='${S.fn.esc(S.state.searchTerms.products)}' aria-label='Tìm kiếm'><button class='icon-button inventory-scan' type='button' data-action='product-scan' aria-label='Quét mã vạch' title='Quét mã vạch'>${S.fn.icon('scan', 19)}</button></div><span class='result-count' data-product-result-count>${S.state.productLoading ? 'Đang tải…' : `${S.fn.number(S.state.productTotal)} ${S.fn.esc(caps.itemNoun)}`}</span></div></div>` + filterBar + S.fn.renderProductList();
   }
 
 
   S.fn.renderProductList = function renderProductList() {
+    const caps = S.fn.modelCaps ? S.fn.modelCaps() : { supportsBarcodePrimary: true, catalogTitle: 'Sản phẩm', itemNoun: 'sản phẩm' };
     const pf = S.state.productFilters || { category: 'Tất cả', stock: 'all' };
     let products = S.fn.filteredProducts(S.state.searchTerms.products, pf.category || 'Tất cả');
     if (pf.stock === 'in_stock') products = products.filter(p => !p.inventoryTracked || p.stock > p.minStock);
@@ -233,10 +240,11 @@
     const selectedSet = S.state.selectedProductIds || new Set();
     const allSelected = products.length > 0 && products.every(function (p) { return selectedSet.has(p.id); });
     const batchBar = selectedSet.size > 0
-      ? `<div class='batch-action-bar' role='region' aria-label='Thao tác hàng loạt'><span class='batch-action-info'>Đã chọn <strong>${S.fn.number(selectedSet.size)}</strong> sản phẩm</span><div class='batch-action-buttons'><button type='button' class='btn btn-secondary' data-action='batch-print-barcodes'>In tem mã vạch loạt</button>${canEdit ? `<button type='button' class='btn btn-secondary' data-action='batch-archive-products'>Lưu trữ đã chọn</button>` : ''}${S.fn.canExportData() ? `<button type='button' class='btn btn-secondary' data-action='batch-export-products'>Xuất CSV</button>` : ''}<button type='button' class='btn btn-secondary' data-action='batch-clear-products'>Bỏ chọn</button></div></div>`
+      ? `<div class='batch-action-bar' role='region' aria-label='Thao tác hàng loạt'><span class='batch-action-info'>Đã chọn <strong>${S.fn.number(selectedSet.size)}</strong> ${S.fn.esc(caps.itemNoun)}</span><div class='batch-action-buttons'>${caps.supportsBarcodePrimary ? `<button type='button' class='btn btn-secondary' data-action='batch-print-barcodes'>In tem mã vạch loạt</button>` : ''}${canEdit ? `<button type='button' class='btn btn-secondary' data-action='batch-archive-products'>Lưu trữ đã chọn</button>` : ''}${S.fn.canExportData() ? `<button type='button' class='btn btn-secondary' data-action='batch-export-products'>Xuất CSV</button>` : ''}<button type='button' class='btn btn-secondary' data-action='batch-clear-products'>Bỏ chọn</button></div></div>`
       : '';
-    const empty = S.state.productLoading ? 'Đang tải danh mục…' : S.state.productError ? S.fn.esc(S.state.productError) : (S.state.searchTerms.products || pf.category !== 'Tất cả' || pf.stock !== 'all') ? 'Không tìm thấy sản phẩm phù hợp bộ lọc.' : 'Thêm sản phẩm đầu tiên để bắt đầu quản lý danh mục.';
-    return `<section class='panel' data-product-result-list>${batchBar}<div class='table-wrap desktop-table'><table class='data-table'><thead><tr><th style='width:38px'><input type='checkbox' data-action='product-select-all' ${allSelected ? 'checked' : ''} aria-label='Chọn tất cả sản phẩm'/></th><th>Sản phẩm</th><th>SKU</th><th>Mã vạch</th><th>Danh mục</th><th>Đơn vị</th><th class='text-right'>Giá bán / vốn</th><th class='text-right'>Tồn kho</th><th>Trạng thái</th><th></th></tr></thead><tbody>${products.map(S.fn.productRow).join('') || `<tr><td colspan='10'><div class='empty-state'><strong>${S.fn.esc(empty)}</strong></div></td></tr>`}</tbody></table></div><div class='product-list-mobile'>${products.map(S.fn.productMobileCard).join('') || `<div class='panel empty-state'><strong>${S.fn.esc(empty)}</strong></div>`}</div><div class='pagination'><span>Hiển thị ${products.length} trên ${S.fn.number(S.state.productTotal)} sản phẩm</span><span class='pagination-actions'>${S.state.productOffset > 0 ? `<button class='page-button' data-action='products-page' data-offset='${Math.max(0, S.state.productOffset - 100)}'>‹</button>` : ''}<span class='page-button current'>${Math.floor(S.state.productOffset / 100) + 1}</span>${S.state.productNextOffset !== null ? `<button class='page-button' data-action='products-page' data-offset='${S.state.productNextOffset}'>›</button>` : ''}</span></div></section>`;
+    const empty = S.state.productLoading ? 'Đang tải danh mục…' : S.state.productError ? S.fn.esc(S.state.productError) : (S.state.searchTerms.products || pf.category !== 'Tất cả' || pf.stock !== 'all') ? 'Không tìm thấy mục phù hợp bộ lọc.' : `Thêm ${caps.itemNoun} đầu tiên để bắt đầu quản lý.`;
+    const colCount = caps.supportsBarcodePrimary ? 10 : 9;
+    return `<section class='panel' data-product-result-list>${batchBar}<div class='table-wrap desktop-table'><table class='data-table'><thead><tr><th style='width:38px'><input type='checkbox' data-action='product-select-all' ${allSelected ? 'checked' : ''} aria-label='Chọn tất cả'/></th><th>${S.fn.esc(caps.catalogTitle)}</th><th>SKU</th>${caps.supportsBarcodePrimary ? '<th>Mã vạch</th>' : ''}<th>Danh mục</th><th>Đơn vị</th><th class='text-right'>Giá bán / vốn</th><th class='text-right'>Tồn kho</th><th>Trạng thái</th><th></th></tr></thead><tbody>${products.map(S.fn.productRow).join('') || `<tr><td colspan='${colCount}'><div class='empty-state'><strong>${S.fn.esc(empty)}</strong></div></td></tr>`}</tbody></table></div><div class='product-list-mobile'>${products.map(S.fn.productMobileCard).join('') || `<div class='panel empty-state'><strong>${S.fn.esc(empty)}</strong></div>`}</div><div class='pagination'><span>Hiển thị ${products.length} trên ${S.fn.number(S.state.productTotal)} ${S.fn.esc(caps.itemNoun)}</span><span class='pagination-actions'>${S.state.productOffset > 0 ? `<button class='page-button' data-action='products-page' data-offset='${Math.max(0, S.state.productOffset - 100)}'>‹</button>` : ''}<span class='page-button current'>${Math.floor(S.state.productOffset / 100) + 1}</span>${S.state.productNextOffset !== null ? `<button class='page-button' data-action='products-page' data-offset='${S.state.productNextOffset}'>›</button>` : ''}</span></div></section>`;
   }
 
 
@@ -964,12 +972,18 @@
 
 
   S.fn.productSaleFields = function productSaleFields(product, grouped, includeCost = false) {
+    const caps = S.fn.modelCaps ? S.fn.modelCaps() : { supportsSerialWarranty: true, defaultUnit: 'cái', unitPresets: ['cái', 'chiếc', 'hộp', 'kg'] };
     const showCost = includeCost && S.fn.hasPerm('viewCostPrice');
+    const unitVal = product?.unit || caps.defaultUnit;
+    const showWarranty = caps.supportsSerialWarranty || (product && Number(product.warrantyMonths) > 0);
+    const warrantyField = showWarranty
+      ? `<div class='form-field'><label class='input-label' for='product-warranty-months'>Bảo hành (tháng)</label><input class='input' id='product-warranty-months' name='warrantyMonths' type='number' min='0' max='120' step='1' inputmode='numeric' value='${S.fn.esc(product?.warrantyMonths ?? 0)}' placeholder='0'/></div>`
+      : `<input type='hidden' name='warrantyMonths' value='${S.fn.esc(product?.warrantyMonths ?? 0)}'/>`;
     return `<div class='form-grid editor-sale-fields'>
-      <div class='form-field'><label class='input-label' for='quick-product-price'>Giá bán (đ) <span class='editor-required' aria-hidden='true'>*</span></label><input class='input' id='quick-product-price' name='price' type='number' min='0' step='1' value='${S.fn.esc(product?.price ?? '')}' required aria-describedby='product-sale-unit product-price-warning'/><small id='product-sale-unit'>Giá của 1 <span data-product-sale-unit>${S.fn.esc(product?.unit || 'cái')}</span></small></div>
-      <div class='form-field'><label class='input-label' for='product-base-unit'>Đơn vị tính</label><input class='input' id='product-base-unit' name='unit' value='${S.fn.esc(product?.unit || 'cái')}' list='product-base-units' maxlength='40' ${grouped ? 'readonly' : ''}/><datalist id='product-base-units'><option value='cái'></option><option value='chiếc'></option><option value='tờ'></option><option value='hộp'></option><option value='quyển'></option><option value='kg'></option></datalist></div>
+      <div class='form-field'><label class='input-label' for='quick-product-price'>Giá bán (đ) <span class='editor-required' aria-hidden='true'>*</span></label><input class='input' id='quick-product-price' name='price' type='number' min='0' step='1' value='${S.fn.esc(product?.price ?? '')}' required aria-describedby='product-sale-unit product-price-warning'/><small id='product-sale-unit'>Giá của 1 <span data-product-sale-unit>${S.fn.esc(unitVal)}</span></small></div>
+      <div class='form-field'><label class='input-label' for='product-base-unit'>Đơn vị tính</label><input class='input' id='product-base-unit' name='unit' value='${S.fn.esc(unitVal)}' list='product-base-units' maxlength='40' ${grouped ? 'readonly' : ''}/><datalist id='product-base-units'>${caps.unitPresets.map(u => `<option value='${S.fn.esc(u)}'></option>`).join('')}</datalist></div>
       ${showCost ? S.fn.productCostField(product) : ''}
-      <div class='form-field'><label class='input-label' for='product-warranty-months'>Bảo hành (tháng)</label><input class='input' id='product-warranty-months' name='warrantyMonths' type='number' min='0' max='120' step='1' inputmode='numeric' value='${S.fn.esc(product?.warrantyMonths ?? 0)}' placeholder='0'/></div>
+      ${warrantyField}
       <p class='editor-field-note editor-price-warning full' id='product-price-warning' data-product-price-warning role='status' hidden>Giá bán thấp hơn giá vốn mỗi đơn vị. Kiểm tra lại số tiền trước khi lưu.</p>
       <div class='editor-field-note editor-price-warning full' data-product-cost-conflict role='status' hidden><span data-cost-conflict-text></span> <button type='button' class='link-button' data-action='use-pack-cost'>Dùng giá nhập quy đổi</button><label><input type='checkbox' name='confirmCostMismatch'/> Giữ giá vốn đã nhập</label></div>
     </div>`;
@@ -1136,36 +1150,42 @@
       S.fn.openProductImport();
       return;
     }
+    const caps = S.fn.modelCaps ? S.fn.modelCaps() : { supportsSerialWarranty: true, supportsBarcodePrimary: true, itemNoun: 'hàng hóa', itemPlaceholder: 'Ví dụ: Sách Tiếng Anh, Áo thun cotton' };
     const opts = typeof focusOrInitial === 'object' && focusOrInitial !== null ? focusOrInitial : { focusName: focusOrInitial === true };
     const tpl = opts.templateProduct || null;
     const initialBarcode = opts.barcode || '';
-    const initialMode = opts.mode === 'serial' ? 'serial' : 'standard';
+    const initialMode = caps.supportsSerialWarranty && opts.mode === 'serial' ? 'serial' : 'standard';
     const idempotencyKey = S.fn.newIdempotencyKey();
     const receiveAt = S.state.warehouses.length > 1 ? S.state.warehouses.find(warehouse => warehouse.id === S.state.selectedWarehouseId)?.name : '';
+    const modeSwitcher = caps.supportsSerialWarranty
+      ? `<div class='segmented-mode' role='group' aria-label='Kiểu quản lý tồn kho'>
+          <button type='button' class='segmented-btn ${initialMode === 'standard' ? 'active' : ''}' data-action='switch-product-stock-mode' data-mode='standard' aria-pressed='${initialMode === 'standard'}'>Hàng thường (theo số lượng)</button>
+          <button type='button' class='segmented-btn ${initialMode === 'serial' ? 'active' : ''}' data-action='switch-product-stock-mode' data-mode='serial' aria-pressed='${initialMode === 'serial'}'>Từng mã riêng (Serial / IMEI)</button>
+        </div>`
+      : '';
+    const barcodeBlock = caps.supportsBarcodePrimary
+      ? S.fn.productBarcodeFieldHtml(initialBarcode, true, 'form-field full')
+      : '';
     const body = `<form id='entity-form' class='product-editor-form' data-form='quick-product' data-stock-mode='${initialMode}' data-serial-codes='[]' data-idempotency-key='${S.fn.esc(idempotencyKey)}'>
       <section class='product-editor-section' aria-labelledby='product-quick-heading'>
-        <h3 id='product-quick-heading'>Thông tin hàng hóa</h3>
-        <div class='product-editor-photo-name'>${S.fn.productPhotoField()}<div class='form-field'><label class='input-label' for='quick-product-name'>Tên hàng hóa <span class='editor-required' aria-hidden='true'>*</span></label><input class='input' id='quick-product-name' name='name' value='${S.fn.esc(opts.name || tpl?.name || '')}' required maxlength='240' placeholder='Ví dụ: Sách Tiếng Anh, Áo thun cotton'/></div></div>
+        <h3 id='product-quick-heading'>Thông tin ${S.fn.esc(caps.itemNoun)}</h3>
+        <div class='product-editor-photo-name'>${S.fn.productPhotoField()}<div class='form-field'><label class='input-label' for='quick-product-name'>Tên ${S.fn.esc(caps.itemNoun)} <span class='editor-required' aria-hidden='true'>*</span></label><input class='input' id='quick-product-name' name='name' value='${S.fn.esc(opts.name || tpl?.name || '')}' required maxlength='240' placeholder='${S.fn.esc(caps.itemPlaceholder)}'/></div></div>
         ${S.fn.productSaleFields(tpl)}
       </section>
       <section class='product-editor-section' aria-labelledby='product-mode-heading'>
-        <h3 id='product-mode-heading'>Mã vạch &amp; tồn kho ban đầu${receiveAt ? ` · ${S.fn.esc(receiveAt)}` : ''}</h3>
-        <div class='segmented-mode' role='group' aria-label='Kiểu quản lý tồn kho'>
-          <button type='button' class='segmented-btn ${initialMode === 'standard' ? 'active' : ''}' data-action='switch-product-stock-mode' data-mode='standard' aria-pressed='${initialMode === 'standard'}'>Hàng thường (theo số lượng)</button>
-          <button type='button' class='segmented-btn ${initialMode === 'serial' ? 'active' : ''}' data-action='switch-product-stock-mode' data-mode='serial' aria-pressed='${initialMode === 'serial'}'>Từng mã riêng (Serial / IMEI)</button>
-        </div>
+        <h3 id='product-mode-heading'>${caps.supportsBarcodePrimary ? 'Mã vạch &amp; tồn kho ban đầu' : 'Tồn kho ban đầu'}${receiveAt ? ` · ${S.fn.esc(receiveAt)}` : ''}</h3>
+        ${modeSwitcher}
         <div data-stock-mode-panel='standard' ${initialMode === 'serial' ? 'hidden' : ''}>
-          ${S.fn.productBarcodeFieldHtml(initialBarcode, true, 'form-field full')}
+          ${barcodeBlock}
           <div class='form-field editor-opening-stock'><label class='input-label' for='quick-product-opening'>Tồn kho ban đầu</label><input class='input' id='quick-product-opening' name='openingQuantity' type='number' min='0' step='0.001' inputmode='decimal' value='${S.fn.esc(opts.openingQuantity ?? '')}' placeholder='0'/></div>
         </div>
-        <div data-stock-mode-panel='serial' ${initialMode === 'serial' ? '' : 'hidden'}>
-          ${S.fn.serialCapturePanelHtml(opts.sku || '')}
-        </div>
+        ${caps.supportsSerialWarranty ? `<div data-stock-mode-panel='serial' ${initialMode === 'serial' ? '' : 'hidden'}>${S.fn.serialCapturePanelHtml(opts.sku || '')}</div>` : ''}
       </section>
       <details class='product-editor-section editor-identity-details' ${tpl ? 'open' : ''}><summary>Mã SKU, danh mục, giá vốn &amp; quy đổi</summary>${S.fn.productIdentityFields(tpl ? { ...tpl, sku: '' } : null, '', false, opts.sku || '', true, false)}${S.fn.productTrackingFields(tpl, true)}${S.fn.productPackFields(tpl)}</details>
       <div class='auth-message error' data-quick-product-error role='alert' hidden></div>
     </form>`;
-    S.fn.showModal('Thêm hàng hóa', '', body, `<button class='btn btn-secondary' type='submit' form='entity-form' data-add-another='true'>Lưu &amp; thêm tiếp</button><button class='btn btn-secondary' type='submit' form='entity-form' data-print-after='true'>Lưu &amp; in tem</button><button class='btn btn-primary' type='submit' form='entity-form'>Lưu hàng hóa</button>`, true, { productEditor: true });
+    const printBtn = caps.supportsBarcodePrimary ? `<button class='btn btn-secondary' type='submit' form='entity-form' data-print-after='true'>Lưu &amp; in tem</button>` : '';
+    S.fn.showModal(`Thêm ${caps.itemNoun}`, '', body, `<button class='btn btn-secondary' type='submit' form='entity-form' data-add-another='true'>Lưu &amp; thêm tiếp</button>${printBtn}<button class='btn btn-primary' type='submit' form='entity-form'>Lưu ${S.fn.esc(caps.itemNoun)}</button>`, true, { productEditor: true });
     const form = S.dom.modal.querySelector('[data-form="quick-product"]');
     S.fn.loadProductEditorCategories(form);
     S.fn.renderFormSerialChips(form);
@@ -1356,21 +1376,24 @@
   S.fn.openAddProductUnits = function openAddProductUnits(productId) {
     const product = S.fn.productById(productId) || S.state.inventoryProducts.find(item => item.id === productId);
     if (!product) return;
+    const caps = S.fn.modelCaps ? S.fn.modelCaps() : { supportsSerialWarranty: true, supportsBarcodePrimary: true };
+    const allowSerial = caps.supportsSerialWarranty || product.serialTracked;
     const defaultTab = product.serialTracked ? 'serial' : 'quantity';
     const warehouse = S.state.warehouses.find(w => w.id === S.state.selectedWarehouseId) || S.state.warehouses[0];
     const idempotencyKey = S.fn.newIdempotencyKey();
+    const modeSwitcher = allowSerial
+      ? `<div class='segmented-mode' role='group' aria-label='Cách thêm hàng vào kho'>
+        <button type='button' class='segmented-btn ${defaultTab === 'serial' ? 'active' : ''}' data-action='switch-add-units-mode' data-mode='serial' aria-pressed='${defaultTab === 'serial'}'>Quét / thêm từng mã riêng</button>
+        ${!product.serialTracked ? `<button type='button' class='segmented-btn ${defaultTab === 'quantity' ? 'active' : ''}' data-action='switch-add-units-mode' data-mode='quantity' aria-pressed='${defaultTab === 'quantity'}'>Nhập thêm số lượng</button>` : ''}
+      </div>`
+      : '';
     const body = `<form id='entity-form' class='product-editor-form' data-form='add-product-units' data-id='${S.fn.esc(product.id)}' data-mode='${defaultTab}' data-serial-codes='[]' data-idempotency-key='${S.fn.esc(idempotencyKey)}'>
       <div class='add-units-summary'>
         <strong>${S.fn.esc(product.name)}</strong>
         <span>SKU: ${S.fn.esc(product.sku)} · Tồn hiện tại: <strong>${S.fn.number(product.stock)} ${S.fn.esc(product.unit)}</strong> · Giá bán: ${S.fn.money(product.price)}${warehouse ? ` · Kho: ${S.fn.esc(warehouse.name)}` : ''}</span>
       </div>
-      <div class='segmented-mode' role='group' aria-label='Cách thêm hàng vào kho'>
-        <button type='button' class='segmented-btn ${defaultTab === 'serial' ? 'active' : ''}' data-action='switch-add-units-mode' data-mode='serial' aria-pressed='${defaultTab === 'serial'}'>Quét / thêm từng mã riêng</button>
-        ${!product.serialTracked ? `<button type='button' class='segmented-btn ${defaultTab === 'quantity' ? 'active' : ''}' data-action='switch-add-units-mode' data-mode='quantity' aria-pressed='${defaultTab === 'quantity'}'>Nhập thêm số lượng</button>` : ''}
-      </div>
-      <div data-add-units-panel='serial' ${defaultTab === 'serial' ? '' : 'hidden'}>
-        ${S.fn.serialCapturePanelHtml(product.sku.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 12))}
-      </div>
+      ${modeSwitcher}
+      ${allowSerial ? `<div data-add-units-panel='serial' ${defaultTab === 'serial' ? '' : 'hidden'}>${S.fn.serialCapturePanelHtml(product.sku.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 12))}</div>` : ''}
       ${!product.serialTracked ? `<div data-add-units-panel='quantity' ${defaultTab === 'quantity' ? '' : 'hidden'}>
         <div class='form-grid'>
           <div class='form-field'><label class='input-label' for='add-units-qty'>Số lượng thêm (${S.fn.esc(product.unit)}) *</label><input class='input' id='add-units-qty' name='addQty' type='number' min='0.001' step='0.001' inputmode='decimal' placeholder='Ví dụ: 10'/></div>
@@ -1380,8 +1403,9 @@
       </div>` : ''}
       <div class='auth-message error' data-add-units-error role='alert' hidden></div>
     </form>`;
-    const footer = `<button class='btn btn-secondary' type='button' data-action='close-modal'>Đóng</button><button class='btn btn-secondary' type='submit' form='entity-form' data-print-after='true'>Lưu &amp; in tem</button><button class='btn btn-primary' type='submit' form='entity-form'>Lưu vào kho</button>`;
-    S.fn.showModal('Thêm tồn / Quét mã', '', body, footer, true);
+    const printBtn = (caps.supportsBarcodePrimary || product.barcode) ? `<button class='btn btn-secondary' type='submit' form='entity-form' data-print-after='true'>Lưu &amp; in tem</button>` : '';
+    const footer = `<button class='btn btn-secondary' type='button' data-action='close-modal'>Đóng</button>${printBtn}<button class='btn btn-primary' type='submit' form='entity-form'>Lưu vào kho</button>`;
+    S.fn.showModal(allowSerial ? 'Thêm tồn / Quét mã' : 'Thêm tồn kho', '', body, footer, true);
     const form = S.dom.modal.querySelector('[data-form="add-product-units"]');
     S.fn.renderFormSerialChips(form);
     if (defaultTab === 'serial') form.querySelector('#serial-rapid-input')?.focus();
@@ -1602,39 +1626,44 @@
     const suggestedSku = scanned
       ? (scanned.sku || (barcode && /^[A-Za-z0-9._-]+$/.test(barcode) ? barcode : `MH-${Date.now().toString(36).toUpperCase()}`))
       : '';
+    const caps = S.fn.modelCaps ? S.fn.modelCaps() : { supportsVariants: true, supportsSerialWarranty: true, supportsBarcodePrimary: true, itemNoun: 'sản phẩm', itemPlaceholder: 'Ví dụ: Áo thun Cotton Basic' };
     const grouped = Boolean(p?.variantGroupId);
     const displayedName = grouped
       ? `<div class='form-field'><label class='input-label' for='product-name'>Tên biến thể <span class='editor-required' aria-hidden='true'>*</span></label><input class='input' id='product-name' name='name' value='${S.fn.esc(p.name)}' required maxlength='240' readonly/><small>Tên được ghép từ nhóm “${S.fn.esc(p.variantGroupName)}” và thuộc tính bên dưới.</small></div>`
-      : `<div class='form-field'><label class='input-label' for='product-name'>Tên sản phẩm <span class='editor-required' aria-hidden='true'>*</span></label><input class='input' id='product-name' name='name' value='${S.fn.esc(p?.name || '')}' placeholder='Ví dụ: Áo thun Cotton Basic' required maxlength='240'/></div>`;
+      : `<div class='form-field'><label class='input-label' for='product-name'>Tên ${S.fn.esc(caps.itemNoun)} <span class='editor-required' aria-hidden='true'>*</span></label><input class='input' id='product-name' name='name' value='${S.fn.esc(p?.name || '')}' placeholder='${S.fn.esc(caps.itemPlaceholder)}' required maxlength='240'/></div>`;
     const variantAttributes = grouped
       ? `<div class='form-field full'><label class='input-label' for='product-variant-attributes'>Thuộc tính biến thể *</label><input class='input' id='product-variant-attributes' name='variantAttributesText' value='${S.fn.esc(Object.entries(p.variantAttributes || {}).map(function (entry) { return `${entry[0]}=${entry[1]}`; }).join('; '))}' placeholder='Màu=Đỏ; Kích cỡ=M' required/><small>Giữ nguyên tên thuộc tính của nhóm; bạn có thể sửa giá trị. Thuộc tính không làm thay đổi tồn kho.</small></div>` : '';
     const scanPhoto = scanned && scanned.photo ? `<img class='scan-photo-preview product-scan-reference' src='${S.fn.esc(scanned.photo)}' alt='Ảnh vừa chụp để đối chiếu khi nhập sản phẩm'/>` : '';
     const scanNote = scanned
       ? `<div class='notice-item product-scan-note' role='status'><span>${scanned.barcode ? S.fn.icon('check', 18) : 'i'}</span><span><strong>${scanned.barcode ? 'Mã chưa có trong danh mục' : 'Nhập mặt hàng mới'}</strong></span></div>`
       : '';
+    const showBarcode = caps.supportsBarcodePrimary || Boolean(barcode) || Boolean(p?.extraBarcodes?.length);
+    const extraBarcodeField = showBarcode
+      ? `<div class='form-field full' style='margin-top:8px'><label class='input-label' for='product-extra-barcodes'>Mã vạch phụ</label><input class='input' id='product-extra-barcodes' name='extraBarcodes' value='${S.fn.esc((p?.extraBarcodes || []).join(', '))}' placeholder='Cách nhau bằng dấu phẩy'/></div>`
+      : '';
     const form = `<form id='entity-form' class='product-editor-form' data-form='product' data-from-scan='${scanned ? 'true' : 'false'}' data-id='${S.fn.esc(p?.id || '')}' data-version='${S.fn.esc(p?.version || '')}'>
       <section class='product-editor-section' aria-labelledby='product-identity-heading'><h3 id='product-identity-heading'>Thông tin cơ bản</h3>
         <div class='product-editor-photo-name'>${S.fn.productPhotoField(p)}${displayedName}</div>${scanPhoto}${scanNote}
-        ${variantAttributes}${S.fn.productIdentityFields(p, barcode, grouped, suggestedSku, false)}
-        <div class='form-field full' style='margin-top:8px'><label class='input-label' for='product-extra-barcodes'>Mã vạch phụ</label><input class='input' id='product-extra-barcodes' name='extraBarcodes' value='${S.fn.esc((p?.extraBarcodes || []).join(', '))}' placeholder='Cách nhau bằng dấu phẩy'/></div>
+        ${variantAttributes}${S.fn.productIdentityFields(p, barcode, grouped, suggestedSku, false, showBarcode)}
+        ${extraBarcodeField}
       </section>
       <section class='product-editor-section' aria-labelledby='product-prices-heading'><h3 id='product-prices-heading'>Giá và đơn vị tính</h3>${S.fn.productSaleFields(p, grouped, true)}</section>
       <section class='product-editor-section' aria-labelledby='product-stock-heading'><h3 id='product-stock-heading'>Quản lý kho</h3>${S.fn.productTrackingFields(p)}</section>
       ${S.state.productPackDefaultsSupported ? `<section class='product-editor-section' aria-labelledby='product-pack-heading'><h3 id='product-pack-heading'>Quy đổi đơn vị nhập</h3>${S.fn.productPackFields(p)}</section>` : ''}
       <div class='auth-message error' data-product-editor-error role='alert' hidden></div>
     </form>`;
-    const footer = `<button class='btn btn-secondary' type='button' data-action='close-modal'>Hủy</button><button class='btn btn-primary' type='submit' form='entity-form'>${p ? 'Lưu thay đổi' : 'Thêm sản phẩm'}</button>`;
+    const footer = `<button class='btn btn-secondary' type='button' data-action='close-modal'>Hủy</button><button class='btn btn-primary' type='submit' form='entity-form'>${p ? 'Lưu thay đổi' : `Thêm ${S.fn.esc(caps.itemNoun)}`}</button>`;
     const actions = p ? [
-      S.fn.hasPerm('editProducts') ? ['add-product-units', '＋ Thêm tồn / Quét mã'] : null,
+      S.fn.hasPerm('editProducts') ? ['add-product-units', (caps.supportsSerialWarranty || p.serialTracked) ? '＋ Thêm tồn / Quét mã' : '＋ Thêm tồn kho'] : null,
       p.serialTracked ? ['view-product-serials', 'Danh sách mã riêng'] : null,
-      ['print-barcode-single', 'In tem mã vạch'],
+      showBarcode ? ['print-barcode-single', 'In tem mã vạch'] : null,
       p.inventoryTracked && !p.serialTracked && S.fn.hasPerm('manageInventory') ? ['adjust-stock', 'Kiểm kê tồn kho'] : null,
       (S.fn.hasPerm('viewCostPrice') || S.fn.hasPerm('editProducts') || S.fn.hasPerm('viewReports')) ? ['product-price-history', 'Lịch sử giá'] : null,
-      grouped && S.fn.hasPerm('editProducts') ? ['add-product-to-existing-variant-group', 'Thêm SKU vào nhóm'] : null,
-      S.fn.hasPerm('editProducts') ? ['archive-product', 'Lưu trữ sản phẩm'] : null,
+      grouped && caps.supportsVariants && S.fn.hasPerm('editProducts') ? ['add-product-to-existing-variant-group', 'Thêm SKU vào nhóm'] : null,
+      S.fn.hasPerm('editProducts') ? ['archive-product', 'Lưu trữ'] : null,
     ].filter(Boolean) : [];
-    const headerActions = actions.length ? `<details class='product-editor-more' data-product-editor-more><summary class='btn btn-secondary' aria-label='Thao tác sản phẩm' title='Thao tác sản phẩm'>${S.fn.icon('more', 21)}</summary><div class='product-editor-more-panel'>${actions.map(([action, label]) => `<button type='button' data-action='${action}' data-id='${S.fn.esc(p.id)}' ${action === 'archive-product' ? "class='editor-danger'" : ''}>${label}</button>`).join('')}</div></details>` : '';
-    S.fn.showModal(p ? 'Cập nhật sản phẩm' : 'Thêm sản phẩm mới', '', form, footer, true, { productEditor: true, headerActions });
+    const headerActions = actions.length ? `<details class='product-editor-more' data-product-editor-more><summary class='btn btn-secondary' aria-label='Thao tác' title='Thao tác'>${S.fn.icon('more', 21)}</summary><div class='product-editor-more-panel'>${actions.map(([action, label]) => `<button type='button' data-action='${action}' data-id='${S.fn.esc(p.id)}' ${action === 'archive-product' ? "class='editor-danger'" : ''}>${label}</button>`).join('')}</div></details>` : '';
+    S.fn.showModal(p ? `Cập nhật ${caps.itemNoun}` : `Thêm ${caps.itemNoun} mới`, '', form, footer, true, { productEditor: true, headerActions });
     S.fn.loadProductEditorCategories(S.dom.modal.querySelector('[data-form="product"]'));
   }
 
@@ -2509,13 +2538,14 @@
     const data = state.data;
     if (!data || !data.product) return `<div class='empty-state'><strong>Không tìm thấy dữ liệu sản phẩm.</strong></div>`;
     const p = data.product;
+    const caps = S.fn.modelCaps ? S.fn.modelCaps() : { supportsSerialWarranty: true };
     const activeTab = state.tab || 'info';
     const tabs = [
       ['info', 'Thông tin & Giá'],
       ['stock-card', 'Thẻ kho'],
       ['warehouses', 'Tồn theo kho'],
-      ['serials', 'Serial & Bảo hành'],
-    ];
+      (caps.supportsSerialWarranty || p.serialTracked || Number(p.warrantyMonths) > 0) ? ['serials', 'Serial & Bảo hành'] : null,
+    ].filter(Boolean);
     const tabBar = `<div class='detail-tabs' role='tablist' aria-label='Chi tiết sản phẩm'>${tabs.map(function (t) {
       return `<button type='button' role='tab' class='${activeTab === t[0] ? 'active' : ''}' data-action='product-detail-tab' data-tab='${t[0]}' aria-selected='${activeTab === t[0]}'>${t[1]}</button>`;
     }).join('')}</div>`;

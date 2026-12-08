@@ -1137,24 +1137,190 @@ kbd {
 .cmdk-item small { color: var(--text-muted); }
 
 /* Standalone /goi-slink and /yeu-cau-du-lieu clean Light Mode styles */
-.sub-page, .privacy-page {
-  max-width: 980px; margin: 28px auto; padding: 0 16px 48px;
+.sub-commercial-body {
+  background: #F1F5F9;
+  color: #0F172A;
+  margin: 0;
+  font-family: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
 }
+.sub-topbar {
+  background: #0B3A2C;
+  color: #FFFFFF;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+.sub-topbar-inner {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.sub-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #FFFFFF;
+  text-decoration: none;
+}
+.sub-brand-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: #0F6B4E;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  font-size: 16px;
+}
+.sub-brand-copy { display: grid; line-height: 1.2; }
+.sub-brand-copy strong { font-size: 15px; font-weight: 700; }
+.sub-brand-copy span { font-size: 12px; color: #A7F3D0; }
+.sub-topbar-nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.btn-ghost-light {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #FFFFFF;
+}
+.btn-ghost-light:hover { background: rgba(255, 255, 255, 0.12); }
+.btn-white {
+  background: #FFFFFF;
+  color: #0B3A2C;
+  border: 1px solid #FFFFFF;
+  font-weight: 700;
+}
+.btn-white:hover { background: #ECFDF5; }
+
+.sub-page, .privacy-page {
+  max-width: 1040px; margin: 24px auto; padding: 0 16px 48px; box-sizing: border-box;
+}
+.sub-hero-banner {
+  background: linear-gradient(135deg, #0B3A2C 0%, #0E4B38 100%);
+  color: #FFFFFF;
+  border-radius: 16px;
+  padding: 24px 26px;
+  margin-bottom: 18px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: center;
+  box-shadow: 0 12px 30px rgba(11, 58, 44, 0.16);
+}
+.sub-eyebrow {
+  display: inline-block;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #A7F3D0;
+  margin-bottom: 6px;
+}
+.sub-hero-copy h1 { margin: 0 0 8px; font-size: clamp(22px, 3vw, 28px); line-height: 1.25; }
+.sub-hero-copy p { margin: 0; font-size: 14px; color: #E2E8F0; line-height: 1.6; }
+.sub-benefits-list {
+  margin: 0;
+  padding: 14px 16px 14px 32px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  display: grid;
+  gap: 7px;
+  font-size: 13.5px;
+  color: #F8FAFC;
+}
+.sub-main { display: grid; gap: 16px; }
+.sub-notice {
+  margin: 0;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: #ECFDF5;
+  border: 1px solid #A7F3D0;
+  color: #065F46;
+  font-size: 14px;
+  font-weight: 500;
+}
+.sub-notice[hidden] { display: none; }
 .sub-header, .privacy-header {
   display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
   background: var(--bg-surface); border: 1px solid var(--border); border-radius: 16px;
   padding: 20px 22px; margin-bottom: 18px; box-shadow: var(--shadow-sm);
 }
 .sub-header h1, .privacy-header h1 { margin: 0 0 4px; font-size: 22px; }
-.sub-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 16px 0; }
-.plan-card, .sub-card, .privacy-card {
-  background: var(--bg-surface); border: 1px solid var(--border); border-radius: 14px;
-  padding: 18px; box-shadow: var(--shadow-sm);
+.sub-card-head h2 { margin: 0; font-size: 18px; color: #0F172A; }
+.sub-plans-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
 }
-.plan-card.is-selected { border-color: #1d1d1f; box-shadow: 0 6px 20px rgba(29,29,31,0.12); }
-.plan-price { font-size: 24px; font-weight: 700; margin: 8px 0 4px; }
-.vietqr-box { display: grid; gap: 10px; padding: 14px; border-radius: 12px; background: #fff; border: 1px solid var(--border); margin-top: 12px; }
-.vietqr-img { max-width: 220px; width: 100%; border-radius: 10px; border: 1px solid var(--border); }
+.promo-bar {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+.promo-field { min-width: 190px; }
+.sub-action-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.sub-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; margin: 16px 0 4px; }
+.plan-card, .sub-card, .privacy-card {
+  background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 14px;
+  padding: 20px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04); min-width: 0;
+}
+.plan-card {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+}
+.plan-card:hover { border-color: #0F6B4E; box-shadow: 0 8px 20px rgba(15, 107, 78, 0.10); }
+.plan-card.is-featured, .plan-card.is-selected {
+  border-color: #0F6B4E;
+  background: linear-gradient(180deg, #F0FDF4 0%, #FFFFFF 45%);
+  box-shadow: 0 8px 22px rgba(15, 107, 78, 0.12);
+}
+.plan-badge {
+  display: inline-block;
+  width: fit-content;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #0F6B4E;
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 700;
+}
+.plan-title { font-size: 16px; color: #0F172A; }
+.plan-price { font-size: 24px; font-weight: 800; color: #0F6B4E; margin: 4px 0 0; }
+.plan-per-month { font-size: 12.5px; color: #64748B; margin-bottom: 8px; }
+.plan-cta-stack { display: grid; gap: 8px; margin-top: auto; padding-top: 6px; }
+.plan-cta-stack .btn { width: 100%; justify-content: center; }
+.vietqr-box { display: grid; gap: 10px; padding: 16px; border-radius: 12px; background: #F8FAFC; border: 1px solid #E2E8F0; margin-top: 12px; }
+.vietqr-img { max-width: 220px; width: 100%; border-radius: 10px; border: 1px solid #E2E8F0; background: #FFFFFF; }
+.sub-plan-summary { font-size: 14.5px; font-weight: 600; color: #0F172A; margin: 8px 0 12px; }
+.sub-tx-list, .sub-vietqr-history { display: grid; gap: 8px; margin-top: 12px; }
+.sub-footer {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid #CBD5E1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 13px;
+  color: #475569;
+}
+.sub-footer-links { display: flex; flex-wrap: wrap; gap: 14px; }
+.sub-footer-links a { color: #0F6B4E; font-weight: 600; text-decoration: none; }
+.sub-footer-links a:hover { text-decoration: underline; }
+@media (max-width: 780px) {
+  .sub-hero-banner { grid-template-columns: 1fr; padding: 18px; }
+  .promo-bar, .promo-field { width: 100%; }
+}
 
 /* Configuration forms must shrink within the viewport instead of widening the shell. */
 .ops-shell, .main-col, .workspace-section, .list-area, .row, .config-card, .cp-form, .cp-form .field, .config-card .field { min-width: 0; max-width: 100%; box-sizing: border-box; }

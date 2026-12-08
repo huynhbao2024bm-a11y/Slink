@@ -547,16 +547,27 @@
         `<section class='settings-panel settings-group' data-label='Tài khoản'>${S.fn.renderAccountSummary()}${S.fn.renderChangePasswordForm()}${S.fn.renderAccountSecurity()}${S.fn.renderDeviceSettings()}</section>`;
     }
 
+    const caps = S.fn.modelCaps ? S.fn.modelCaps() : { supportsVariants: true, supportsBarcodePrimary: true, supportsLoyalty: true, supportsGiftCards: true };
     const storeInfoBlock = `<section class='panel settings-panel settings-card'><div class='settings-card-head'><h2>Thông tin cửa hàng</h2></div><form id='entity-form' data-form='settings' data-version='${S.state.store.settings.version || 1}'><div class='form-grid'><div class='form-field'><label class='input-label' for='setting-store-name'>Tên cửa hàng *</label><input class='input' id='setting-store-name' name='storeName' value='${S.fn.esc(S.state.store.settings.storeName)}' required minlength='2' maxlength='160' ${disabled}/></div><div class='form-field'><label class='input-label' for='setting-phone'>Số điện thoại</label><input class='input' id='setting-phone' name='phone' value='${S.fn.esc(S.state.store.settings.phone)}' inputmode='tel' maxlength='40' placeholder='0912345678' ${disabled}/></div><div class='form-field full'><label class='input-label' for='setting-address'>Địa chỉ</label><input class='input' id='setting-address' name='address' value='${S.fn.esc(S.state.store.settings.address)}' maxlength='300' ${disabled}/></div><div class='form-field'><label class='input-label' for='setting-scale'>Quy mô</label><select class='input' id='setting-scale' name='businessScale' ${disabled}><option value='' ${!S.state.store.settings.businessScale ? 'selected' : ''}>Chưa khai báo</option><option value='solo' ${S.state.store.settings.businessScale === 'solo' ? 'selected' : ''}>Cá nhân (1 người)</option><option value='small_2_5' ${S.state.store.settings.businessScale === 'small_2_5' ? 'selected' : ''}>Nhỏ (2 – 5)</option><option value='medium_6_20' ${S.state.store.settings.businessScale === 'medium_6_20' ? 'selected' : ''}>Vừa (6 – 20)</option><option value='chain_20_plus' ${S.state.store.settings.businessScale === 'chain_20_plus' ? 'selected' : ''}>Chuỗi (20+)</option></select></div><div class='form-field'><label class='input-label' for='setting-tax-code'>Mã số thuế</label><input class='input' id='setting-tax-code' name='taxCode' value='${S.fn.esc(S.state.store.settings.taxCode || '')}' maxlength='32' placeholder='0101234567' ${disabled}/></div></div>${canEdit ? `<div class='modal-footer settings-form-footer'><button class='btn btn-primary' type='submit'>Lưu thay đổi</button></div>` : ''}</form></section>`;
 
+    const subPlan = S.state.store.plan === 'pro' ? 'Gói Pro' : S.state.store.plan === 'trial' ? 'Dùng thử Pro' : S.state.store.plan === 'grace' ? 'Đang gia hạn' : 'Miễn phí';
+    const subDays = Number(S.state.store.planDaysLeft);
+    const subMeta = Number.isFinite(subDays) && subDays > 0 ? `Còn ${S.fn.number(subDays)} ngày hiệu lực` : 'Nâng cấp để mở khóa đầy đủ tiện ích quản trị';
     const subscriptionBlock = S.state.store.role === 'owner' && S.state.store.id
-      ? `<section class='panel settings-panel settings-card'><div class='settings-card-head'><h2>Gói dịch vụ</h2></div><div class='settings-actions'><a class='btn btn-secondary' href='/goi-slink?store=${encodeURIComponent(S.state.store.id)}'>Quản lý Gói Slink</a><button type='button' class='btn btn-secondary' data-action='store-referral-link'>Link giới thiệu</button></div></section>` : '';
+      ? `<section class='panel settings-panel settings-card settings-plan-card'><div class='settings-card-head'><div><h2>Gói dịch vụ Slink</h2><small class='muted'>${S.fn.esc(subMeta)}</small></div><span class='badge ${S.state.store.plan === 'pro' ? 'badge-success' : 'badge-neutral'}'>${S.fn.esc(subPlan)}</span></div><div class='settings-actions'><a class='btn btn-primary' href='/goi-slink?store=${encodeURIComponent(S.state.store.id)}'>Quản lý gói &amp; Gia hạn</a><button type='button' class='btn btn-secondary' data-action='store-referral-link'>Link giới thiệu</button></div></section>` : '';
 
     const marginChecked = S.state.store.settings.protectCostMargin !== false ? 'checked' : '';
     const dupBarcodeChecked = S.state.store.settings.allowDuplicateBarcodes === true ? 'checked' : '';
     const autoBarcodeChecked = S.state.store.settings.autoGenerateBarcode === true ? 'checked' : '';
-    const showBarcodeRules = !['hotel'].includes(wf.model);
-    const receiptAndOpsBlock = `<section class='panel settings-panel settings-card'><div class='settings-card-head'><h2>Hóa đơn &amp; Kiểm soát bán</h2></div><form data-form='settings' data-has-ops-toggles='true' data-version='${S.state.store.settings.version || 1}'><div class='form-field'><label class='input-label' for='setting-footer'>Lời chào cuối hóa đơn</label><input class='input' id='setting-footer' name='receiptFooter' value='${S.fn.esc(S.state.store.settings.receiptFooter)}' maxlength='240' placeholder='Cảm ơn quý khách' ${disabled}/></div>${showBarcodeRules ? `<div class='settings-toggle-list' style='margin-top:12px'><label class='settings-toggle-row'><span class='settings-toggle-copy'><strong>Chặn bán dưới giá vốn</strong></span><span class='ui-switch'><input type='checkbox' name='protectCostMargin' ${marginChecked} ${disabled}/><span class='ui-switch-track' aria-hidden='true'></span></span></label><label class='settings-toggle-row'><span class='settings-toggle-copy'><strong>Tự động sinh mã vạch EAN-13</strong></span><span class='ui-switch'><input type='checkbox' name='autoGenerateBarcode' ${autoBarcodeChecked} ${disabled}/><span class='ui-switch-track' aria-hidden='true'></span></span></label><label class='settings-toggle-row'><span class='settings-toggle-copy'><strong>Dùng chung mã vạch giữa biến thể</strong></span><span class='ui-switch'><input type='checkbox' name='allowDuplicateBarcodes' ${dupBarcodeChecked} ${disabled}/><span class='ui-switch-track' aria-hidden='true'></span></span></label></div>` : ''}${canEdit ? `<div class='modal-footer settings-form-footer'><button class='btn btn-primary' type='submit'>Lưu thiết lập</button></div>` : ''}</form></section>`;
+    const showMarginGuard = wf.model !== 'hotel';
+    const showAutoBarcode = caps.supportsBarcodePrimary;
+    const showDupBarcode = caps.supportsVariants;
+    const opsToggleRows = [
+      showMarginGuard ? `<label class='settings-toggle-row'><span class='settings-toggle-copy'><strong>Chặn bán dưới giá vốn</strong></span><span class='ui-switch'><input type='checkbox' name='protectCostMargin' ${marginChecked} ${disabled}/><span class='ui-switch-track' aria-hidden='true'></span></span></label>` : '',
+      showAutoBarcode ? `<label class='settings-toggle-row'><span class='settings-toggle-copy'><strong>Tự động sinh mã vạch EAN-13</strong></span><span class='ui-switch'><input type='checkbox' name='autoGenerateBarcode' ${autoBarcodeChecked} ${disabled}/><span class='ui-switch-track' aria-hidden='true'></span></span></label>` : '',
+      showDupBarcode ? `<label class='settings-toggle-row'><span class='settings-toggle-copy'><strong>Dùng chung mã vạch giữa biến thể</strong></span><span class='ui-switch'><input type='checkbox' name='allowDuplicateBarcodes' ${dupBarcodeChecked} ${disabled}/><span class='ui-switch-track' aria-hidden='true'></span></span></label>` : '',
+    ].filter(Boolean).join('');
+    const receiptAndOpsBlock = `<section class='panel settings-panel settings-card'><div class='settings-card-head'><h2>Hóa đơn &amp; Kiểm soát bán</h2></div><form data-form='settings' data-has-ops-toggles='true' data-version='${S.state.store.settings.version || 1}'><div class='form-field'><label class='input-label' for='setting-footer'>Lời chào cuối hóa đơn</label><input class='input' id='setting-footer' name='receiptFooter' value='${S.fn.esc(S.state.store.settings.receiptFooter)}' maxlength='240' placeholder='Cảm ơn quý khách' ${disabled}/></div>${opsToggleRows ? `<div class='settings-toggle-list' style='margin-top:12px'>${opsToggleRows}</div>` : ''}${canEdit ? `<div class='modal-footer settings-form-footer'><button class='btn btn-primary' type='submit'>Lưu thiết lập</button></div>` : ''}</form></section>`;
 
     const ext = S.state.extendedSettingsState || {};
     const printerLabel = { escpos_80mm: 'Nhiệt 80mm ESC/POS', escpos_58mm: 'Nhiệt 58mm ESC/POS', browser_print: 'In trình duyệt / A4' };
@@ -582,7 +593,7 @@
       `<section class='settings-panel settings-group' data-label='Cửa hàng'>${storeInfoBlock}${S.fn.renderWorkflowModelCard()}${subscriptionBlock}</section>` +
       `<section class='settings-panel settings-group' data-label='Vận hành & In'>${S.fn.renderModelTogglesSection(canEdit)}${S.fn.renderPosPrefsSettings()}${receiptAndOpsBlock}${printerBlock}${hardwareProfilesBlock}</section>` +
       `<section class='settings-panel settings-group' data-label='Nhân sự'>${S.fn.renderStaffSummaryTab()}</section>` +
-      `<section class='settings-panel settings-group' data-label='Thanh toán'>${integrationsBlock}${canEdit ? S.fn.renderEinvoiceSettingsSection(canEdit) : ''}${loyaltyBlock}${giftCardsBlock}${financeControlBlock}</section>` +
+      `<section class='settings-panel settings-group' data-label='Thanh toán'>${subscriptionBlock}${integrationsBlock}${canEdit ? S.fn.renderEinvoiceSettingsSection(canEdit) : ''}${caps.supportsLoyalty ? loyaltyBlock : ''}${caps.supportsGiftCards ? giftCardsBlock : ''}${financeControlBlock}</section>` +
       `<section class='settings-panel settings-group' data-label='Tài khoản'>${S.fn.renderAccountSummary()}${S.fn.renderChangePasswordForm()}${S.fn.renderAccountSecurity()}${S.fn.renderSupportTicketsSection()}${S.fn.renderDeviceSettings()}</section>`;
   }
 
@@ -656,18 +667,47 @@
 
   S.fn.renderAccountSummary = function renderAccountSummary() {
     const user = S.state.authSession.user;
-    return `<section class='panel settings-panel'><h2>Tài khoản</h2><dl class='settings-identity'><div><dt>Tên</dt><dd>${S.fn.esc(user.displayName)}</dd></div><div><dt>Email</dt><dd>${S.fn.esc(user.email)}</dd></div><div><dt>Vai trò</dt><dd>${S.fn.renderRolePill ? S.fn.renderRolePill(S.state.store.role) : S.fn.esc(S.fn.staffRoleName(S.state.store.role))}</dd></div></dl><div class='settings-actions'>${user.platformAdmin ? `<a class='btn btn-secondary' href='/quan-tri-noi-bo'>Quản trị Slink</a>` : ''}${S.state.authSession.stores.length > 1 ? `<button class='btn btn-secondary' type='button' data-action='store-picker'>Đổi cửa hàng</button>` : ''}<button class='btn btn-secondary' type='button' data-action='account-logout'>Đăng xuất</button></div></section>`;
+    const initials = S.fn.initials ? S.fn.initials(user.displayName || user.email || 'U') : 'SL';
+    const rolePill = S.fn.renderRolePill ? S.fn.renderRolePill(S.state.store.role) : `<span class='badge badge-neutral'>${S.fn.esc(S.fn.staffRoleName(S.state.store.role))}</span>`;
+    return `<section class='panel settings-panel settings-card account-hero-card'>
+      <div class='account-hero-main'>
+        <span class='account-hero-avatar' aria-hidden='true'>${S.fn.esc(initials)}</span>
+        <div class='account-hero-copy'>
+          <div class='account-hero-title'><strong>${S.fn.esc(user.displayName)}</strong>${rolePill}</div>
+          <span class='muted'>${S.fn.esc(user.email)}</span>
+        </div>
+      </div>
+      <div class='settings-actions'>
+        ${user.platformAdmin ? `<a class='btn btn-secondary' href='/quan-tri-noi-bo'>Quản trị Slink</a>` : ''}
+        ${S.state.authSession.stores.length > 1 ? `<button class='btn btn-secondary' type='button' data-action='store-picker'>Đổi cửa hàng</button>` : ''}
+        ${S.state.store.id ? `<button class='btn btn-secondary' type='button' data-action='replay-guided-tour'>Xem lại hướng dẫn</button>` : ''}
+        <button class='btn btn-secondary' type='button' data-action='account-logout'>Đăng xuất</button>
+      </div>
+    </section>`;
   }
 
 
   S.fn.renderDeviceSettings = function renderDeviceSettings() {
-    const startOptions = S.fn.taskFocusOptions();
-    const focus = S.state.store.id && startOptions.length ? `<section class='panel settings-panel'><h2>Màn hình mở đầu</h2><form data-form='task-focus'><div class='task-focus-choices'>${S.fn.renderTaskFocusChoices(S.state.taskFocusRoute)}</div><button class='btn btn-primary' type='submit'>Lưu</button></form><button class='link-button' type='button' data-action='replay-guided-tour'>Xem lại hướng dẫn</button></section>` : '';
-    const sampleLink = S.state.store.role === 'owner' && S.state.store.id
-      ? `<a class='btn btn-secondary' href='/mau-cai-thien-ai?store=${encodeURIComponent(S.state.store.id)}'>Mẫu cải thiện AI</a>` : '';
-    const data = `<section class='panel settings-panel'><h2>Dữ liệu &amp; sao lưu</h2><div class='settings-actions'>${S.state.store.id ? `<button class='btn btn-secondary' type='button' data-action='offline-records'>Chứng từ trên máy</button>` : ''}${S.fn.canExportData() && S.state.store.id ? `<button class='btn btn-secondary' type='button' data-action='open-export'>Xuất dữ liệu cửa hàng</button>` : ''}<a class='btn btn-secondary' href='/yeu-cau-du-lieu${S.state.store.id ? '?store=' + encodeURIComponent(S.state.store.id) : ''}'>Yêu cầu dữ liệu</a>${sampleLink}<button class='btn btn-secondary' type='button' data-action='open-legal' data-kind='terms'>Điều khoản</button><button class='btn btn-secondary' type='button' data-action='open-legal' data-kind='privacy'>Chính sách bảo mật</button></div></section>`;
-    const updates = window.SlinkAndroid ? `<section class='panel settings-panel' data-app-update-state><h2>Phiên bản ứng dụng</h2><p data-app-version>Slink</p><p data-app-update-message></p><div class='settings-actions'><button class='btn btn-secondary' type='button' data-action='check-app-update'>Kiểm tra cập nhật</button><button class='btn btn-primary' type='button' data-action='install-app-update' hidden>Cài bản mới</button></div></section>` : '';
-    return focus + data + updates;
+    const dataLinks = [
+      S.state.store.id ? `<button class='btn btn-secondary' type='button' data-action='offline-records'>Chứng từ ngoại tuyến</button>` : '',
+      S.fn.canExportData() && S.state.store.id ? `<button class='btn btn-secondary' type='button' data-action='open-export'>Xuất dữ liệu CSV</button>` : '',
+      `<a class='btn btn-secondary' href='/yeu-cau-du-lieu${S.state.store.id ? '?store=' + encodeURIComponent(S.state.store.id) : ''}'>Yêu cầu dữ liệu cá nhân</a>`,
+      S.state.store.role === 'owner' && S.state.store.id ? `<a class='btn btn-secondary' href='/mau-cai-thien-ai?store=${encodeURIComponent(S.state.store.id)}'>Mẫu cải thiện AI</a>` : '',
+    ].filter(Boolean).join('');
+    const legalLinks = [
+      `<button class='legal-pill-link' type='button' data-action='open-legal' data-kind='terms'>Điều khoản sử dụng</button>`,
+      `<button class='legal-pill-link' type='button' data-action='open-legal' data-kind='privacy'>Bảo vệ dữ liệu (Luật 91/2025)</button>`,
+      `<button class='legal-pill-link' type='button' data-action='open-legal' data-kind='payment'>Thanh toán &amp; Hoàn tiền</button>`,
+      `<button class='legal-pill-link' type='button' data-action='open-legal' data-kind='service'>Dịch vụ &amp; SLA</button>`,
+      `<button class='legal-pill-link' type='button' data-action='open-legal' data-kind='dpa'>Thỏa thuận xử lý dữ liệu (DPA)</button>`,
+    ].join('');
+    const data = `<section class='panel settings-panel settings-card'>
+      <div class='settings-card-head'><h2>Dữ liệu &amp; Pháp lý</h2></div>
+      <div class='settings-actions'>${dataLinks}</div>
+      <div class='legal-pill-row'>${legalLinks}</div>
+    </section>`;
+    const updates = window.SlinkAndroid ? `<section class='panel settings-panel settings-card' data-app-update-state><div class='settings-card-head'><h2>Phiên bản ứng dụng</h2></div><p data-app-version>Slink</p><p data-app-update-message></p><div class='settings-actions'><button class='btn btn-secondary' type='button' data-action='check-app-update'>Kiểm tra cập nhật</button><button class='btn btn-primary' type='button' data-action='install-app-update' hidden>Cài bản mới</button></div></section>` : '';
+    return data + updates;
   }
 
 
@@ -712,10 +752,19 @@
     const sessionRows = S.state.accountSecurityState.sessions.map(function (session) {
       return `<div class='security-session-row'><span><strong>${session.current ? 'Thiết bị hiện tại' : 'Phiên đang đăng nhập'}</strong><small>Đăng nhập ${S.fn.humanDate(session.createdAt, true)} · Hết hạn ${S.fn.humanDate(session.expiresAt, true)}</small></span>${session.current ? `<span class='badge badge-success'><i class='badge-dot'></i>Đang dùng</span>` : `<button class='btn btn-secondary' data-action='revoke-session' data-id='${S.fn.esc(session.id)}'>Đăng xuất thiết bị</button>`}</div>`;
     }).join('');
-    const eventRows = S.state.accountSecurityState.events.map(function (item) {
+    const eventRows = S.state.accountSecurityState.events.slice(0, 12).map(function (item) {
       return `<tr><td>${S.fn.humanDate(item.occurredAt, true)}</td><td>${S.fn.esc(S.fn.securityEventLabel(item.type))}</td></tr>`;
     }).join('');
-    return `<section class='panel settings-panel account-security-panel'><div class='panel-header'><h2>Bảo mật tài khoản</h2><button class='link-button' data-action='reload-security'>Tải lại</button></div>${S.state.accountSecurityState.loading ? `<div class='install-hint' role='status' aria-live='polite'>Đang tải phiên đăng nhập…</div>` : ''}${S.state.accountSecurityState.error ? `<div class='auth-message error' role='alert'>${S.fn.esc(S.state.accountSecurityState.error)}</div>` : ''}<div class='security-session-list'>${sessionRows || `<div class='empty-state'><strong>${S.state.accountSecurityState.loading ? 'Đang tải phiên đăng nhập…' : 'Không có phiên đang hoạt động'}</strong></div>`}</div><div class='security-events-heading'><h3>Lịch sử bảo mật</h3></div><div class='table-wrap'><table class='data-table'><thead><tr><th>Thời gian</th><th>Hoạt động</th></tr></thead><tbody>${eventRows || `<tr><td colspan='2'><div class='empty-state'><strong>${S.state.accountSecurityState.loading ? 'Đang tải lịch sử…' : 'Chưa có hoạt động bảo mật'}</strong></div></td></tr>`}</tbody></table></div></section>`;
+    return `<section class='panel settings-panel settings-card account-security-panel'>
+      <div class='settings-card-head'><h2>Bảo mật &amp; Phiên đăng nhập</h2><button class='link-button' data-action='reload-security'>Làm mới</button></div>
+      ${S.state.accountSecurityState.loading ? `<div class='install-hint' role='status' aria-live='polite'>Đang tải phiên đăng nhập…</div>` : ''}
+      ${S.state.accountSecurityState.error ? `<div class='auth-message error' role='alert'>${S.fn.esc(S.state.accountSecurityState.error)}</div>` : ''}
+      <div class='security-session-list'>${sessionRows || `<div class='empty-state'><strong>${S.state.accountSecurityState.loading ? 'Đang tải phiên đăng nhập…' : 'Không có phiên đang hoạt động'}</strong></div>`}</div>
+      <details class='slink-action-drawer' style='margin-top:12px'>
+        <summary>Nhật ký bảo mật gần đây</summary>
+        <div class='table-wrap' style='margin-top:10px'><table class='data-table'><thead><tr><th>Thời gian</th><th>Hoạt động</th></tr></thead><tbody>${eventRows || `<tr><td colspan='2'><div class='empty-state'><strong>${S.state.accountSecurityState.loading ? 'Đang tải lịch sử…' : 'Chưa có hoạt động bảo mật'}</strong></div></td></tr>`}</tbody></table></div>
+      </details>
+    </section>`;
   }
 
   S.fn.auditActionLabel = function auditActionLabel(action) {

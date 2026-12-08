@@ -3,7 +3,7 @@
 
   const esc = value => S.fn.esc(value);
   const icon = (name, size) => S.fn.icon(name, size);
-  let landingIndustry = 'fashion';
+  let landingIndustry = 'cafe';
   let landingStageView = 'pos';
   let quickStoreName = '';
   let platformPublic = null;
@@ -107,84 +107,101 @@
   };
 
   const landingIndustryBlueprints = {
+    cafe: {
+      tab: 'Quán cà phê / Đồ uống',
+      shortTab: 'Quán cà phê',
+      storeSample: 'Tiệm Cà Phê Mộc',
+      headline: 'Gọi món nhanh tại quầy, đẩy thẳng ra quầy pha chế.',
+      description: 'Tối ưu tốc độ phục vụ giờ cao điểm: order tại quầy hoặc mã QR tại bàn, tách đơn mang đi và kiểm soát định lượng nguyên liệu.',
+      points: [
+        'Màn hình pha chế (Bar) cập nhật trạng thái món theo thời gian thực.',
+        'Định lượng công thức nguyên liệu tự động trừ kho khi xuất ly.',
+        'Đóng ca thu ngân rõ tiền mặt, chuyển khoản VietQR và chi phí trong ngày.',
+      ],
+      metrics: [
+        { title: 'Gọi món & QR tại bàn', sub: 'Ghi chú topping, đá/đường rõ ràng', badge: 'Tốc độ cao' },
+        { title: 'Pha chế Bar / KDS', sub: 'Hoàn tất từng món không sót order', badge: 'Đúng món' },
+        { title: 'Định lượng & Hạn dùng', sub: 'Theo dõi lô nguyên liệu, hạn chế hao hụt', badge: 'Kiểm soát tốt' },
+      ],
+    },
+    restaurant: {
+      tab: 'Nhà hàng phục vụ bàn',
+      shortTab: 'Nhà hàng',
+      storeSample: 'Bếp Nhà Phố',
+      headline: 'Quản lý sơ đồ bàn, gửi bếp và thanh toán gọn gàng.',
+      description: 'Theo dõi tình trạng từng khu vực bàn trống/đang phục vụ, đặt bàn trước, tách hoặc gộp bàn linh hoạt khi khách đông.',
+      points: [
+        'Sơ đồ bàn trực quan, gọi thêm món nhiều đợt vào cùng một bill.',
+        'Đẩy phiếu chế biến xuống Bếp ngay khi phục vụ xác nhận món.',
+        'Hỗ trợ giảm giá hóa đơn, thanh toán gộp nhiều hình thức & VietQR.',
+      ],
+      metrics: [
+        { title: 'Sơ đồ khu vực & Bàn', sub: 'Tách, gộp, chuyển bàn chỉ với 1 chạm', badge: 'Phục vụ bàn' },
+        { title: 'Điều phối Bếp (KDS)', sub: 'Rõ thứ tự lên món và món cần ưu tiên', badge: 'Không ùn bếp' },
+        { title: 'Chốt ca minh bạch', sub: 'Khớp doanh thu phục vụ và sổ quỹ cuối ngày', badge: 'Chính xác' },
+      ],
+    },
+    hotel: {
+      tab: 'Khách sạn / Lưu trú',
+      shortTab: 'Khách sạn',
+      storeSample: 'Khách Sạn Bình Minh',
+      headline: 'Sơ đồ phòng 4 trạng thái, tính giá giờ & đêm chuẩn xác.',
+      description: 'Quản lý đặt phòng, nhận/trả phòng, dịch vụ minibar và điều phối dọn buồng đồng bộ giữa Tiếp tân, Buồng phòng và Kế toán.',
+      points: [
+        'Theo dõi trực quan phòng Trống, Đang ở, Đã đặt trước và Cần dọn.',
+        'Tính tiền tự động theo khung giá giờ, qua đêm hoặc dài ngày.',
+        'Báo cáo chốt ngày tách bạch tiền phòng, phụ thu và dịch vụ đi kèm.',
+      ],
+      metrics: [
+        { title: 'Sơ đồ phòng 4 trạng thái', sub: 'Cập nhật tức thì khi nhận/trả phòng', badge: 'Lễ tân' },
+        { title: 'Điều phối buồng phòng', sub: 'Báo phòng sạch/cần dọn theo thời gian thực', badge: 'Buồng phòng' },
+        { title: 'Chốt ngày & Hóa đơn', sub: 'Gộp tiền phòng, minibar và đặt cọc rõ ràng', badge: 'Minh bạch' },
+      ],
+    },
     fashion: {
-      tab: 'Thời trang & Phụ kiện',
+      tab: 'Shop thời trang / Bán lẻ',
       shortTab: 'Thời trang',
       storeSample: 'Linh Chi Boutique',
-      headline: 'Quản lý chuẩn từng màu sắc, kích cỡ.',
-      description: 'Quản lý biến thể Màu/Size và tra cứu tồn chi nhánh ngay tại quầy.',
+      headline: 'Quản lý biến thể Màu × Size, mã vạch và đổi trả.',
+      description: 'Tạo nhanh ma trận Màu sắc & Kích cỡ, in tem mã vạch dán sản phẩm, nhận đặt cọc giữ hàng và tra cứu bảo hành minh bạch.',
       points: [
-        'Tạo nhóm sản phẩm nhiều màu, nhiều size.',
-        'Kiểm tra tồn từng kho khi khách đổi size.',
-        'Lưu lịch sử điều chỉnh giá bán và thẻ khách VIP.',
+        'Sinh hàng loạt biến thể Màu × Size và in tem mã vạch ngay lập tức.',
+        'Quản lý đổi trả, hoàn tiền và đặt cọc giữ đồ chuẩn quy trình.',
+        'Hỗ trợ mã riêng (Serial / IMEI) và bảo hành cho mặt hàng giá trị cao.',
       ],
       metrics: [
-        { title: 'Biến thể Màu / Size', sub: 'Tạo đồng loạt SKU con chỉ 1 lần', badge: 'Thời trang' },
-        { title: 'Đối soát đa kho', sub: 'Điều chuyển rõ số xuất – thực nhận', badge: 'Chống thất thoát' },
-        { title: 'Bộ lọc khách hàng', sub: 'Lọc công nợ, chi tiêu và thẻ phân loại', badge: 'Chăm sóc khách' },
+        { title: 'Ma trận Màu × Size', sub: 'Tạo cùng lúc hàng chục SKU và in tem ngay', badge: 'Thời trang' },
+        { title: 'Đổi trả & Giữ hàng', sub: 'Kiểm soát hoàn tiền và lịch sử đơn gốc', badge: 'Chặt chẽ' },
+        { title: 'Đa chi nhánh & Kho', sub: 'Điều chuyển hàng giữa các quầy có xác nhận', badge: 'Mở rộng dễ' },
       ],
     },
-    cosmetics: {
-      tab: 'Mỹ phẩm & Làm đẹp',
-      shortTab: 'Mỹ phẩm',
-      storeSample: 'Aura Beauty Room',
-      headline: 'Kiểm soát dung tích, giá vốn và khách quen.',
-      description: 'Phân loại theo dung tích, cảnh báo sắp hết hàng và giữ rõ lãi gộp.',
+    wholesale: {
+      tab: 'Đại lý / Bán sỉ',
+      shortTab: 'Bán sỉ',
+      storeSample: 'Nhà Phân Phối Minh Phát',
+      headline: 'Lên báo giá, giao hàng nhiều đợt và siết tuổi nợ.',
+      description: 'Thiết lập bảng giá theo cấp đại lý, chuyển báo giá thành đơn sỉ trong 1 chạm, theo dõi hạn mức và thu nợ theo từng hóa đơn.',
       points: [
-        'Phân nhóm theo thương hiệu, dung tích (30ml, 50ml…).',
-        'Cảnh báo mặt hàng chạm mức tồn tối thiểu.',
-        'Theo dõi giá vốn và đơn đặt hàng NCC (PO).',
+        'Báo giá nhanh và áp bảng giá chiết khấu riêng cho từng nhóm đại lý.',
+        'Theo dõi xuất kho, giao nhiều đợt và chứng từ xác nhận giao nhận.',
+        'Thống kê tuổi nợ 0–30 / 31–60 / >60 ngày để thu hồi vốn đúng hạn.',
       ],
       metrics: [
-        { title: 'Cảnh báo định mức tồn', sub: 'Chủ động nhập bổ sung mã bán chạy', badge: 'Không đứt hàng' },
-        { title: 'Lãi gộp thực tế', sub: 'Tính sau giá vốn và hàng trả lại', badge: 'Rõ lợi nhuận' },
-        { title: 'Đặt hàng NCC (PO)', sub: 'Nhận từng phần và theo dõi công nợ', badge: 'Chuẩn quy trình' },
-      ],
-    },
-    grocery: {
-      tab: 'Tạp hóa & Bán lẻ',
-      shortTab: 'Tạp hóa',
-      storeSample: 'Siêu thị Mini An Phú',
-      headline: 'Tính tiền nhanh, rõ sổ quỹ và công nợ.',
-      description: 'Quét mã tìm hàng, gộp thanh toán và đối soát két tiền cuối ca.',
-      points: [
-        'Tìm mặt hàng, quét mã vạch và cộng giỏ tức thì.',
-        'Khách trả một phần, ghi nợ thẳng vào hồ sơ.',
-        'Mở ca – chốt ca tiền mặt khớp két rõ ràng.',
-      ],
-      metrics: [
-        { title: 'Quản lý ca tiền mặt', sub: 'Theo dõi đầu ca, thu chi và kiểm đếm', badge: 'Khớp két' },
-        { title: 'Công nợ khách & NCC', sub: 'Thu trả từng đợt kèm biên nhận', badge: 'Minh bạch' },
-        { title: 'Nhập danh mục CSV', sub: 'Đưa hàng trăm mặt hàng lên quầy nhanh', badge: 'Dễ bắt đầu' },
-      ],
-    },
-    omnichannel: {
-      tab: 'Online & Chuỗi nhiều kho',
-      shortTab: 'Đa kênh',
-      storeSample: 'Hệ thống Kho Minh Khang',
-      headline: 'Đồng nhất tồn đa kho và đơn kênh bán.',
-      description: 'Gom đơn quầy và đơn kênh ngoài trên một hệ thống phân quyền theo kho.',
-      points: [
-        'Ánh xạ SKU kênh bán với kho nội bộ để giữ tồn.',
-        'Phân 5 vai trò: Chủ shop, Quản lý, Thu ngân, Thủ kho, Kế toán.',
-        'Nhật ký kiểm toán lưu vết mọi thay đổi nhạy cảm.',
-      ],
-      metrics: [
-        { title: 'Phân quyền theo kho', sub: 'Nhân viên chỉ thao tác đúng kho được giao', badge: 'Đa chi nhánh' },
-        { title: 'Đơn kênh bán ngoài', sub: 'Lưu người nhận và tiến độ giao đơn', badge: 'Gom đơn gọn' },
-        { title: 'Nhật ký kiểm toán', sub: 'Tra lịch sử sửa giá, hủy đơn, chỉnh tồn', badge: 'Minh bạch' },
+        { title: 'Bảng giá & Báo giá B2B', sub: 'Áp giá sỉ theo bậc số lượng và nhóm khách', badge: 'Bán sỉ' },
+        { title: 'Giao hàng nhiều đợt', sub: 'Ghi nhận số lượng đã giao và còn phải giao', badge: 'Kho vận' },
+        { title: 'Quản lý tuổi nợ', sub: 'Cảnh báo vượt hạn mức công nợ tự động', badge: 'An toàn vốn' },
       ],
     },
   };
 
   S.fn.renderWebAuthLanding = function renderWebAuthLanding() {
-    const activeKey = landingIndustryBlueprints[landingIndustry] ? landingIndustry : 'fashion';
+    const activeKey = landingIndustryBlueprints[landingIndustry] ? landingIndustry : 'cafe';
     const current = landingIndustryBlueprints[activeKey];
     const industryKeys = Object.keys(landingIndustryBlueprints);
 
     const industryTabs = industryKeys.map(function (key) {
       const item = landingIndustryBlueprints[key];
-      return `<button type='button' class='lp-industry-tab ${key === activeKey ? 'active' : ''}' data-action='lp-industry' data-industry='${key}'>${esc(item.tab)}</button>`;
+      return `<button type='button' class='lp-industry-tab ${key === activeKey ? 'active' : ''}' data-action='lp-industry' data-industry='${key}'>${esc(item.shortTab)}</button>`;
     }).join('');
 
     const industryPoints = current.points.map(function (pt) {
@@ -200,11 +217,10 @@
         <header class='lp-header lp-glass'>
           <button type='button' class='lp-brand' data-action='lp-scroll' data-target='lp-top' aria-label='Trang chủ Slink'>${slinkBrandLogoHtml()}</button>
           <nav class='lp-nav' data-tab-glider-host aria-label='Khám phá Slink'>
+            <button type='button' class='lp-nav-link' data-action='lp-scroll' data-target='lp-industries'>5 Mô hình</button>
             <button type='button' class='lp-nav-link' data-action='lp-scroll' data-target='lp-features'>Tính năng</button>
-            <button type='button' class='lp-nav-link' data-action='lp-scroll' data-target='lp-industries'>Ngành hàng</button>
-            <button type='button' class='lp-nav-link' data-action='lp-scroll' data-target='lp-workflow'>Quy trình 3 bước</button>
-            <button type='button' class='lp-nav-link' data-action='lp-scroll' data-target='lp-download'>Tải ứng dụng</button>
-            <button type='button' class='lp-nav-link' data-action='lp-scroll' data-target='lp-trust'>Bảo mật</button>
+            <button type='button' class='lp-nav-link' data-action='lp-scroll' data-target='lp-download'>Ứng dụng</button>
+            <a class='lp-nav-link' href='/goi-slink'>Bảng giá</a>
             <a class='lp-nav-link' href='/huong-dan'>Hướng dẫn</a>
           </nav>
           <div class='lp-header-actions'>
@@ -217,29 +233,29 @@
         <section class='lp-hero' aria-labelledby='lp-hero-heading'>
           <div class='lp-hero-grid'>
             <div class='lp-hero-copy'>
-              <div class='lp-eyebrow'><i class='lp-eyebrow-dot' aria-hidden='true'></i>Nền tảng vận hành bán lẻ</div>
-              <h1 id='lp-hero-heading' class='lp-hero-title'>Bán hàng nhanh gọn,<br/><span>chính xác từng đồng.</span></h1>
-              <p class='lp-hero-lead'>POS, tồn đa kho, công nợ và sổ quỹ VND nguyên — đồng bộ Web &amp; Android.</p>
+              <div class='lp-eyebrow'><i class='lp-eyebrow-dot' aria-hidden='true'></i>Phần mềm quản lý bán hàng cho 5 mô hình</div>
+              <h1 id='lp-hero-heading' class='lp-hero-title'>Vận hành chuẩn quy trình,<br/><span>rõ doanh thu từng ngày.</span></h1>
+              <p class='lp-hero-lead'>Quán cà phê, Nhà hàng, Khách sạn, Shop thời trang và Đại lý bán sỉ — mỗi mô hình hoạt động đúng nghiệp vụ, đồng bộ trên Web &amp; Android.</p>
               <form class='lp-quickstart-form' data-landing-start>
                 <input class='lp-quickstart-input' type='text' name='quickStoreName' maxlength='160' value='${esc(quickStoreName)}' placeholder='Tên cửa hàng (VD: ${esc(current.storeSample)})…' aria-label='Tên cửa hàng muốn tạo'/>
-                <button class='lp-btn lp-btn-primary lp-btn-lg' type='submit'>Dùng thử miễn phí →</button>
+                <button class='lp-btn lp-btn-primary lp-btn-lg' type='submit'>Bắt đầu miễn phí →</button>
               </form>
               <div class='lp-hero-subactions'>
                 <button type='button' class='lp-inline-link' data-action='auth-mode' data-mode='login'>Đã có tài khoản? <strong>Đăng nhập →</strong></button>
-                <a class='lp-btn lp-btn-glass lp-apk-hero-btn' href='/download/android'>${icon('download', 16)}<span>Tải Android (.apk)</span></a>
+                <a class='lp-btn lp-btn-glass lp-apk-hero-btn' href='/download/android'>${icon('download', 16)}<span>Tải cho Android</span></a>
               </div>
               <ul class='lp-trust-checks'>
-                <li><span class='lp-check-badge' aria-hidden='true'>✓</span>Tách dữ liệu từng shop</li>
-                <li><span class='lp-check-badge' aria-hidden='true'>✓</span>Web &amp; Android 10+</li>
-                <li><span class='lp-check-badge' aria-hidden='true'>✓</span>5 vai trò phân quyền</li>
+                <li><span class='lp-check-badge' aria-hidden='true'>✓</span>Dùng thử miễn phí 14 ngày</li>
+                <li><span class='lp-check-badge' aria-hidden='true'>✓</span>Dữ liệu cửa hàng tách biệt hoàn toàn</li>
+                <li><span class='lp-check-badge' aria-hidden='true'>✓</span>Hỗ trợ bán ngay cả khi mất mạng</li>
               </ul>
             </div>
 
             <div class='lp-stage-wrap'>
               <div class='lp-stage-controls'>
                 <div class='lp-stage-tabs' data-tab-glider-host role='tablist' aria-label='Xem màn hình thực tế của Slink'>
-                  <button type='button' class='lp-stage-tab ${landingStageView === 'pos' ? 'active' : ''}' data-action='lp-stage-view' data-view='pos'>Màn hình Bán hàng POS</button>
-                  <button type='button' class='lp-stage-tab ${landingStageView === 'dashboard' ? 'active' : ''}' data-action='lp-stage-view' data-view='dashboard'>Tổng quan &amp; Doanh thu</button>
+                  <button type='button' class='lp-stage-tab ${landingStageView === 'pos' ? 'active' : ''}' data-action='lp-stage-view' data-view='pos'>Màn hình Bán hàng</button>
+                  <button type='button' class='lp-stage-tab ${landingStageView === 'dashboard' ? 'active' : ''}' data-action='lp-stage-view' data-view='dashboard'>Báo cáo Doanh thu</button>
                 </div>
               </div>
               <div class='lp-3d-stage'>
@@ -247,10 +263,10 @@
                   <div class='lp-3d-desktop-screen'>
                     <div class='lp-3d-desktop-bar' aria-hidden='true'>
                       <i></i><i></i><i></i>
-                      <span>${landingStageView === 'dashboard' ? 'Slink · Tổng quan hôm nay' : 'Slink · Quầy bán hàng POS'}</span>
+                      <span>${landingStageView === 'dashboard' ? 'Slink · Tổng quan doanh thu' : 'Slink · Quầy bán hàng'}</span>
                     </div>
                     <picture>
-                      <img class='lp-3d-desktop-img' src='${landingStageView === 'dashboard' ? './assets/slink-showcase-web-dashboard.webp' : './assets/slink-showcase-web-pos.webp'}' alt='${landingStageView === 'dashboard' ? 'Giao diện Tổng quan hôm nay thực tế của Slink trên máy tính' : 'Giao diện Bán hàng POS thực tế của Slink trên máy tính'}' width='1440' height='900' loading='eager' decoding='async'/>
+                      <img class='lp-3d-desktop-img' src='${landingStageView === 'dashboard' ? './assets/slink-showcase-web-dashboard.webp' : './assets/slink-showcase-web-pos.webp'}' alt='${landingStageView === 'dashboard' ? 'Giao diện Tổng quan doanh thu của Slink' : 'Giao diện Quầy bán hàng của Slink'}' width='1440' height='900' loading='eager' decoding='async'/>
                     </picture>
                     <div class='lp-3d-glare' aria-hidden='true'></div>
                   </div>
@@ -261,7 +277,7 @@
                       <div class='lp-3d-phone-screen'>
                         <div class='lp-3d-phone-island' aria-hidden='true'></div>
                         <picture>
-                          <img class='lp-3d-phone-img' src='./assets/slink-showcase-mobile-pos.webp' alt='Giao diện Slink Mobile POS trên điện thoại' width='660' height='1428' loading='eager' decoding='async'/>
+                          <img class='lp-3d-phone-img' src='./assets/slink-showcase-mobile-pos.webp' alt='Giao diện Slink Mobile trên điện thoại' width='660' height='1428' loading='eager' decoding='async'/>
                         </picture>
                       </div>
                       <div class='lp-3d-phone-glare' aria-hidden='true'></div>
@@ -270,144 +286,55 @@
                   <div class='lp-3d-phone-shadow' aria-hidden='true'></div>
                 </div>
               </div>
-              <div class='lp-stage-note'>
-                <span><strong>Đồng bộ máy chủ:</strong> Lên đơn, trừ kho và chốt ca nhất quán trên web lẫn điện thoại.</span>
-                <span class='lp-pill-tag ok'>Sẵn sàng bán ngay</span>
-              </div>
             </div>
-          </div>
-        </section>
-
-        <section class='lp-strip-section' aria-label='Nền tảng vận hành cốt lõi'>
-          <div class='lp-strip-grid lp-glass'>
-            <article class='lp-strip-item lp-solid-card' data-reveal>
-              <span>Chuẩn kế toán</span>
-              <strong>Số nguyên VND</strong>
-              <p>Đơn bán, trả hàng và sổ quỹ khép kín.</p>
-            </article>
-            <article class='lp-strip-item lp-solid-card' data-reveal>
-              <span>Quầy thu ngân</span>
-              <strong>Thanh toán linh hoạt</strong>
-              <p>Gộp tiền mặt, chuyển khoản, QR hoặc ghi nợ.</p>
-            </article>
-            <article class='lp-strip-item lp-solid-card' data-reveal>
-              <span>Kiểm soát kho</span>
-              <strong>Đa kho &amp; Chống âm</strong>
-              <p>Theo dõi tồn, nhập NCC và điều chuyển.</p>
-            </article>
-            <article class='lp-strip-item lp-solid-card' data-reveal>
-              <span>Đội ngũ</span>
-              <strong>5 vai trò phân quyền</strong>
-              <p>Chủ shop, Quản lý, Thu ngân, Thủ kho, Kế toán.</p>
-            </article>
-          </div>
-        </section>
-
-        <section id='lp-features' class='lp-section' aria-labelledby='lp-features-title'>
-          <div class='lp-section-head'>
-            <div class='lp-eyebrow'><i class='lp-eyebrow-dot' aria-hidden='true'></i>Hệ sinh thái tính năng</div>
-            <h2 id='lp-features-title'>Trọn bộ nghiệp vụ cửa hàng trên một màn hình</h2>
-            <p>Liên thông nhập hàng, bán tại quầy và khóa sổ cuối ngày.</p>
-          </div>
-          <div class='lp-bento-grid'>
-            <article class='lp-bento-card span-7 lp-glass lp-sheen-host' data-reveal>
-              <span class='lp-bento-icon' aria-hidden='true'>${icon('cart', 22)}</span>
-              <h3>Bán hàng tại quầy (POS)</h3>
-              <p>Tìm nhanh theo tên/SKU, áp khuyến mãi, gộp thanh toán và in bill.</p>
-              <div class='lp-bento-preview lp-solid-card'>
-                <div class='lp-preview-row'><span>Đơn #HD-1048 · Khách lẻ</span><span class='lp-pill-tag ok'>Hoàn tất</span></div>
-                <div class='lp-preview-row'><span>Thu tiền mặt + Chuyển khoản QR</span><strong>1.240.000 ₫</strong></div>
-              </div>
-            </article>
-
-            <article class='lp-bento-card span-5 lp-glass lp-sheen-host' data-reveal>
-              <span class='lp-bento-icon' aria-hidden='true'>${icon('box', 22)}</span>
-              <h3>Hàng hóa &amp; Biến thể</h3>
-              <p>Hỗ trợ Màu/Size, lưu lịch sử đổi giá và nhập xuất CSV.</p>
-              <div class='lp-bento-preview lp-solid-card'>
-                <div class='lp-preview-row'><span>Áo Polo Basic (Trắng / Đen · S, M, L)</span><span class='lp-pill-tag'>6 biến thể</span></div>
-                <div class='lp-preview-row'><span>Giá bán hiện tại</span><strong>295.000 ₫</strong></div>
-              </div>
-            </article>
-
-            <article class='lp-bento-card span-5 lp-glass lp-sheen-host' data-reveal>
-              <span class='lp-bento-icon' aria-hidden='true'>${icon('layers', 22)}</span>
-              <h3>Đa kho &amp; Điều chuyển</h3>
-              <p>Đặt hàng NCC (PO), nhận nhiều đợt, chuyển kho và kiểm kê.</p>
-              <div class='lp-bento-preview lp-solid-card'>
-                <div class='lp-preview-row'><span>Kho Tổng → Quầy Q1</span><span class='lp-pill-tag ok'>Đã nhận đủ</span></div>
-                <div class='lp-preview-row'><span>Đơn nhập PO-029 · NCC</span><strong>18.500.000 ₫</strong></div>
-              </div>
-            </article>
-
-            <article class='lp-bento-card span-7 lp-glass lp-sheen-host' data-reveal>
-              <span class='lp-bento-icon' aria-hidden='true'>${icon('wallet', 22)}</span>
-              <h3>Sổ quỹ, Ca thu ngân &amp; Công nợ</h3>
-              <p>Tách quỹ tiền mặt – ngân hàng, chốt ca và công nợ khách / NCC.</p>
-              <div class='lp-bento-preview lp-solid-card'>
-                <div class='lp-preview-row'><span>Ca sáng · Bàn giao két</span><span class='lp-pill-tag ok'>Chênh lệch: 0 ₫</span></div>
-                <div class='lp-preview-row'><span>Lãi gộp sau trả hàng</span><strong>+4.680.000 ₫</strong></div>
-              </div>
-            </article>
-
-            <article class='lp-bento-card lp-glass lp-sheen-host' data-reveal>
-              <span class='lp-bento-icon' aria-hidden='true'>${icon('users', 22)}</span>
-              <h3>Khách hàng &amp; Bộ lọc</h3>
-              <p>Lịch sử mua, công nợ và phân nhóm theo chi tiêu.</p>
-            </article>
-
-            <article class='lp-bento-card lp-glass lp-sheen-host' data-reveal>
-              <span class='lp-bento-icon' aria-hidden='true'>${icon('shop', 22)}</span>
-              <h3>Đơn kênh bán ngoài</h3>
-              <p>Ánh xạ SKU với kho nội bộ để giữ tồn và theo dõi giao.</p>
-            </article>
-
-            <article class='lp-bento-card lp-glass lp-sheen-host' data-reveal>
-              <span class='lp-bento-icon' aria-hidden='true'>${icon('receipt', 22)}</span>
-              <h3>Bảo mật &amp; Nhật ký kiểm toán</h3>
-              <p>Cô lập dữ liệu cửa hàng, kiểm soát phiên và nhật ký thao tác.</p>
-            </article>
           </div>
         </section>
 
         <section id='lp-industries' class='lp-section' aria-labelledby='lp-industries-title'>
           <div class='lp-section-head'>
-            <div class='lp-eyebrow'><i class='lp-eyebrow-dot' aria-hidden='true'></i>Theo mô hình kinh doanh</div>
-            <h2 id='lp-industries-title'>Linh hoạt cho từng ngành hàng</h2>
+            <div class='lp-eyebrow'><i class='lp-eyebrow-dot' aria-hidden='true'></i>5 Mô hình chuyên biệt</div>
+            <h2 id='lp-industries-title'>Chọn đúng mô hình, dùng đúng nghiệp vụ</h2>
+            <p>Không chèn tính năng thừa giữa các ngành hàng. Quán cà phê, nhà hàng hay khách sạn đều có giao diện riêng.</p>
           </div>
-          <div class='lp-industry-tabs' data-tab-glider-host role='tablist' aria-label='Ngành hàng'>${industryTabs}</div>
+          <div class='lp-industry-tabs' data-tab-glider-host role='tablist' aria-label='Mô hình kinh doanh'>${industryTabs}</div>
           <div class='lp-industry-panel lp-glass lp-sheen-host' data-reveal>
             <div class='lp-industry-copy'>
               <span class='lp-pill-tag'>${esc(current.tab)}</span>
               <h3>${esc(current.headline)}</h3>
               <p>${esc(current.description)}</p>
               <ul class='lp-industry-points'>${industryPoints}</ul>
-              <button type='button' class='lp-btn lp-btn-primary lp-btn-lg' data-action='auth-mode' data-mode='register'>Tạo cửa hàng ${esc(current.shortTab)} →</button>
+              <button type='button' class='lp-btn lp-btn-primary lp-btn-lg' data-action='auth-mode' data-mode='register'>Khởi tạo cửa hàng ${esc(current.shortTab)} →</button>
             </div>
             <div class='lp-industry-cards'>${industryCards}</div>
           </div>
         </section>
 
-        <section id='lp-workflow' class='lp-section' aria-labelledby='lp-workflow-title'>
+        <section id='lp-features' class='lp-section' aria-labelledby='lp-features-title'>
           <div class='lp-section-head'>
-            <div class='lp-eyebrow'><i class='lp-eyebrow-dot' aria-hidden='true'></i>Bắt đầu nhanh</div>
-            <h2 id='lp-workflow-title'>Bán hàng chỉ sau 3 bước</h2>
+            <div class='lp-eyebrow'><i class='lp-eyebrow-dot' aria-hidden='true'></i>Nền tảng vận hành thống nhất</div>
+            <h2 id='lp-features-title'>Đầy đủ công cụ từ bán hàng đến đối soát sổ sách</h2>
+            <p>Mọi số liệu đơn hàng, kho, công nợ và tiền mặt liên thông tự động trên một hệ thống.</p>
           </div>
-          <div class='lp-steps-grid'>
-            <article class='lp-step-card lp-glass' data-reveal>
-              <span class='lp-step-num'>1</span>
-              <h3>Tạo cửa hàng</h3>
-              <p>Đăng ký không gian dữ liệu riêng theo mô hình kinh doanh.</p>
+          <div class='lp-pillars-grid'>
+            <article class='lp-bento-card lp-glass lp-sheen-host' data-reveal>
+              <span class='lp-bento-icon' aria-hidden='true'>${icon('cart', 22)}</span>
+              <h3>Bán hàng &amp; Tồn kho đồng bộ</h3>
+              <p>Lên đơn nhanh trên máy tính hoặc điện thoại, tự động trừ tồn kho và cảnh báo hàng sắp hết.</p>
             </article>
-            <article class='lp-step-card lp-glass' data-reveal>
-              <span class='lp-step-num'>2</span>
-              <h3>Thêm sản phẩm</h3>
-              <p>Nhập từng mặt hàng hoặc tải lên hàng loạt từ tệp CSV.</p>
+            <article class='lp-bento-card lp-glass lp-sheen-host' data-reveal>
+              <span class='lp-bento-icon' aria-hidden='true'>${icon('wallet', 22)}</span>
+              <h3>Thanh toán VietQR &amp; Sổ quỹ</h3>
+              <p>Tạo mã VietQR đúng từng đơn hàng chuyển thẳng vào tài khoản cửa hàng, khóa ca thu ngân rõ chênh lệch.</p>
             </article>
-            <article class='lp-step-card lp-glass' data-reveal>
-              <span class='lp-step-num'>3</span>
-              <h3>Bán hàng &amp; Chốt ca</h3>
-              <p>Lên đơn web/Android, chốt két tiền mặt và xem lãi gộp.</p>
+            <article class='lp-bento-card lp-glass lp-sheen-host' data-reveal>
+              <span class='lp-bento-icon' aria-hidden='true'>${icon('users', 22)}</span>
+              <h3>Phân quyền nhân sự rõ ràng</h3>
+              <p>Tách biệt tài khoản Chủ cửa hàng, Quản lý, Phục vụ · Thu ngân, Thủ kho và Kế toán kèm nhật ký kiểm toán.</p>
+            </article>
+            <article class='lp-bento-card lp-glass lp-sheen-host' data-reveal>
+              <span class='lp-bento-icon' aria-hidden='true'>${icon('receipt', 22)}</span>
+              <h3>Báo cáo lãi lỗ &amp; Công nợ</h3>
+              <p>Theo dõi doanh thu thuần, giá vốn, chi phí, công nợ khách hàng và nhà cung cấp theo từng ngày.</p>
             </article>
           </div>
         </section>
@@ -415,50 +342,46 @@
         <section id='lp-download' class='lp-section lp-download-section' aria-labelledby='lp-download-title'>
           <div class='lp-download-card lp-glass lp-sheen-host' data-reveal>
             <div class='lp-download-copy'>
-              <div class='lp-eyebrow'><i class='lp-eyebrow-dot' aria-hidden='true'></i>Ứng dụng Android</div>
-              <h2 id='lp-download-title'>Tải Slink cho Android — luôn là bản mới nhất.</h2>
-              <p>Mở thẳng vào màn hình cửa hàng, hỗ trợ máy in nhiệt Bluetooth 58mm/80mm và tự kiểm tra cập nhật.</p>
+              <div class='lp-eyebrow'><i class='lp-eyebrow-dot' aria-hidden='true'></i>Ứng dụng đa thiết bị</div>
+              <h2 id='lp-download-title'>Sử dụng trên trình duyệt Web hoặc ứng dụng Slink Android</h2>
+              <p>Chạy mượt trên máy tính, máy tính bảng và điện thoại; ứng dụng Android hỗ trợ in hóa đơn nhiệt Bluetooth 58mm/80mm.</p>
               <div class='lp-download-points'>
-                <span><i class='lp-check-badge' aria-hidden='true'>✓</i>Gọn nhẹ cho Android 10+</span>
-                <span><i class='lp-check-badge' aria-hidden='true'>✓</i>In nhiệt Bluetooth 58mm / 80mm</span>
-                <span><i class='lp-check-badge' aria-hidden='true'>✓</i>Tự kiểm tra cập nhật mới</span>
+                <span><i class='lp-check-badge' aria-hidden='true'>✓</i>Tương thích Android 10 trở lên</span>
+                <span><i class='lp-check-badge' aria-hidden='true'>✓</i>Kết nối máy in nhiệt Bluetooth</span>
+                <span><i class='lp-check-badge' aria-hidden='true'>✓</i>Tự động cập nhật phiên bản mới</span>
               </div>
             </div>
             <div class='lp-download-cta-box lp-solid-card'>
               <span class='lp-pill-tag ok' data-apk-version-badge>Android 10+</span>
-              <strong>Slink.apk</strong>
-              <p class='lp-apk-meta' data-apk-meta-text>Android 10 trở lên</p>
-              <a class='lp-btn lp-btn-primary lp-btn-lg lp-apk-download-cta' href='/download/android'>${icon('download', 18)}<span>Tải Slink Android (.apk)</span></a>
+              <strong>Slink cho Android</strong>
+              <p class='lp-apk-meta' data-apk-meta-text>Tải tệp cài đặt chính thức (.apk)</p>
+              <a class='lp-btn lp-btn-primary lp-btn-lg lp-apk-download-cta' href='/download/android'>${icon('download', 18)}<span>Tải Slink Android</span></a>
             </div>
           </div>
         </section>
 
         <section id='lp-trust' class='lp-section lp-trust-section' aria-labelledby='lp-trust-title'>
-          <div class='lp-section-head'>
-            <div class='lp-eyebrow'><i class='lp-eyebrow-dot' aria-hidden='true'></i>Bảo mật &amp; An toàn dữ liệu</div>
-            <h2 id='lp-trust-title'>Cô lập dữ liệu và kiểm soát chặt theo cửa hàng</h2>
-          </div>
           <div class='lp-footer-trust-strip lp-glass' data-reveal>
             <div class='lp-footer-trust-card lp-solid-card'>
-              <strong>Cô lập từng cửa hàng</strong>
-              <p>Dữ liệu và phân quyền kho tách biệt hoàn toàn.</p>
+              <strong>Tuân thủ Luật 91/2025/QH15</strong>
+              <p>Bảo vệ dữ liệu cá nhân minh bạch; chủ cửa hàng giữ toàn quyền xuất và xóa dữ liệu.</p>
             </div>
             <div class='lp-footer-trust-card lp-solid-card'>
-              <strong>Bảo vệ phiên đăng nhập</strong>
-              <p>Mật khẩu scrypt, chống CSRF và nhật ký kiểm toán.</p>
+              <strong>Lưu trữ an toàn đa tầng</strong>
+              <p>Cô lập dữ liệu từng cửa hàng, khóa phiên thiết bị từ xa và sao lưu định kỳ hàng ngày.</p>
             </div>
             <div class='lp-footer-trust-card lp-solid-card'>
-              <strong>Số nguyên VND &amp; Offline</strong>
-              <p>Giao dịch máy chủ chuẩn đồng, giữ hàng đợi khi mất mạng.</p>
+              <strong>Dùng thử 14 ngày · Ân hạn 3 ngày</strong>
+              <p>Trải nghiệm đầy đủ trước khi nâng cấp; dữ liệu luôn được bảo toàn khi chuyển gói.</p>
             </div>
           </div>
         </section>
 
         <section class='lp-cta-banner lp-glass lp-sheen-host' data-reveal aria-labelledby='lp-cta-heading'>
-          <span class='lp-eyebrow'><i class='lp-eyebrow-dot' aria-hidden='true'></i>Bắt đầu miễn phí</span>
-          <h2 id='lp-cta-heading'>Quản lý cửa hàng sáng rõ, chuẩn xác từng đồng.</h2>
+          <span class='lp-eyebrow'><i class='lp-eyebrow-dot' aria-hidden='true'></i>Sẵn sàng khởi tạo trong 1 phút</span>
+          <h2 id='lp-cta-heading'>Quản lý cửa hàng chuyên nghiệp từ hôm nay.</h2>
           <div class='lp-cta-actions'>
-            <button type='button' class='lp-btn lp-btn-primary lp-btn-lg' data-action='auth-mode' data-mode='register'>Tạo tài khoản cửa hàng →</button>
+            <button type='button' class='lp-btn lp-btn-primary lp-btn-lg' data-action='auth-mode' data-mode='register'>Tạo cửa hàng miễn phí →</button>
             <button type='button' class='lp-btn lp-btn-glass lp-btn-lg' data-action='auth-mode' data-mode='login'>Đăng nhập</button>
           </div>
         </section>
@@ -467,7 +390,7 @@
           <div class='lp-footer-grid'>
             <div class='lp-footer-brand'>
               <div class='lp-brand'>${slinkBrandLogoHtml()}</div>
-              <p>Quản lý bán hàng, đa kho và sổ quỹ cho cửa hàng tại Việt Nam.</p>
+              <p>Phần mềm quản lý bán hàng chuyên biệt cho 5 mô hình kinh doanh tại Việt Nam.</p>
               <div class='lp-footer-platforms'>
                 <span class='lp-pill-tag'>Web Desktop</span>
                 <span class='lp-pill-tag'>Mobile PWA</span>
@@ -477,36 +400,36 @@
             <div class='lp-footer-col'>
               <h3>Sản phẩm</h3>
               <div class='lp-footer-links'>
-                <button type='button' data-action='lp-scroll' data-target='lp-features'>Tính năng nổi bật</button>
-                <button type='button' data-action='lp-scroll' data-target='lp-industries'>Ngành hàng tối ưu</button>
-                <button type='button' data-action='lp-scroll' data-target='lp-workflow'>Quy trình 3 bước</button>
-                <button type='button' data-action='lp-scroll' data-target='lp-download'>Ứng dụng Android</button>
+                <button type='button' data-action='lp-scroll' data-target='lp-industries'>5 Mô hình kinh doanh</button>
+                <button type='button' data-action='lp-scroll' data-target='lp-features'>Tính năng vận hành</button>
+                <a href='/goi-slink'>Bảng giá &amp; Gói Pro</a>
                 <a href='/huong-dan'>Hướng dẫn sử dụng</a>
               </div>
             </div>
             <div class='lp-footer-col'>
-              <h3>Tài khoản &amp; Tải app</h3>
+              <h3>Tài khoản &amp; Ứng dụng</h3>
               <div class='lp-footer-links'>
                 <button type='button' data-action='auth-mode' data-mode='login'>Đăng nhập cửa hàng</button>
                 <button type='button' data-action='auth-mode' data-mode='register'>Tạo cửa hàng miễn phí</button>
-                <a href='/download/android'>Tải file Slink Android (.apk)</a>
-                <a href='/download/slink-latest.apk'>Liên kết tải trực tiếp mới nhất</a>
+                <a href='/download/android'>Tải ứng dụng Android</a>
+                <a href='/lien-he'>Liên hệ &amp; Hỗ trợ</a>
               </div>
             </div>
             <div class='lp-footer-col'>
-              <h3>Bảo mật &amp; Pháp lý</h3>
+              <h3>Pháp lý &amp; Dữ liệu</h3>
               <div class='lp-footer-links'>
-                <a href='/legal/privacy'>Bảo vệ dữ liệu cá nhân</a>
                 <a href='/legal/terms'>Điều khoản sử dụng</a>
-                <a href='/legal/dpa'>Thỏa thuận xử lý dữ liệu (DPA)</a>
-                <a href='/lien-he'>Liên hệ &amp; Hỗ trợ</a>
+                <a href='/legal/privacy'>Bảo vệ dữ liệu cá nhân</a>
+                <a href='/legal/payment-policy'>Thanh toán &amp; Hoàn tiền</a>
+                <a href='/legal/service-policy'>Chính sách dịch vụ &amp; SLA</a>
+                <a href='/legal/dpa'>Thỏa thuận xử lý dữ liệu</a>
               </div>
             </div>
           </div>
           <div id='platform-public-footer'>${publicFooter()}</div>
           <div class='lp-footer-bottom'>
-            <span>© Slink · Quản lý bán hàng số nguyên VND &amp; tồn kho thời gian thực</span>
-            <span>Không chèn dữ liệu mẫu vào cửa hàng thật</span>
+            <span>© Slink · Phần mềm quản lý bán hàng đa mô hình</span>
+            <span>Hỗ trợ: 08:30 – 21:00 (Thứ 2 – Chủ nhật)</span>
           </div>
         </footer>
       </div>
@@ -810,24 +733,7 @@
   function setupScrollReveals() {
     if (!S.dom.authRoot) return;
     const targets = Array.from(S.dom.authRoot.querySelectorAll('[data-reveal]'));
-    if (!targets.length) return;
-    targets.forEach(function (node, index) {
-      node.style.setProperty('--reveal-delay', ((index % 4) * 55) + 'ms');
-    });
-    const isSearchCrawler = /googlebot|google-inspectiontool|bingbot|slurp|duckduckbot|baiduspider|yandex|chrome-lighthouse|pagespeed|\bbot\b|crawl|spider/i.test(navigator.userAgent || '');
-    if (reducedMotionEnabled() || isSearchCrawler || typeof window.IntersectionObserver !== 'function') {
-      targets.forEach(function (node) { node.classList.add('is-revealed'); });
-      return;
-    }
-    if (revealObserver) revealObserver.disconnect();
-    revealObserver = new window.IntersectionObserver(function (entries) {
-      entries.forEach(function (entry) {
-        if (!entry.isIntersecting) return;
-        entry.target.classList.add('is-revealed');
-        revealObserver.unobserve(entry.target);
-      });
-    }, { threshold: 0.08, rootMargin: '0px 0px -24px 0px' });
-    targets.forEach(function (node) { revealObserver.observe(node); });
+    targets.forEach(function (node) { node.classList.add('is-revealed'); });
   }
 
   function bindPublicListeners() {
@@ -984,7 +890,7 @@
           return `<div class='lp-industry-metric-card lp-solid-card'><div><strong>${esc(m.title)}</strong><small>${esc(m.sub)}</small></div><span class='lp-pill-tag'>${esc(m.badge)}</span></div>`;
         }).join('');
         panel.innerHTML = `<div class='lp-industry-copy'>
-          <span class='lp-pill-tag'>Giải pháp chuyên biệt · ${esc(current.tab)}</span>
+          <span class='lp-pill-tag'>${esc(current.tab)}</span>
           <h3>${esc(current.headline)}</h3>
           <p>${esc(current.description)}</p>
           <ul class='lp-industry-points'>${industryPoints}</ul>

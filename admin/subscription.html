@@ -8,53 +8,99 @@
   <link rel="stylesheet" href="/goi-slink/page.css">
   <script defer src="/goi-slink/page.js"></script>
 </head>
-<body class="ops-body">
+<body class="ops-body sub-commercial-body">
+  <header class="sub-topbar">
+    <div class="sub-topbar-inner">
+      <a class="sub-brand" href="/">
+        <span class="sub-brand-mark" aria-hidden="true">S</span>
+        <span class="sub-brand-copy">
+          <strong>Slink</strong>
+          <span>Quản lý gói &amp; Thanh toán</span>
+        </span>
+      </a>
+      <nav class="sub-topbar-nav" aria-label="Điều hướng">
+        <a class="btn btn-ghost-light btn-sm" href="/legal/payment-policy">Chính sách thanh toán</a>
+        <a class="btn btn-ghost-light btn-sm" href="/lien-he">Hỗ trợ</a>
+        <a class="btn btn-white btn-sm" href="/">← Về ứng dụng</a>
+      </nav>
+    </div>
+  </header>
+
   <div class="sub-page">
-    <header class="sub-header">
-      <div>
-        <h1>Gói dịch vụ Slink</h1>
-        <p class="muted-small" style="margin:0">Nâng cấp hoặc gia hạn gói Pro qua payOS tự động hoặc chuyển khoản VietQR.</p>
+    <section class="sub-hero-banner">
+      <div class="sub-hero-copy">
+        <span class="sub-eyebrow">Nâng cấp gói Slink Pro</span>
+        <h1>Chọn gói phù hợp cho cửa hàng của bạn</h1>
+        <p>Thanh toán linh hoạt qua cổng payOS tự động hoặc chuyển khoản ngân hàng VietQR. Dữ liệu cửa hàng luôn được bảo toàn khi nâng cấp hoặc gia hạn.</p>
       </div>
-      <div style="display:flex;gap:10px;flex-wrap:wrap">
-        <a class="btn btn-outline btn-sm" href="/huong-dan">Hướng dẫn</a>
-        <a class="btn btn-outline btn-sm" href="/legal/payment-policy">Chính sách thanh toán</a>
-        <a class="btn btn-primary btn-sm" href="/">← Về Slink</a>
-      </div>
-    </header>
-    <main style="display:grid;gap:16px">
-      <p id="billing-notice" class="sub-card" role="status" aria-live="polite" style="margin:0"></p>
-      <section id="billing-order" class="sub-card" hidden>
-        <h2 style="margin-top:0">Yêu cầu thanh toán payOS</h2>
-        <p id="billing-state"></p>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <ul class="sub-benefits-list" aria-label="Quyền lợi gói Pro">
+        <li>Đầy đủ 5 mô hình: Cà phê, Nhà hàng, Khách sạn, Thời trang &amp; Bán sỉ</li>
+        <li>Không giới hạn đơn hàng, sản phẩm &amp; nhân viên phân quyền</li>
+        <li>Thanh toán VietQR, Hóa đơn điện tử &amp; Báo cáo lãi lỗ thời gian thực</li>
+        <li>Sao lưu dữ liệu tự động &amp; Hỗ trợ kỹ thuật ưu tiên</li>
+      </ul>
+    </section>
+
+    <main class="sub-main">
+      <p id="billing-notice" class="sub-notice" role="status" aria-live="polite"></p>
+
+      <section id="billing-history" class="sub-card" hidden>
+        <div class="sub-card-head">
+          <h2>Trạng thái gói hiện tại</h2>
+        </div>
+        <div id="billing-plan-summary" class="sub-plan-summary"></div>
+        <div id="billing-tx-list" class="sub-tx-list"></div>
+      </section>
+
+      <section id="billing-order" class="sub-card sub-order-card" hidden>
+        <div class="sub-card-head">
+          <h2>Giao dịch payOS đang xử lý</h2>
+        </div>
+        <p id="billing-state" class="sub-order-state"></p>
+        <div class="sub-action-row">
           <a id="billing-link" class="btn btn-primary btn-sm" hidden rel="noreferrer">Mở trang payOS</a>
           <button type="button" id="billing-resume" class="btn btn-outline btn-sm" hidden>Lấy lại liên kết</button>
           <button type="button" id="billing-refresh" class="btn btn-outline btn-sm">Kiểm tra giao dịch</button>
           <button type="button" id="billing-cancel" class="btn btn-danger btn-sm" hidden>Hủy yêu cầu</button>
         </div>
       </section>
+
       <section class="sub-card">
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px">
-          <div class="field" style="flex:1;min-width:200px">
-            <label for="promo-code-input">Mã khuyến mãi (nếu có)</label>
-            <input id="promo-code-input" type="text" placeholder="VD: SLINK20" maxlength="32" />
+        <div class="sub-plans-top">
+          <div>
+            <h2>Bảng giá gói Slink Pro</h2>
+            <p class="muted-small" style="margin:2px 0 0">Giá đã bao gồm toàn bộ tính năng vận hành. Thời hạn còn lại được cộng dồn khi gia hạn.</p>
           </div>
-          <button type="button" id="promo-apply-btn" class="btn btn-outline btn-sm">Áp dụng mã</button>
+          <div class="promo-bar">
+            <div class="field promo-field">
+              <label for="promo-code-input">Mã ưu đãi</label>
+              <input id="promo-code-input" type="text" placeholder="Nhập mã giảm giá (nếu có)" maxlength="32" />
+            </div>
+            <button type="button" id="promo-apply-btn" class="btn btn-outline btn-sm">Áp dụng</button>
+          </div>
         </div>
-        <p id="promo-status" class="muted-small" role="status"></p>
+        <p id="promo-status" class="muted-small" role="status" style="margin:8px 0 0"></p>
         <section id="billing-plans" class="sub-grid" aria-label="Chọn gói"></section>
       </section>
+
       <section id="vietqr-panel" class="sub-card" hidden>
-        <h2 style="margin-top:0">Chuyển khoản nhanh VietQR (Admin duyệt 1 chạm)</h2>
+        <div class="sub-card-head">
+          <h2>Chuyển khoản ngân hàng VietQR</h2>
+        </div>
         <div id="vietqr-content" class="vietqr-box"></div>
-        <div id="vietqr-history" style="margin-top:12px"></div>
-      </section>
-      <section id="billing-history" class="sub-card" hidden>
-        <h2 style="margin-top:0">Trạng thái gói &amp; Lịch sử giao dịch</h2>
-        <div id="billing-plan-summary" class="muted-small" style="margin-bottom:10px"></div>
-        <div id="billing-tx-list"></div>
+        <div id="vietqr-history" class="sub-vietqr-history"></div>
       </section>
     </main>
+
+    <footer class="sub-footer">
+      <span>Mọi giao dịch đều được lưu vết và hỗ trợ xuất chứng từ.</span>
+      <nav class="sub-footer-links" aria-label="Pháp lý thanh toán">
+        <a href="/legal/payment-policy">Chính sách thanh toán &amp; Hoàn tiền</a>
+        <a href="/legal/service-policy">Cam kết dịch vụ &amp; SLA</a>
+        <a href="/legal/terms">Điều khoản sử dụng</a>
+        <a href="/lien-he">Liên hệ hỗ trợ</a>
+      </nav>
+    </footer>
   </div>
 </body>
 </html>

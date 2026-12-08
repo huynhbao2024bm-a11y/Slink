@@ -116,12 +116,16 @@
 
 
   S.fn.inventoryRows = function inventoryRows(products) {
+    const caps = S.fn.modelCaps ? S.fn.modelCaps() : { supportsBarcodePrimary: true };
     return products.map(function (product) {
       const movement = S.state.store.movements.find(function (item) { return item.productId === product.id; });
       const barcodeHtml = product.barcode && S.fn.renderMiniBarcodeSvg
         ? `<span class='inv-mini-barcode'>${S.fn.renderMiniBarcodeSvg(product.barcode)}<span class='mono'>${S.fn.esc(product.barcode)}</span></span>`
         : '';
-      return `<tr><td><div class='product-cell'>${S.fn.productThumb(product)}<span class='product-name-stack'><strong>${S.fn.esc(product.name)}</strong><small>${S.fn.esc(product.sku)}</small>${barcodeHtml}</span></div></td><td>${S.fn.esc(product.category)}</td><td class='text-right'><span class='stock-number ${product.stock <= 0 ? 'out' : product.stock <= product.minStock ? 'low' : ''}'>${S.fn.number(product.stock)} ${S.fn.esc(product.unit)}</span>${product.reserved > 0 ? `<small class='table-subtitle'>Giữ ${S.fn.number(product.reserved)} · Bán được ${S.fn.number(S.fn.availableForSale(product))}</small>` : ''}</td><td class='text-right'>${S.fn.number(product.minStock)} ${S.fn.esc(product.unit)}</td><td>${movement ? `<span class='product-name-stack'><strong>${S.fn.movementLabel(movement)}</strong><small>${S.fn.humanDate(movement.createdAt, true)} · ${S.fn.esc(movement.reason)}</small></span>` : `<span class='muted'>Chưa có biến động</span>`}</td><td>${movement ? `<span class='stock-number ${movement.delta > 0 ? '' : 'low'}'>${movement.delta > 0 ? '+' : ''}${S.fn.number(movement.delta)}</span>` : '—'}</td><td class='text-right'><div class='row-action-group'><button class='row-action' data-action='print-barcode-single' data-id='${product.id}' aria-label='In tem mã vạch ${S.fn.esc(product.name)}' title='In tem mã vạch'>${S.fn.icon('scan', 15)}</button>${S.fn.hasPerm('manageInventory') ? `<button class='row-action' data-action='adjust-stock' data-id='${product.id}' aria-label='Kiểm kê ${S.fn.esc(product.name)}' title='Kiểm kê'>＋</button>` : ''}</div></td></tr>`;
+      const barcodeBtn = (caps.supportsBarcodePrimary || product.barcode)
+        ? `<button class='row-action' data-action='print-barcode-single' data-id='${product.id}' aria-label='In tem mã vạch ${S.fn.esc(product.name)}' title='In tem mã vạch'>${S.fn.icon('scan', 15)}</button>`
+        : '';
+      return `<tr><td><div class='product-cell'>${S.fn.productThumb(product)}<span class='product-name-stack'><strong>${S.fn.esc(product.name)}</strong><small>${S.fn.esc(product.sku)}</small>${barcodeHtml}</span></div></td><td>${S.fn.esc(product.category)}</td><td class='text-right'><span class='stock-number ${product.stock <= 0 ? 'out' : product.stock <= product.minStock ? 'low' : ''}'>${S.fn.number(product.stock)} ${S.fn.esc(product.unit)}</span>${product.reserved > 0 ? `<small class='table-subtitle'>Giữ ${S.fn.number(product.reserved)} · Bán được ${S.fn.number(S.fn.availableForSale(product))}</small>` : ''}</td><td class='text-right'>${S.fn.number(product.minStock)} ${S.fn.esc(product.unit)}</td><td>${movement ? `<span class='product-name-stack'><strong>${S.fn.movementLabel(movement)}</strong><small>${S.fn.humanDate(movement.createdAt, true)} · ${S.fn.esc(movement.reason)}</small></span>` : `<span class='muted'>Chưa có biến động</span>`}</td><td>${movement ? `<span class='stock-number ${movement.delta > 0 ? '' : 'low'}'>${movement.delta > 0 ? '+' : ''}${S.fn.number(movement.delta)}</span>` : '—'}</td><td class='text-right'><div class='row-action-group'>${barcodeBtn}${S.fn.hasPerm('manageInventory') ? `<button class='row-action' data-action='adjust-stock' data-id='${product.id}' aria-label='Kiểm kê ${S.fn.esc(product.name)}' title='Kiểm kê'>＋</button>` : ''}</div></td></tr>`;
     }).join('');
   }
 
@@ -139,14 +143,15 @@
 
 
   S.fn.renderInventoryPurchases = function renderInventoryPurchases() {
+    const caps = S.fn.modelCaps ? S.fn.modelCaps() : { supportsBarcodePrimary: true };
     const canReceive = S.fn.hasPerm('manageInventory') || S.fn.hasPerm('recordCashbook');
     const receiptRows = (S.state.purchaseHistory || []).slice(0, 20).map(function (p) {
-      return `<tr><td><button class='link-button order-ref' data-action='purchase-detail' data-id='${S.fn.esc(p.id)}'>${S.fn.esc(p.number)}</button></td><td>${S.fn.esc(p.supplierName || 'Không chỉ định NCC')}</td><td>${S.fn.humanDate(p.receivedAt, true)}</td><td class='text-right'>${S.fn.moneyVndText(p.totalVnd)}</td><td class='text-right'><button class='btn btn-secondary' data-action='print-barcode-purchase' data-id='${S.fn.esc(p.id)}'>In tem</button></td></tr>`;
+      return `<tr><td><button class='link-button order-ref' data-action='purchase-detail' data-id='${S.fn.esc(p.id)}'>${S.fn.esc(p.number)}</button></td><td>${S.fn.esc(p.supplierName || 'Không chỉ định NCC')}</td><td>${S.fn.humanDate(p.receivedAt, true)}</td><td class='text-right'>${S.fn.moneyVndText(p.totalVnd)}</td>${caps.supportsBarcodePrimary ? `<td class='text-right'><button class='btn btn-secondary' data-action='print-barcode-purchase' data-id='${S.fn.esc(p.id)}'>In tem</button></td>` : ''}</tr>`;
     }).join('');
     const orderRowsHtml = (S.state.purchaseOrders || []).slice(0, 15).map(function (po) {
       return `<tr><td><button class='link-button order-ref' data-action='purchase-order-detail' data-id='${S.fn.esc(po.id)}'>${S.fn.esc(po.number)}</button></td><td>${S.fn.esc(po.supplierName || 'Nhà cung cấp')}</td><td>${S.fn.humanDate(po.createdAt, true)}</td><td class='text-right'>${S.fn.moneyVndText(po.totalVnd)}</td><td>${S.fn.esc(po.status || '')}</td></tr>`;
     }).join('');
-    return `<section class='panel'><div class='panel-header'><div><h2>Phiếu nhập hàng</h2></div>${canReceive ? `<div class='heading-actions'><button class='btn btn-secondary' data-action='new-purchase-order'>＋ Đặt hàng NCC</button><button class='btn btn-secondary' data-action='receive-stock-photo'>📸 Nhập bằng ảnh</button><button class='btn btn-primary' data-action='receive-stock'>＋ Nhập hàng mới</button></div>` : ''}</div><div class='table-wrap'><table class='data-table'><thead><tr><th>Mã phiếu</th><th>Nhà cung cấp</th><th>Thời gian</th><th class='text-right'>Tổng tiền</th><th class='text-right'>Tem mã</th></tr></thead><tbody>${receiptRows || `<tr><td colspan='5'><div class='empty-state'><strong>${S.state.financeDataReady ? 'Chưa có phiếu nhập nào' : 'Đang tải danh sách phiếu nhập…'}</strong>${!S.state.financeDataReady ? `<button type='button' class='link-button' data-action='reload-inventory-purchases'>Tải ngay</button>` : ''}</div></td></tr>`}</tbody></table></div></section>` +
+    return `<section class='panel'><div class='panel-header'><div><h2>Phiếu nhập hàng</h2></div>${canReceive ? `<div class='heading-actions'><button class='btn btn-secondary' data-action='new-purchase-order'>＋ Đặt hàng NCC</button><button class='btn btn-secondary' data-action='receive-stock-photo'>📸 Nhập bằng ảnh</button><button class='btn btn-primary' data-action='receive-stock'>＋ Nhập hàng mới</button></div>` : ''}</div><div class='table-wrap'><table class='data-table'><thead><tr><th>Mã phiếu</th><th>Nhà cung cấp</th><th>Thời gian</th><th class='text-right'>Tổng tiền</th>${caps.supportsBarcodePrimary ? `<th class='text-right'>Tem mã</th>` : ''}</tr></thead><tbody>${receiptRows || `<tr><td colspan='${caps.supportsBarcodePrimary ? 5 : 4}'><div class='empty-state'><strong>${S.state.financeDataReady ? 'Chưa có phiếu nhập nào' : 'Đang tải danh sách phiếu nhập…'}</strong>${!S.state.financeDataReady ? `<button type='button' class='link-button' data-action='reload-inventory-purchases'>Tải ngay</button>` : ''}</div></td></tr>`}</tbody></table></div></section>` +
       (orderRowsHtml ? `<section class='panel' style='margin-top:16px'><div class='panel-header'><div><h2>Đơn đặt hàng NCC</h2></div></div><div class='table-wrap'><table class='data-table'><thead><tr><th>Mã đơn đặt</th><th>Nhà cung cấp</th><th>Ngày tạo</th><th class='text-right'>Giá trị</th><th>Trạng thái</th></tr></thead><tbody>${orderRowsHtml}</tbody></table></div></section>` : '');
   }
 
@@ -179,13 +184,14 @@
     const warehouseOptions = S.state.warehouses.map(warehouse => `<option value='${S.fn.esc(warehouse.id)}' ${warehouse.id === S.state.selectedWarehouseId ? 'selected' : ''}>${S.fn.esc(S.fn.warehouseOptionName(warehouse))}</option>`).join('');
     const defaultWarehouseSelected = S.state.warehouses.some(function (warehouse) { return warehouse.id === S.state.selectedWarehouseId && warehouse.is_default; });
     const advanced = `${canCount ? `<button class='btn btn-secondary' data-action='rapid-stock-count'>Quét camera kiểm kho</button><button class='btn btn-secondary' data-action='adjust-stock-picker'>Đếm lại hàng</button>` : ''}${canManageWarehouse ? `<button class='btn btn-secondary' data-action='new-warehouse'>Thêm kho</button>` : ''}${canCount ? `<button class='btn btn-secondary' data-action='bulk-stock-count'>Kiểm kê CSV</button>` : ''}${S.fn.canExportData() ? `<button class='btn btn-secondary' data-action='open-export'>Xuất CSV</button>` : ''}${canManageWarehouse && S.state.selectedWarehouseId && !defaultWarehouseSelected ? `<button class='btn btn-secondary' data-action='archive-warehouse' data-id='${S.fn.esc(S.state.selectedWarehouseId)}'>Lưu trữ kho</button>` : ''}${canCount && S.state.warehouses.length > 1 ? `<button class='btn btn-secondary' data-action='new-warehouse-transfer'>Điều chuyển kho</button>` : ''}`;
+    const allowTransfers = Boolean(S.state.store.workspaceWorkflow?.features?.multiWarehouse) || (S.state.warehouses || []).length > 1;
     const tabs = [
       ['stock', 'Tồn kho'],
       ['batches', 'Lô & Hạn dùng'],
       ['purchases', 'Nhập hàng'],
       canReceive ? ['supplier-returns', 'Trả hàng NCC'] : null,
       canCount ? ['stock-count', 'Kiểm kê'] : null,
-      canReceive ? ['transfers', 'Điều chuyển'] : null,
+      canReceive && allowTransfers ? ['transfers', 'Điều chuyển'] : null,
     ].filter(Boolean);
     const activeTab = tabs.some(function (t) { return t[0] === S.state.inventoryTab; }) ? S.state.inventoryTab : 'stock';
     const tabBar = `<div class='inventory-subtabs' role='tablist' aria-label='Nghiệp vụ kho hàng'>${tabs.map(function (t) {

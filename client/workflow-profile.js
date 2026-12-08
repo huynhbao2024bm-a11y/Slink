@@ -563,6 +563,100 @@
     </section>`;
   };
 
+  const MODEL_CAPABILITIES = {
+    cafe: {
+      supportsVariants: false,
+      supportsSerialWarranty: false,
+      supportsBarcodePrimary: false,
+      supportsGiftCards: true,
+      supportsLoyalty: true,
+      catalogTitle: 'Thực đơn',
+      itemNoun: 'món',
+      itemPlaceholder: 'VD: Cà phê sữa đá, Trà đào cam sả',
+      defaultUnit: 'ly',
+      unitPresets: ['ly', 'cốc', 'chai', 'lon', 'phần', 'hộp', 'kg', 'lít'],
+    },
+    restaurant: {
+      supportsVariants: false,
+      supportsSerialWarranty: false,
+      supportsBarcodePrimary: false,
+      supportsGiftCards: true,
+      supportsLoyalty: true,
+      catalogTitle: 'Thực đơn',
+      itemNoun: 'món',
+      itemPlaceholder: 'VD: Bò lúc lắc, Lẩu thái hải sản',
+      defaultUnit: 'phần',
+      unitPresets: ['phần', 'đĩa', 'tô', 'nồi', 'ly', 'chai', 'lon', 'kg'],
+    },
+    hotel: {
+      supportsVariants: false,
+      supportsSerialWarranty: false,
+      supportsBarcodePrimary: false,
+      supportsGiftCards: false,
+      supportsLoyalty: true,
+      catalogTitle: 'Dịch vụ & Minibar',
+      itemNoun: 'dịch vụ',
+      itemPlaceholder: 'VD: Nước suối, Giặt ủi, Đưa đón sân bay',
+      defaultUnit: 'lượt',
+      unitPresets: ['lượt', 'chai', 'lon', 'gói', 'bộ', 'giờ', 'đêm'],
+    },
+    fashion: {
+      supportsVariants: true,
+      supportsSerialWarranty: true,
+      supportsBarcodePrimary: true,
+      supportsGiftCards: true,
+      supportsLoyalty: true,
+      catalogTitle: 'Sản phẩm',
+      itemNoun: 'sản phẩm',
+      itemPlaceholder: 'VD: Áo thun cotton, Quần jean ống rộng',
+      defaultUnit: 'cái',
+      unitPresets: ['cái', 'chiếc', 'bộ', 'đôi', 'hộp', 'túi'],
+    },
+    general: {
+      supportsVariants: true,
+      supportsSerialWarranty: true,
+      supportsBarcodePrimary: true,
+      supportsGiftCards: true,
+      supportsLoyalty: true,
+      catalogTitle: 'Sản phẩm',
+      itemNoun: 'sản phẩm',
+      itemPlaceholder: 'VD: Áo thun cotton, Quần jean ống rộng',
+      defaultUnit: 'cái',
+      unitPresets: ['cái', 'chiếc', 'bộ', 'đôi', 'hộp', 'túi'],
+    },
+    wholesale: {
+      supportsVariants: false,
+      supportsSerialWarranty: false,
+      supportsBarcodePrimary: true,
+      supportsGiftCards: false,
+      supportsLoyalty: false,
+      catalogTitle: 'Hàng hóa',
+      itemNoun: 'hàng hóa',
+      itemPlaceholder: 'VD: Thùng nước ngọt 24 lon, Gạo ST25 5kg',
+      defaultUnit: 'thùng',
+      unitPresets: ['thùng', 'kiện', 'hộp', 'lốc', 'bao', 'cái', 'kg'],
+    },
+    warehouse: {
+      supportsVariants: false,
+      supportsSerialWarranty: false,
+      supportsBarcodePrimary: true,
+      supportsGiftCards: false,
+      supportsLoyalty: false,
+      catalogTitle: 'Hàng hóa',
+      itemNoun: 'hàng hóa',
+      itemPlaceholder: 'VD: Thùng nước ngọt 24 lon, Gạo ST25 5kg',
+      defaultUnit: 'thùng',
+      unitPresets: ['thùng', 'kiện', 'hộp', 'lốc', 'bao', 'cái', 'kg'],
+    },
+  };
+
+  /** Returns normalized UI and workflow capabilities for a business model. */
+  S.fn.modelCaps = function modelCaps(modelId) {
+    const id = modelId || S.state.store?.workspaceWorkflow?.model || 'general';
+    const base = MODEL_CAPABILITIES[id] || MODEL_CAPABILITIES.general;
+    return { ...base, unitPresets: base.unitPresets.slice() };
+  };
+
   document.addEventListener('click', ev => {
     const btn = ev.target?.closest?.('[data-action]');
     if (!btn) return;

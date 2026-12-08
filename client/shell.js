@@ -206,13 +206,16 @@
 
 
   S.fn.openLegalModal = function openLegalModal(kind) {
-    const allowed = ['terms', 'privacy', 'payment-policy', 'service-policy'];
-    const k = allowed.includes(kind) ? kind : 'terms';
+    const alias = { payment: 'payment-policy', service: 'service-policy' };
+    const normalized = alias[kind] || kind;
+    const allowed = ['terms', 'privacy', 'payment-policy', 'service-policy', 'dpa'];
+    const k = allowed.includes(normalized) ? normalized : 'terms';
     const titles = {
       terms: 'Điều khoản sử dụng',
-      privacy: 'Chính sách bảo mật',
-      'payment-policy': 'Chính sách thanh toán & hoàn tiền',
-      'service-policy': 'Chính sách cung cấp dịch vụ',
+      privacy: 'Chính sách bảo vệ dữ liệu cá nhân',
+      'payment-policy': 'Chính sách thanh toán & Hoàn tiền',
+      'service-policy': 'Chính sách cung cấp dịch vụ & SLA',
+      dpa: 'Thỏa thuận xử lý dữ liệu (DPA)',
     };
     const title = titles[k] || 'Điều khoản sử dụng';
     const legal = window.SlinkLegalContent;
