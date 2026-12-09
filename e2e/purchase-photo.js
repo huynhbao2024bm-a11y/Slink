@@ -38,7 +38,7 @@ async function exerciseReceipt(page, setFixture) {
     await form.waitFor({ state: 'hidden' });
     await page.evaluate(() => window.Slink.fn.openReceive());
     await form.waitFor();
-    await form.locator('input[type=file]').setInputFiles({ name: 'phieu.jpg', mimeType: 'image/jpeg', buffer: image });
+    await form.locator('#receive-ai-invoice-input').setInputFiles({ name: 'phieu.jpg', mimeType: 'image/jpeg', buffer: image });
   }
   const confirm = page.getByRole('button', { name: 'Xác nhận nhập kho' });
   const summary = form.locator('[data-photo-summary]');
@@ -98,7 +98,7 @@ async function exerciseReceipt(page, setFixture) {
   await startReceipt({ total_vnd: '220000', items: [paper] });
   await form.locator('[name=warehouseId]').selectOption(seed.otherWarehouseId);
   await form.locator('[name=note]').fill('Ghi chú trong lúc chờ');
-  const useProposal = form.getByRole('button', { name: 'Dùng kết quả đọc ảnh' });
+  const useProposal = form.locator('[data-apply-photo-draft]');
   await useProposal.waitFor();
   assert.equal(await summary.count(), 0);
   await useProposal.click();
@@ -113,7 +113,7 @@ async function exerciseReceipt(page, setFixture) {
   assert.ok(await form.isVisible());
 
   setFixture({ too_many_rows: true, items: [] });
-  await form.locator('input[type=file]').setInputFiles({ name: 'retry.jpg', mimeType: 'image/jpeg', buffer: image });
+  await form.locator('#receive-ai-invoice-input').setInputFiles({ name: 'retry.jpg', mimeType: 'image/jpeg', buffer: image });
   await page.getByText(/Phiếu có hơn 50 dòng/).first().waitFor();
   assert.match(await summary.innerText(), /Kho phụ/);
   assert.equal(await form.locator('[name=note]').inputValue(), 'Ghi chú trong lúc chờ');

@@ -9,6 +9,7 @@ const { lockLodging } = require('./lodging-night-close');
 const ROOT = '/api/stores/:storeId/ops';
 const roles = new Set(['owner', 'manager', 'cashier']);
 const managers = new Set(['owner', 'manager']);
+const einvoiceRoles = new Set(['owner', 'manager', 'accountant']);
 
 function fail(status, code, message) {
   throw new ApiError(status, code, message);
@@ -64,8 +65,9 @@ function registerOpsWave22Routes(app, { pool, env }) {
         if (method !== 'GET') requireCsrf(req, env);
         const s = id(req.params.storeId);
         const out = await withStore(pool, user.userId, s, (c, m) => {
-          if (!roles.has(m.role)) fail(403, 'forbidden', 'Không có quyền truy cập.');
-          if (managerOnly && !managers.has(m.role)) fail(403, 'forbidden', 'Chỉ quản lý/chủ cửa hàng được thao tác.');
+          const allowed = roles.has(m.role) || (managerOnly === 'einvoice' && einvoiceRoles.has(m.role));
+          if (!allowed) fail(403, 'forbidden', 'Không có quyền truy cập.');
+          if (managerOnly === true && !managers.has(m.role)) fail(403, 'forbidden', 'Chỉ quản lý/chủ cửa hàng được thao tác.');
           return handle(c, s, user.userId, req, m);
         });
         return res.code(out.code || 200).send(out.data);
@@ -333,7 +335,7 @@ function registerOpsWave22Routes(app, { pool, env }) {
     );
     await audit(c, s, u, 'einvoice_transmitted_sandbox', 'einvoice_document', eid, lookupCode);
     return { data: { einvoice: upd.rows[0] } };
-  }, true);
+  }, 'einvoice');
 
   // Cụm 74 (CA-31, TT-22, HH-20, BH-28): Omnichannel / Food-app webhook ingest + dedupe + SKU resolution
   add('POST', '/channels/webhook-ingest', async (c, s, u, req) => {

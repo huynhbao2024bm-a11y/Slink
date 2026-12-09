@@ -1,5 +1,17 @@
 # Slink — Delivery roadmap and evidence ledger
 
+## 2026-12-09 — Diễn tập vận hành thực tế 7 mô hình × 5 vai trò nhân viên & RBAC
+
+- **Scope & Bug fixes:**
+  - Khắc phục thiếu phân quyền RBAC trên `server/ops-extensions.js` (thay tập vai trò cứng bằng `assertOpsPolicy` dùng `hasPermission` từ `server/rbac.js` cho `accountant` và `stockkeeper`, đồng thời giữ `/finance/periods/lock` chỉ dành cho `owner`) và `server/ops-wave22.js` (cho phép `accountant` phát hành/truyền hóa đơn điện tử tại `POST /ops/einvoices/:id/transmit`).
+  - Cập nhật selector upload hóa đơn OCR hiện đại trên `e2e/purchase-photo.js` (`#receive-ai-invoice-input`, `[data-apply-photo-draft]`).
+  - Bổ sung bộ kiểm thử vận hành thực tế toàn diện `server/test/realworld-operations.test.js` (API/DB/RLS) và `e2e/realworld-all-models-roles-browser.js` (Chrome Desktop `1440×900` + Mobile `390×844`).
+- **Evidence passed:**
+  - `node --test server/test/realworld-operations.test.js` -> `9/9 pass` (`cafe`, `restaurant`, `hotel`, `fashion`, `wholesale`, `warehouse`, `general`, 5 vai trò `owner`/`manager`/`cashier`/`stockkeeper`/`accountant`, lời mời `/staff/invitations` & `/staff/direct-create`, giới hạn giảm giá thu ngân, phạm vi kho A/B, khóa ca/tạm ứng/chốt lương, TT152, hóa đơn điện tử, RLS đa cửa hàng, `idempotency-key`, đồng bộ offline).
+  - `node --test server/test/*.test.js` -> `190 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo`.
+  - Chrome Playwright E2E hiện đại (`8/8 PASS`): `realworld-all-models-roles-browser.js` (cả 7 mô hình + 5 vai trò trong cùng cửa hàng, luồng `/invite#invite=...`, bán hàng POS live, 0 lỗi console/pageerror/5xx, 0 tràn ngang), `onboarding-and-settings-browser.js`, `commercial-responsive.js`, `dining-remedy-browser.js`, `lodging-rates-browser.js`, `wholesale-pricing-browser.js`, `client-cache-performance.js`, `purchase-photo.js`. *(Ghi chú: 10 script E2E cũ viết trước đợt Calm Redesign phụ thuộc selector accordion `<details>` cũ không còn dùng trong UI mới.)*
+  - `node scripts/production-preflight.js` -> `ALL PRODUCTION PREFLIGHT CHECKS PASSED.`
+
 ## 2026-12-08 — Chuẩn hóa mức Production, Bảo mật/SEO & Diễn tập PostgreSQL 18
 
 - **Scope:** Khắc phục lỗ hổng dependency production, đồng bộ `assertRuntimeSchema` tới migration `20261206180000_onboarding_wizard_lock_and_modules.sql`, sửa quyền execute `slink_app` trên PGlite cho control-plane RPC, cho phép `https://img.vietqr.io` trong Helmet CSP, chuẩn hóa portal `/yeu-cau-du-lieu` (`noindex, nofollow`, `Cache-Control: no-store`, luồng đăng nhập sạch giữ 401/403 trên `/api/privacy/requests*`), đồng bộ hợp đồng biến môi trường (`render.yaml`, `.env.example`) và thêm cổng kiểm tra `scripts/production-preflight.js` (`pnpm prod:preflight`).

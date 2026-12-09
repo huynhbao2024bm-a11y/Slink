@@ -4,10 +4,40 @@ const { randomUUID } = require('node:crypto');
 const { authenticate, requireCsrf, ApiError } = require('./auth');
 const { UUID_PATTERN, withStore } = require('./db');
 const { canAccessWarehouse } = require('./warehouse-access');
+const { hasPermission } = require('./rbac');
 
 const ROOT = '/api/stores/:storeId/ops';
 const roles = new Set(['owner', 'manager', 'cashier']);
 const managers = new Set(['owner', 'manager']);
+const inventoryReaders = new Set(['owner', 'manager', 'stockkeeper', 'cashier']);
+
+function assertOpsPolicy(m, policy) {
+  if (policy === 'finance_read') {
+    if (!['owner', 'manager', 'accountant'].includes(m.role) && !hasPermission(m, 'view_reports') && !hasPermission(m, 'record_cashbook')) {
+      fail(403, 'forbidden', 'Tài khoản này không có quyền xem dữ liệu kế toán và tài chính.');
+    }
+    return;
+  }
+  if (policy === 'finance_write') {
+    if (managers.has(m.role) || (m.role === 'accountant' && hasPermission(m, 'record_cashbook'))) return;
+    fail(403, 'forbidden', 'Chỉ quản lý hoặc kế toán có quyền thu chi mới được thao tác.');
+  }
+  if (policy === 'inventory_read') {
+    if (!inventoryReaders.has(m.role) && !hasPermission(m, 'edit_products')) {
+      fail(403, 'forbidden', 'Không có quyền xem dữ liệu kho hàng.');
+    }
+    return;
+  }
+  if (policy === 'inventory_write') {
+    if (managers.has(m.role) || hasPermission(m, 'edit_products')) return;
+    fail(403, 'forbidden', 'Chỉ quản lý hoặc nhân viên kho có quyền hàng hóa mới được thao tác.');
+  }
+  if (policy === true || policy === 'manager') {
+    if (!managers.has(m.role)) fail(403, 'forbidden', 'Chỉ quản lý/chủ cửa hàng được thao tác.');
+    return;
+  }
+  if (!roles.has(m.role)) fail(403, 'forbidden', 'Không có quyền truy cập.');
+}
 
 function fail(status, code, message) {
   throw new ApiError(status, code, message);
@@ -49,7 +79,7 @@ async function audit(c, s, u, act, kind, rid, reason = '') {
 }
 
 function registerOpsExtensionsRoutes(app, { pool, env }) {
-  function add(method, suffix, handle, managerOnly = false) {
+  function add(method, suffix, handle, policy = 'pos') {
     app.route({
       method,
       url: ROOT + suffix,
@@ -59,8 +89,7 @@ function registerOpsExtensionsRoutes(app, { pool, env }) {
         if (method !== 'GET') requireCsrf(req, env);
         const s = id(req.params.storeId);
         const out = await withStore(pool, user.userId, s, (c, m) => {
-          if (!roles.has(m.role)) fail(403, 'forbidden', 'Không có quyền truy cập.');
-          if (managerOnly && !managers.has(m.role)) fail(403, 'forbidden', 'Chỉ quản lý/chủ cửa hàng được thao tác.');
+          assertOpsPolicy(m, policy);
           return handle(c, s, user.userId, req, m);
         });
         return res.code(out.code || 200).send(out.data);
@@ -73,7 +102,7 @@ function registerOpsExtensionsRoutes(app, { pool, env }) {
     const locks = (await c.query('SELECT id, period_month, locked, locked_at, reopen_reason, reopened_at FROM finance_period_locks WHERE store_id=$1 ORDER BY period_month DESC', [s])).rows;
     const budgets = (await c.query('SELECT id, period_month, scope_name, revenue_target_vnd::text, expense_budget_vnd::text FROM finance_budgets WHERE store_id=$1 ORDER BY period_month DESC, scope_name', [s])).rows;
     return { data: { periodLocks: locks, budgets } };
-  });
+  }, 'finance_read');
 
   add('POST', '/finance/periods/lock', async (c, s, u, req, m) => {
     if (m.role !== 'owner') fail(403, 'forbidden', 'Chỉ chủ cửa hàng được khóa/mở lại kỳ kế toán.');
@@ -113,7 +142,7 @@ function registerOpsExtensionsRoutes(app, { pool, env }) {
     );
     await audit(c, s, u, 'budget_saved', 'finance_budget', q.rows[0].id, `${month}:${scope}`);
     return { code: 201, data: { budget: q.rows[0] } };
-  }, true);
+  }, 'finance_write');
 
   add('GET', '/finance/pnl-by-warehouse', async (c, s) => {
     const byWarehouse = (await c.query(
@@ -133,13 +162,13 @@ function registerOpsExtensionsRoutes(app, { pool, env }) {
       [s]
     )).rows[0].out_vnd;
     return { data: { byWarehouse, totalCashOutflowVnd: totalOutflow } };
-  });
+  }, 'finance_read');
 
   // 2. Reconciliation batches (DT-18, DT-19, CA-32, BH-27)
   add('GET', '/reconciliation', async (c, s) => {
     const rows = (await c.query('SELECT id, source_kind, reference, expected_vnd::text, matched_vnd::text, fee_vnd::text, discrepancy_vnd::text, status, notes, created_at FROM reconciliation_batches WHERE store_id=$1 ORDER BY created_at DESC LIMIT 100', [s])).rows;
     return { data: { batches: rows } };
-  });
+  }, 'finance_read');
 
   add('POST', '/reconciliation', async (c, s, u, req) => {
     const b = req.body || {};
@@ -162,7 +191,7 @@ function registerOpsExtensionsRoutes(app, { pool, env }) {
     );
     await audit(c, s, u, 'reconciliation_recorded', 'reconciliation_batch', q.rows[0].id, `${kind}:${ref}`);
     return { code: 201, data: { batch: q.rows[0] } };
-  }, true);
+  }, 'finance_write');
 
   // 3. E-invoice POS / MTT & Tax breakdown (BH-31, BH-32, HH-15, DT-17)
   add('POST', '/products/:id/tax-catalog', async (c, s, u, req) => {
@@ -180,7 +209,7 @@ function registerOpsExtensionsRoutes(app, { pool, env }) {
     if (!q.rowCount) fail(404, 'product_not_found', 'Không tìm thấy hàng hóa.');
     await audit(c, s, u, 'product_catalog_attrs_updated', 'product', pid);
     return { data: { product: q.rows[0] } };
-  }, true);
+  }, 'inventory_write');
 
   add('POST', '/einvoices', async (c, s, u, req) => {
     const b = req.body || {};
@@ -202,7 +231,7 @@ function registerOpsExtensionsRoutes(app, { pool, env }) {
     );
     await audit(c, s, u, 'einvoice_' + kind, 'einvoice_document', q.rows[0].id, invNum);
     return { code: 201, data: { einvoice: q.rows[0] } };
-  }, true);
+  }, 'finance_write');
 
   // 4. Inventory: extra barcodes, bins, FEFO & quarantine, cross-warehouse size lookup, landed cost, aging & replenishment
   add('POST', '/barcodes', async (c, s, u, req) => {
@@ -217,7 +246,7 @@ function registerOpsExtensionsRoutes(app, { pool, env }) {
     );
     await audit(c, s, u, 'barcode_added', 'product', productId, barcode);
     return { code: 201, data: { extraBarcode: q.rows[0] } };
-  }, true);
+  }, 'inventory_write');
 
   add('GET', '/barcodes/lookup', async (c, s, u, req) => {
     const code = txt(req.query?.code || '', 1, 64, 'Mã vạch');
@@ -227,7 +256,7 @@ function registerOpsExtensionsRoutes(app, { pool, env }) {
       [s, code]
     );
     return { data: { product: q.rows[0] || null } };
-  });
+  }, 'inventory_read');
 
   add('POST', '/bins', async (c, s, u, req) => {
     const b = req.body || {};
@@ -243,7 +272,7 @@ function registerOpsExtensionsRoutes(app, { pool, env }) {
     );
     await audit(c, s, u, 'bin_updated', 'inventory_bin', q.rows[0].id, binCode);
     return { code: 201, data: { bin: q.rows[0] } };
-  }, true);
+  }, 'inventory_write');
 
   add('POST', '/batches/:id/quarantine', async (c, s, u, req) => {
     const bid = id(req.params.id), quarantined = Boolean(req.body?.quarantined);
@@ -256,7 +285,7 @@ function registerOpsExtensionsRoutes(app, { pool, env }) {
     if (!q.rowCount) fail(404, 'batch_not_found', 'Không tìm thấy lô.');
     await audit(c, s, u, quarantined ? 'batch_quarantined' : 'batch_released', 'product_batch', bid, reason);
     return { data: { batch: q.rows[0] } };
-  }, true);
+  }, 'inventory_write');
 
   add('GET', '/batches/fefo-pick', async (c, s, u, req) => {
     const pid = id(req.query?.productId), wid = id(req.query?.warehouseId);
@@ -268,7 +297,7 @@ function registerOpsExtensionsRoutes(app, { pool, env }) {
       [s, pid, wid]
     )).rows;
     return { data: { fefoBatches: rows } };
-  });
+  }, 'inventory_read');
 
   add('GET', '/inventory/health', async (c, s) => {
     const lowStock = (await c.query(
@@ -286,7 +315,7 @@ function registerOpsExtensionsRoutes(app, { pool, env }) {
       [s]
     )).rows;
     return { data: { lowStockSuggestions: lowStock, crossWarehouseAvailability: crossWarehouseSizes } };
-  });
+  }, 'inventory_read');
 
   add('POST', '/inventory/landed-cost-allocate', async (c, s, u, req) => {
     const b = req.body || {};
@@ -304,7 +333,7 @@ function registerOpsExtensionsRoutes(app, { pool, env }) {
     });
     await audit(c, s, u, 'landed_cost_allocated', 'store', s, `Extra=${extraCost}`);
     return { data: { extraCostVnd: extraCost.toString(), allocated } };
-  }, true);
+  }, 'inventory_write');
 
   // 5. No-receipt & Cross-branch retail returns (TT-15, TT-16, TT-17)
   add('POST', '/returns/unlinked', async (c, s, u, req, m) => {
