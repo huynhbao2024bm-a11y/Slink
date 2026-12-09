@@ -385,13 +385,18 @@ function registerControlPlaneRoutes(app, { pool, env }) {
     requireCsrf(request, env);
     const { storeId } = request.params;
     const months = Number(request.body?.months);
+    const tier = request.body?.tier == null || request.body?.tier === '' ? 'pro' : String(request.body.tier).trim().toLowerCase();
+    const planCode = request.body?.planCode ? String(request.body.planCode).trim().toLowerCase() : null;
     const code = String(request.body?.promoCode || '').trim().toUpperCase() || null;
     const senderNote = String(request.body?.senderNote || '').trim().slice(0, 300);
-    if (!Number.isInteger(months) || months < 1 || months > 60) {
+    if (!Number.isInteger(months) || months < 1 || months > 60 || !['pro', 'business'].includes(tier)) {
       throw new ApiError(400, 'invalid_plan', 'Gói nâng cấp không hợp lệ.');
     }
+    if (planCode && !/^[a-z0-9_-]{2,40}$/.test(planCode)) {
+      throw new ApiError(400, 'invalid_plan', 'Mã gói không hợp lệ.');
+    }
     if (code && !/^[A-Z0-9_-]{3,32}$/.test(code)) throw new ApiError(400, 'invalid_promo', 'Mã khuyến mãi không hợp lệ.');
-    return withStore(pool, auth.userId, storeId, (client) => callStore(client, 'create-order', storeId, { months, code, senderNote }));
+    return withStore(pool, auth.userId, storeId, (client) => callStore(client, 'create-order', storeId, { months, tier, planCode, code, senderNote }));
   });
 
   // 4. Admin Global Search (Ctrl/Cmd + K)

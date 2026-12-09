@@ -24,6 +24,85 @@ function renderPublishedPolicy(published) {
 
 const IDENTITY = ['legalName','registrationNumber','issuedOn','issuedBy','address','phone','email','fanpage','zalo','ministryUrl','ministryImage'];
 
+const DEFAULT_PRICING_PLANS = [
+  {
+    code: 'pro_monthly',
+    tier: 'pro',
+    billingCycle: 'monthly',
+    months: 1,
+    name: 'Pro Tháng',
+    badge: 'Phổ biến nhất',
+    priceVnd: 99000,
+    promoVnd: null,
+    savingsLabel: '',
+    description: 'Đầy đủ nghiệp vụ cho 1 cửa hàng chuyên nghiệp.',
+    features: [
+      'Đủ 5 mô hình: Cà phê, Nhà hàng, Khách sạn, Thời trang & Bán sỉ',
+      'Tối đa 10 thiết bị & phân quyền 5 vai trò nhân viên',
+      'Báo cáo lãi lỗ thời gian thực & sổ sách kế toán TT152',
+      'Trợ lý AI tiêu chuẩn (đọc ảnh hóa đơn, lên đơn nhanh)',
+    ],
+    hidden: false,
+  },
+  {
+    code: 'pro_yearly',
+    tier: 'pro',
+    billingCycle: 'yearly',
+    months: 12,
+    name: 'Pro Năm',
+    badge: 'Tặng 2 tháng',
+    priceVnd: 1188000,
+    promoVnd: 990000,
+    savingsLabel: 'Tiết kiệm 198.000 ₫ (tặng 2 tháng)',
+    description: 'Thanh toán 1 năm chỉ tính 10 tháng, cộng dồn thời hạn khi gia hạn.',
+    features: [
+      'Toàn bộ tính năng gói Pro theo tháng',
+      'Tiết kiệm 198.000 ₫/năm (~82.500 ₫/tháng)',
+      'Ưu đãi cộng dồn ngày sử dụng khi gia hạn sớm',
+      'Lưu giữ toàn bộ dữ liệu cửa hàng vĩnh viễn',
+    ],
+    hidden: false,
+  },
+  {
+    code: 'business_monthly',
+    tier: 'business',
+    billingCycle: 'monthly',
+    months: 1,
+    name: 'Business Tháng',
+    badge: 'Đa chi nhánh',
+    priceVnd: 179000,
+    promoVnd: null,
+    savingsLabel: '',
+    description: 'Dành cho cửa hàng quy mô lớn, chuỗi đa kho & hóa đơn điện tử.',
+    features: [
+      'Toàn bộ tính năng gói Pro',
+      'Không giới hạn thiết bị, nhân viên & kho/chi nhánh',
+      'Kết nối phát hành hóa đơn điện tử (e-Invoice) & hạn mức AI cao',
+      'Hỗ trợ kỹ thuật ưu tiên SLA nhanh & xuất chứng từ đầy đủ',
+    ],
+    hidden: false,
+  },
+  {
+    code: 'business_yearly',
+    tier: 'business',
+    billingCycle: 'yearly',
+    months: 12,
+    name: 'Business Năm',
+    badge: 'Ưu đãi cao nhất',
+    priceVnd: 2148000,
+    promoVnd: 1779000,
+    savingsLabel: 'Tiết kiệm 369.000 ₫ + Setup 1-1',
+    description: 'Trọn gói vận hành doanh nghiệp bán lẻ & cài đặt dữ liệu ban đầu 1-1.',
+    features: [
+      'Toàn bộ tính năng Business theo tháng (~148.250 ₫/tháng)',
+      'Tiết kiệm 369.000 ₫/năm khi thanh toán cả năm',
+      'Tặng gói hỗ trợ nhập dữ liệu & đào tạo vận hành 1-1',
+      'Ưu tiên SLA hỗ trợ trực tiếp & hóa đơn điện tử',
+    ],
+    hidden: false,
+  },
+];
+
 const DEFAULT_CONFIG_ENTRIES = {
   flags: { orderAi: true, purchaseAi: true, channelAi: true, trainingSamples: false },
   'feature-flags': {
@@ -32,7 +111,7 @@ const DEFAULT_CONFIG_ENTRIES = {
     ai_channel_order: { enabled: true, killSwitch: false, rolloutPercent: 100, allowedPlans: ['free', 'trial', 'pro'], allowedStoreIds: [], description: 'Điền đơn kênh sàn TMĐT bằng AI' },
     auto_tax_report: { enabled: true, killSwitch: false, rolloutPercent: 100, allowedPlans: ['trial', 'pro'], allowedStoreIds: [], description: 'Xuất sổ sách kế toán TT152/2025' },
     offline_pos_sync: { enabled: true, killSwitch: false, rolloutPercent: 100, allowedPlans: ['free', 'trial', 'pro'], allowedStoreIds: [], description: 'Bán hàng ngoại tuyến & đồng bộ hàng đợi' },
-    e_invoice_beta: { enabled: false, killSwitch: false, rolloutPercent: 0, allowedPlans: ['pro'], allowedStoreIds: [], description: 'Kết nối phát hành hóa đơn điện tử' },
+    e_invoice_beta: { enabled: false, killSwitch: false, rolloutPercent: 0, allowedPlans: ['pro', 'business'], allowedStoreIds: [], description: 'Kết nối phát hành hóa đơn điện tử' },
   },
   vietqr: {
     enabled: false,
@@ -161,7 +240,7 @@ function validateConfig(key, revision, input) {
     const out = {};
     for (const [fk, fv] of Object.entries(input)) {
       if (!/^[a-z0-9_]{2,64}$/.test(fk) || !fv || typeof fv !== 'object') return invalid();
-      const plans = Array.isArray(fv.allowedPlans) ? fv.allowedPlans.filter(p => ['free','trial','pro'].includes(p)) : ['free','trial','pro'];
+      const plans = Array.isArray(fv.allowedPlans) ? fv.allowedPlans.filter(p => ['free','trial','pro','business'].includes(p)) : ['free','trial','pro','business'];
       const stores = Array.isArray(fv.allowedStoreIds) ? fv.allowedStoreIds.map(s => string(String(s), 64)).filter(Boolean).slice(0, 200) : [];
       out[fk] = {
         enabled: boolean(fv.enabled),
@@ -249,15 +328,28 @@ function validateConfig(key, revision, input) {
     const seen = new Set();
     const plans = rawPlans.slice(0, 12).map(plan => {
       const months = integer(plan?.months, 1, 60);
-      if (seen.has(months)) return invalid();
-      seen.add(months);
+      const tier = plan?.tier == null || plan?.tier === '' ? 'pro' : string(String(plan.tier), 20).toLowerCase();
+      if (!['pro', 'business'].includes(tier)) return invalid();
+      const dedupKey = `${tier}:${months}`;
+      if (seen.has(dedupKey)) return invalid();
+      seen.add(dedupKey);
       const price = integer(plan.priceVnd, 1, 1000000000);
+      const cycle = plan?.billingCycle == null || plan?.billingCycle === ''
+        ? (months >= 12 ? 'yearly' : 'monthly')
+        : string(String(plan.billingCycle), 20).toLowerCase();
+      if (!['monthly', 'yearly'].includes(cycle)) return invalid();
+      const rawCode = plan?.code == null || plan?.code === '' ? `${tier}_${months}m` : string(String(plan.code), 40).toLowerCase();
+      if (!/^[a-z0-9_-]{2,40}$/.test(rawCode)) return invalid();
       return {
+        code: rawCode,
+        tier,
+        billingCycle: cycle,
         months,
-        name: string(plan.name || `Gói ${months} tháng`, 80),
+        name: string(plan.name || `${tier === 'business' ? 'Business' : 'Pro'} ${months} tháng`, 80),
         badge: string(plan.badge || '', 40),
         priceVnd: price,
         promoVnd: plan.promoVnd == null ? null : integer(plan.promoVnd, 1, price),
+        savingsLabel: string(plan.savingsLabel || '', 80),
         description: string(plan.description || '', 500),
         features: Array.isArray(plan.features) ? plan.features.slice(0, 15).map(f => string(String(f), 160)).filter(Boolean) : [],
         hidden: boolean(plan.hidden ?? false),
@@ -301,7 +393,10 @@ function isFeatureEnabled(config, flagKey, { storeId = '', plan = 'free', storeO
   if (!ff) return true;
   if (ff.killSwitch || !ff.enabled) return false;
   if (Array.isArray(ff.allowedStoreIds) && ff.allowedStoreIds.includes(storeId)) return true;
-  if (Array.isArray(ff.allowedPlans) && ff.allowedPlans.length && !ff.allowedPlans.includes(plan)) return false;
+  if (Array.isArray(ff.allowedPlans) && ff.allowedPlans.length) {
+    const planMatches = ff.allowedPlans.includes(plan) || (plan === 'business' && ff.allowedPlans.includes('pro'));
+    if (!planMatches) return false;
+  }
   const pct = Number(ff.rolloutPercent ?? 100);
   if (pct >= 100) return true;
   if (pct <= 0) return false;
@@ -343,18 +438,19 @@ function publicBanner(config, now = new Date().toISOString()) {
 }
 
 function sanitizePublicPricing(pricing) {
-  if (!pricing || typeof pricing !== 'object') return null;
+  const src = pricing && typeof pricing === 'object' ? pricing : {};
+  const plans = Array.isArray(src.plans) && src.plans.length ? src.plans : DEFAULT_PRICING_PLANS;
   return {
-    plans: Array.isArray(pricing.plans) ? pricing.plans : [],
-    trialDays: pricing.trialDays,
-    enforceAiQuota: Boolean(pricing.enforceAiQuota),
-    enforceAccountingExport: Boolean(pricing.enforceAccountingExport),
-    enforceDeviceSyncLimit: Boolean(pricing.enforceDeviceSyncLimit),
-    trialAi: pricing.trialAi,
-    proAi: pricing.proAi,
-    freeAi: pricing.freeAi,
-    maxFreeDevices: pricing.maxFreeDevices,
-    maxProDevices: pricing.maxProDevices,
+    plans,
+    trialDays: src.trialDays ?? 14,
+    enforceAiQuota: Boolean(src.enforceAiQuota),
+    enforceAccountingExport: Boolean(src.enforceAccountingExport),
+    enforceDeviceSyncLimit: Boolean(src.enforceDeviceSyncLimit),
+    trialAi: src.trialAi ?? 30,
+    proAi: src.proAi ?? 200,
+    freeAi: src.freeAi ?? 10,
+    maxFreeDevices: src.maxFreeDevices ?? 1,
+    maxProDevices: src.maxProDevices ?? 10,
   };
 }
 
@@ -371,6 +467,7 @@ function sanitizePublicFeatureFlags(flags) {
 
 module.exports = {
   DOCUMENTS,
+  DEFAULT_PRICING_PLANS,
   DEFAULT_CONFIG_ENTRIES,
   validateConfig,
   readPublicConfig,

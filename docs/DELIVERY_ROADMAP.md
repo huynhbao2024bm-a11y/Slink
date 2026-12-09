@@ -1,5 +1,16 @@
 # Slink — Delivery roadmap and evidence ledger
 
+## 2026-12-09 (Cập nhật) — Hoàn thiện trang gói & thanh toán `/goi-slink` (`Free` / `Pro 99k & 990k` / `Business 179k & 1.779k`)
+
+- **Scope:**
+  - Migration `server/migrations/20261209140000_subscription_plan_tiers.sql` & `server/runtime-schema.js`: bổ sung `plan_tier` (`pro` | `business`) và `plan_code` xuyên suốt `platform_store_access`, `platform_subscription_checkouts`, `platform_subscription_payments`, `platform_vietqr_orders`, cùng các RPC payOS/VietQR/status.
+  - Backend (`server/platform-config.js`, `server/security-validation.js`, `server/platform-subscriptions.js`, `server/control-plane.js`): mở bảng giá mặc định 4 gói trả phí (`pro_monthly` 99.000đ, `pro_yearly` 990.000đ, `business_monthly` 179.000đ, `business_yearly` 1.779.000đ) song song với gói `Free` (0đ).
+  - Giao diện `/goi-slink` (`admin/subscription.html`, `admin/subscription.js`, `admin/admin.css`) & `client/settings.js`: nút gạt Theo tháng / Theo năm (mặc định Tháng + nhãn tiết kiệm 20%), thẻ gói Miễn phí / Pro / Business, khung tóm tắt thanh toán chi tiết từng dòng ưu đãi, nhập mã giảm giá, sao chép nhanh STK/nội dung VietQR, dải ưu đãi, bảng so sánh quyền lợi "Nhận được gì", FAQ thanh toán, tự nhận diện cửa hàng chủ shop khi đã đăng nhập (không phát 401 console khi chưa đăng nhập) và đồng bộ nhãn `Gói Business` trong Cài đặt.
+- **Evidence passed:**
+  - `node --test server/test/*.test.js` -> 191/191 PASS (`0 fail`, `0 cancelled`, `0 skipped`, `0 todo`), bao gồm `server/test/pricing-tiers-checkout.test.js`, `platform-subscriptions.test.js`, `platform-admin-completion.test.js`, `runtime-schema.test.js`.
+  - Chrome Playwright E2E: `e2e/subscription-pricing-browser.js` + `e2e/commercial-responsive.js` -> PASS (Desktop `1440×900` + Mobile `390×844`, 0 lỗi console/`pageerror`/5xx, 0 tràn ngang).
+  - `node scripts/production-preflight.js` -> `ALL PRODUCTION PREFLIGHT CHECKS PASSED.`
+
 ## 2026-12-09 — Diễn tập vận hành thực tế 7 mô hình × 5 vai trò nhân viên & RBAC
 
 - **Scope & Bug fixes:**
