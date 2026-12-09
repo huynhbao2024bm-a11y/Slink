@@ -22,3 +22,27 @@ test('runtime rejects the pre-upgrade schema before accepting traffic and accept
   }
   await assert.doesNotReject(() => assertRuntimeSchema(db));
 });
+
+test('runtime schema check works for a least-privilege application role', async t => {
+  const { PGlite } = await import('@electric-sql/pglite');
+  const db = new PGlite(); t.after(() => db.close());
+  const directory = path.join(__dirname, '..', 'migrations');
+  for (const name of (await fs.readdir(directory)).filter(n => n.endsWith('.sql')).sort()) {
+    await db.exec(await fs.readFile(path.join(directory, name), 'utf8'));
+  }
+
+  await db.exec(`
+    CREATE ROLE slink_runtime_probe NOLOGIN;
+    GRANT USAGE ON SCHEMA public TO slink_runtime_probe;
+    REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM slink_runtime_probe;
+    SET ROLE slink_runtime_probe;
+  `);
+  const access = await db.query(`
+    SELECT has_table_privilege(current_user, 'public.platform_store_access', 'SELECT') AS can_read_platform_data,
+      EXISTS (SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'platform_store_access' AND column_name = 'plan_tier') AS sees_platform_column
+  `);
+  assert.equal(access.rows[0].can_read_platform_data, false);
+  assert.equal(access.rows[0].sees_platform_column, false);
+  await assert.doesNotReject(() => assertRuntimeSchema(db));
+});
