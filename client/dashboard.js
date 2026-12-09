@@ -49,10 +49,10 @@
 
   S.fn.dashboardQuickActionsHtml = function dashboardQuickActionsHtml() {
     const actions = [];
-    if (S.fn.isProfileRouteEnabled('pos') && S.fn.canAccessRoute('pos')) actions.push(`<button class='quick-action' data-route='pos'><span class='quick-icon'>＋</span><span class='quick-copy'><strong>Tạo đơn hàng</strong><small>Thanh toán tại quầy</small></span></button>`);
-    if (S.fn.hasPerm('editProducts')) actions.push(`<button class='quick-action' data-action='new-product'><span class='quick-icon'>⌕</span><span class='quick-copy'><strong>Thêm sản phẩm</strong><small>Tạo mã hàng mới</small></span></button>`);
-    if (S.fn.hasPerm('manageInventory') || S.fn.hasPerm('recordCashbook')) actions.push(`<button class='quick-action' data-action='receive-stock'><span class='quick-icon'>↙</span><span class='quick-copy'><strong>Nhập hàng</strong><small>Cập nhật tồn và giá vốn</small></span></button>`);
-    if (S.fn.hasPerm('recordCashbook')) actions.push(`<button class='quick-action' data-action='new-expense'><span class='quick-icon'>↗</span><span class='quick-copy'><strong>Ghi khoản thu / chi</strong><small>Đối soát sổ quỹ</small></span></button>`);
+    if (S.fn.isProfileRouteEnabled('pos') && S.fn.canAccessRoute('pos')) actions.push(`<button class='quick-action' data-route='pos'><span class='quick-icon'>＋</span><span class='quick-copy'><strong>Tạo đơn hàng</strong></span></button>`);
+    if (S.fn.hasPerm('editProducts')) actions.push(`<button class='quick-action' data-action='new-product'><span class='quick-icon'>⌕</span><span class='quick-copy'><strong>Thêm sản phẩm</strong></span></button>`);
+    if (S.fn.hasPerm('manageInventory') || S.fn.hasPerm('recordCashbook')) actions.push(`<button class='quick-action' data-action='receive-stock'><span class='quick-icon'>↙</span><span class='quick-copy'><strong>Nhập hàng</strong></span></button>`);
+    if (S.fn.hasPerm('recordCashbook')) actions.push(`<button class='quick-action' data-action='new-expense'><span class='quick-icon'>↗</span><span class='quick-copy'><strong>Thu / chi</strong></span></button>`);
     return actions.join('');
   }
 
@@ -148,20 +148,20 @@
     const hasStock = invTotal > 0 && invOut < invTotal;
     const hasOrders = Boolean((d && Number(d.todayOrderCount) > 0) || S.state.store.orders.length > 0 || Number(S.state.analyticsData?.summary?.orderCount || 0) > 0);
     const steps = [
-      { key: 'settings', label: '1. Cửa hàng & VietQR', desc: 'Điền SĐT hoặc cài ngân hàng nhận chuyển khoản', done: hasStoreInfo, attr: `data-route='settings'` },
-      { key: 'products', label: '2. Thêm hoặc chụp ảnh hàng', desc: 'Tạo sản phẩm đầu tiên hoặc đọc ảnh phiếu nhập', done: hasProducts, attr: S.fn.hasPerm('editProducts') ? `data-action='new-product'` : `data-route='products'` },
-      { key: 'inventory', label: '3. Nhập kho & Mã vạch', desc: 'Cập nhật tồn kho hoặc sinh mã vạch in tem', done: hasStock, attr: `data-route='inventory'` },
-      { key: 'pos', label: '4. Lên đơn POS & Tích điểm', desc: 'Thử bán hàng tại quầy hoặc nói câu lệnh AI', done: hasOrders, attr: `data-route='pos'` },
+      { key: 'settings', label: '1. Cửa hàng & VietQR', done: hasStoreInfo, attr: `data-route='settings'` },
+      { key: 'products', label: '2. Thêm sản phẩm', done: hasProducts, attr: S.fn.hasPerm('editProducts') ? `data-action='new-product'` : `data-route='products'` },
+      { key: 'inventory', label: '3. Nhập kho & Mã vạch', done: hasStock, attr: `data-route='inventory'` },
+      { key: 'pos', label: '4. Lên đơn POS', done: hasOrders, attr: `data-route='pos'` },
     ];
     const doneCount = steps.filter(function (s) { return s.done; }).length;
     if (doneCount === steps.length) return '';
-    return `<section class='onboarding-card' aria-label='Hướng dẫn bắt đầu cửa hàng mới'>
+    return `<section class='onboarding-card' aria-label='Thiết lập nhanh'>
       <div class='onboarding-head'>
-        <div><h2>Hướng dẫn bắt đầu (${doneCount}/${steps.length} bước)</h2><small class='muted'>Hoàn thành 4 bước cơ bản để vận hành cửa hàng trơn tru</small></div>
-        <div class='heading-actions'><button type='button' class='btn btn-secondary' data-action='start-guided-tour' style='min-height:32px;padding:4px 10px'>Xem hướng dẫn từng bước</button><button type='button' class='link-button' data-action='dismiss-onboarding'>Ẩn</button></div>
+        <div><h2>Thiết lập nhanh (${doneCount}/${steps.length})</h2></div>
+        <div class='heading-actions'><button type='button' class='btn btn-secondary' data-action='start-guided-tour' style='min-height:32px;padding:4px 10px'>Hướng dẫn</button><button type='button' class='link-button' data-action='dismiss-onboarding'>Ẩn</button></div>
       </div>
       <div class='onboarding-steps'>${steps.map(function (s) {
-        return `<button type='button' class='onboarding-step ${s.done ? 'is-done' : ''}' ${s.attr}><div class='onboarding-step-top'><span>${s.done ? '✓ Đã xong' : 'Cần làm'}</span><span>→</span></div><strong>${S.fn.esc(s.label)}</strong><small style='display:block;margin-top:4px;color:var(--muted)'>${S.fn.esc(s.desc)}</small></button>`;
+        return `<button type='button' class='onboarding-step ${s.done ? 'is-done' : ''}' ${s.attr}><div class='onboarding-step-top'><span>${s.done ? '✓' : '→'}</span></div><strong>${S.fn.esc(s.label)}</strong></button>`;
       }).join('')}</div>
     </section>`;
   }
@@ -199,7 +199,6 @@
     const cardProfit = `<article class='real-num-card'>
       <span class='real-num-label'>Lãi ròng thật hôm nay</span>
       <strong class='real-num-value'>${canViewProfit ? S.fn.esc(S.fn.moneyVndText(d.todayNetProfitVnd)) : restrictedText}</strong>
-      ${canViewProfit || isLoadingInitial ? '' : `<small class='real-num-sub'>Không có quyền xem</small>`}
     </article>`;
 
     const act = d.actionItems || d.actions || {};

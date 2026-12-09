@@ -173,6 +173,34 @@ async function main() {
       GRANT SELECT, INSERT, UPDATE ON public.pos_prebill_events TO slink_app;
       REVOKE ALL ON public.consumed_security_tickets FROM slink_app;
       GRANT SELECT, INSERT, DELETE ON public.consumed_security_tickets TO slink_app;
+      REVOKE ALL ON public.lodging_rooms, public.lodging_reservations, public.lodging_room_nights,
+        public.dining_tables, public.dining_services, public.dining_service_lines FROM slink_app;
+      GRANT SELECT, INSERT ON public.lodging_rooms, public.lodging_reservations, public.lodging_room_nights,
+        public.dining_tables, public.dining_services, public.dining_service_lines TO slink_app;
+      GRANT UPDATE (condition,version) ON public.lodging_rooms TO slink_app;
+      GRANT UPDATE (room_id,guest_name,guest_count,arrival,departure,nightly_vnd,status,reason,version) ON public.lodging_reservations TO slink_app;
+      GRANT DELETE ON public.lodging_room_nights TO slink_app;
+      GRANT UPDATE (table_id,state,order_id,closed_at) ON public.dining_services TO slink_app;
+      GRANT UPDATE (state,cancel_reason) ON public.dining_service_lines TO slink_app;
+      REVOKE ALL ON public.wholesale_quotes, public.wholesale_quote_lines, public.wholesale_orders,
+        public.wholesale_deliveries, public.wholesale_delivery_lines FROM slink_app;
+      GRANT SELECT, INSERT ON public.wholesale_quotes, public.wholesale_quote_lines, public.wholesale_orders,
+        public.wholesale_deliveries, public.wholesale_delivery_lines TO slink_app;
+      GRANT UPDATE (state) ON public.wholesale_quotes TO slink_app;
+      GRANT UPDATE (state,cancel_reason) ON public.wholesale_orders TO slink_app;
+      REVOKE ALL ON public.lodging_rate_dates FROM slink_app;
+      GRANT SELECT,INSERT,DELETE ON public.lodging_rate_dates TO slink_app;
+      GRANT UPDATE(amount_vnd) ON public.lodging_rate_dates TO slink_app;
+      REVOKE ALL ON public.lodging_housekeeping_jobs FROM slink_app;
+      GRANT SELECT,INSERT ON public.lodging_housekeeping_jobs TO slink_app;
+      GRANT UPDATE(state,assignee_id,version,completed_at,completed_by,inspected_at,inspected_by,last_note) ON public.lodging_housekeeping_jobs TO slink_app;
+      REVOKE ALL ON public.lodging_folio_entries FROM slink_app;
+      GRANT SELECT,INSERT ON public.lodging_folio_entries TO slink_app;
+      GRANT UPDATE(checked_in_day,checked_out_day,nightly_prices) ON public.lodging_reservations TO slink_app;
+      REVOKE ALL ON public.dining_settlements, public.dining_settlement_lines FROM slink_app;
+      GRANT SELECT,INSERT ON public.dining_settlements, public.dining_settlement_lines TO slink_app;
+      GRANT UPDATE(version,party_size,merged_into_id) ON public.dining_services TO slink_app;
+      GRANT UPDATE(service_id,original_service_id,paid_quantity,remake_count) ON public.dining_service_lines TO slink_app;
     `);
   } finally {
     if (locked) await client.query('SELECT pg_advisory_unlock($1)', [741293847]).catch(() => {});

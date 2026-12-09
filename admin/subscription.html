@@ -4,57 +4,247 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
-  <title>Gói Slink</title>
+  <title>Bảng giá &amp; Thanh toán gói Slink</title>
   <link rel="stylesheet" href="/goi-slink/page.css">
   <script defer src="/goi-slink/page.js"></script>
 </head>
-<body class="ops-body">
+<body class="ops-body sub-commercial-body">
+  <header class="sub-topbar">
+    <div class="sub-topbar-inner">
+      <a class="sub-brand" href="/">
+        <span class="sub-brand-mark" aria-hidden="true">S</span>
+        <span class="sub-brand-copy">
+          <strong>Slink</strong>
+          <span>Bảng giá &amp; Thanh toán gói</span>
+        </span>
+      </a>
+      <nav class="sub-topbar-nav" aria-label="Điều hướng">
+        <a class="btn btn-ghost-light btn-sm" href="/legal/payment-policy">Chính sách thanh toán</a>
+        <a class="btn btn-ghost-light btn-sm" href="/lien-he">Hỗ trợ</a>
+        <a class="btn btn-white btn-sm" href="/">← Về ứng dụng</a>
+      </nav>
+    </div>
+  </header>
+
   <div class="sub-page">
-    <header class="sub-header">
-      <div>
-        <h1>Gói dịch vụ Slink</h1>
-        <p class="muted-small" style="margin:0">Nâng cấp hoặc gia hạn gói Pro qua payOS tự động hoặc chuyển khoản VietQR.</p>
+    <main class="sub-main">
+      <div id="store-switcher-wrap" class="sub-card sub-store-bar" hidden>
+        <div class="sub-store-bar-copy">
+          <strong id="store-bar-title">Cửa hàng đang thanh toán</strong>
+          <small id="store-bar-sub" class="muted-small">Thời hạn và hóa đơn áp dụng đúng cho cửa hàng bạn chọn.</small>
+        </div>
+        <div class="sub-store-bar-actions">
+          <select id="billing-store-select" class="sub-select" aria-label="Chọn cửa hàng để thanh toán"></select>
+        </div>
       </div>
-      <div style="display:flex;gap:10px;flex-wrap:wrap">
-        <a class="btn btn-outline btn-sm" href="/huong-dan">Hướng dẫn</a>
-        <a class="btn btn-outline btn-sm" href="/legal/payment-policy">Chính sách thanh toán</a>
-        <a class="btn btn-primary btn-sm" href="/">← Về Slink</a>
-      </div>
-    </header>
-    <main style="display:grid;gap:16px">
-      <p id="billing-notice" class="sub-card" role="status" aria-live="polite" style="margin:0"></p>
-      <section id="billing-order" class="sub-card" hidden>
-        <h2 style="margin-top:0">Yêu cầu thanh toán payOS</h2>
-        <p id="billing-state"></p>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <a id="billing-link" class="btn btn-primary btn-sm" hidden rel="noreferrer">Mở trang payOS</a>
+
+      <p id="billing-notice" class="sub-notice" role="status" aria-live="polite" hidden></p>
+
+      <section id="billing-history" class="sub-card" hidden>
+        <div class="sub-card-head">
+          <h2>Trạng thái gói hiện tại &amp; Lịch sử giao dịch</h2>
+        </div>
+        <div id="billing-plan-summary" class="sub-plan-summary"></div>
+        <div id="billing-tx-list" class="sub-tx-list"></div>
+      </section>
+
+      <section id="billing-order" class="sub-card sub-order-card" hidden>
+        <div class="sub-card-head">
+          <h2>Giao dịch payOS đang xử lý</h2>
+        </div>
+        <p id="billing-state" class="sub-order-state"></p>
+        <div class="sub-action-row">
+          <a id="billing-link" class="btn btn-primary btn-sm" hidden rel="noreferrer">Mở trang thanh toán payOS →</a>
           <button type="button" id="billing-resume" class="btn btn-outline btn-sm" hidden>Lấy lại liên kết</button>
           <button type="button" id="billing-refresh" class="btn btn-outline btn-sm">Kiểm tra giao dịch</button>
           <button type="button" id="billing-cancel" class="btn btn-danger btn-sm" hidden>Hủy yêu cầu</button>
         </div>
       </section>
-      <section class="sub-card">
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px">
-          <div class="field" style="flex:1;min-width:200px">
-            <label for="promo-code-input">Mã khuyến mãi (nếu có)</label>
-            <input id="promo-code-input" type="text" placeholder="VD: SLINK20" maxlength="32" />
+
+      <section class="sub-card sub-pricing-section">
+        <div class="sub-plans-top">
+          <div>
+            <h2>Bảng giá gói dịch vụ Slink</h2>
           </div>
-          <button type="button" id="promo-apply-btn" class="btn btn-outline btn-sm">Áp dụng mã</button>
+          <div id="billing-cycle-toggle" class="sub-cycle-toggle" role="tablist" aria-label="Chu kỳ thanh toán">
+            <button type="button" role="tab" aria-selected="true" class="sub-cycle-btn active" data-cycle="monthly">Theo tháng</button>
+            <button type="button" role="tab" aria-selected="false" class="sub-cycle-btn" data-cycle="yearly">Theo năm <span class="sub-cycle-save">Tiết kiệm đến 20%</span></button>
+          </div>
         </div>
-        <p id="promo-status" class="muted-small" role="status"></p>
-        <section id="billing-plans" class="sub-grid" aria-label="Chọn gói"></section>
+
+        <section id="billing-plans" class="sub-grid-3" aria-label="Chọn gói dịch vụ"></section>
+
+        <section id="checkout-summary-card" class="sub-checkout-summary" hidden aria-label="Chi tiết thanh toán và mã ưu đãi">
+          <div class="sub-checkout-col">
+            <div class="sub-checkout-head">
+              <div>
+                <span class="sub-eyebrow-dark">Tóm tắt đơn gia hạn</span>
+                <h3 id="summary-plan-title">Chưa chọn gói</h3>
+              </div>
+              <span id="summary-plan-badge" class="plan-badge" hidden></span>
+            </div>
+            <div id="summary-lines" class="sub-summary-lines"></div>
+          </div>
+          <div class="sub-checkout-col sub-checkout-actions-col">
+            <div class="promo-bar">
+              <div class="field promo-field">
+                <label for="promo-code-input">Mã ưu đãi / Sự kiện (nếu có)</label>
+                <input id="promo-code-input" type="text" placeholder="VD: SLINK20" maxlength="32" />
+              </div>
+              <button type="button" id="promo-apply-btn" class="btn btn-outline btn-sm">Áp dụng</button>
+            </div>
+            <p id="promo-status" class="muted-small" role="status" style="margin:6px 0 10px"></p>
+            <div id="summary-cta-row" class="sub-summary-ctas"></div>
+          </div>
+        </section>
       </section>
+
       <section id="vietqr-panel" class="sub-card" hidden>
-        <h2 style="margin-top:0">Chuyển khoản nhanh VietQR (Admin duyệt 1 chạm)</h2>
+        <div class="sub-card-head">
+          <h2>Chuyển khoản ngân hàng VietQR</h2>
+        </div>
         <div id="vietqr-content" class="vietqr-box"></div>
-        <div id="vietqr-history" style="margin-top:12px"></div>
+        <div id="vietqr-history" class="sub-vietqr-history"></div>
       </section>
-      <section id="billing-history" class="sub-card" hidden>
-        <h2 style="margin-top:0">Trạng thái gói &amp; Lịch sử giao dịch</h2>
-        <div id="billing-plan-summary" class="muted-small" style="margin-bottom:10px"></div>
-        <div id="billing-tx-list"></div>
+
+      <section class="sub-card" aria-labelledby="offers-heading">
+        <div class="sub-card-head">
+          <h2 id="offers-heading">Các ưu đãi áp dụng khi nâng cấp</h2>
+          <p class="muted-small" style="margin:3px 0 0">Ưu đãi năm, giới thiệu cửa hàng và mã sự kiện đều hiển thị minh bạch trước khi thanh toán.</p>
+        </div>
+        <div class="sub-offers-grid">
+          <article class="sub-offer-item">
+            <span class="sub-offer-tag">Tiết kiệm năm</span>
+            <h3>Pro Năm 990k · Tặng 2 tháng</h3>
+            <p>Chỉ tính tiền 10 tháng (tiết kiệm 198.000 ₫ so với đóng lẻ 99k × 12 tháng, chỉ còn ~82.500 ₫/tháng).</p>
+          </article>
+          <article class="sub-offer-item">
+            <span class="sub-offer-tag">Ưu đãi Business</span>
+            <h3>Business Năm 1.779k · Setup 1-1</h3>
+            <p>Tiết kiệm ngay 369.000 ₫/năm so với giá tháng 179k, kèm hỗ trợ nhập dữ liệu tồn kho ban đầu 1-1.</p>
+          </article>
+          <article class="sub-offer-item">
+            <span class="sub-offer-tag">Giới thiệu bạn bè</span>
+            <h3>Giảm thêm theo link giới thiệu</h3>
+            <p>Cửa hàng mở qua giới thiệu hợp lệ nhận chiết khấu % trực tiếp trên payOS &amp; đơn VietQR ngay trong hóa đơn.</p>
+          </article>
+          <article class="sub-offer-item">
+            <span class="sub-offer-tag">Bảo toàn quyền lợi</span>
+            <h3>Cộng dồn ngày &amp; 3 ngày ân hạn</h3>
+            <p>Gia hạn sớm không mất ngày cũ; quá hạn vẫn có 3 ngày ân hạn và không bao giờ xóa dữ liệu bán hàng.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="sub-card" aria-labelledby="compare-heading">
+        <div class="sub-card-head">
+          <h2 id="compare-heading">Bảng so sánh chi tiết — Bạn nhận được gì?</h2>
+          <p class="muted-small" style="margin:3px 0 0">Đối chiếu đầy đủ quyền lợi giữa gói Miễn phí, Pro và Business.</p>
+        </div>
+        <div class="sub-compare-wrap">
+          <table class="sub-compare-table">
+            <thead>
+              <tr>
+                <th scope="col">Tính năng &amp; Quyền lợi</th>
+                <th scope="col">Miễn phí<br><small>0 ₫ / mãi mãi</small></th>
+                <th scope="col" class="is-col-pro">Pro<br><small>99k/tháng · 990k/năm</small></th>
+                <th scope="col" class="is-col-biz">Business<br><small>179k/tháng · 1.779k/năm</small></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Bán hàng tại quầy (POS), giỏ giữ, ngoại tuyến (Offline Sync)</td>
+                <td><span class="cmp-yes">✓ Đầy đủ</span></td>
+                <td><span class="cmp-yes">✓ Đầy đủ</span></td>
+                <td><span class="cmp-yes">✓ Đầy đủ</span></td>
+              </tr>
+              <tr>
+                <td>Sổ quỹ tiền mặt/ngân hàng chuẩn số nguyên VND</td>
+                <td>Cơ bản</td>
+                <td><span class="cmp-yes">✓ Lãi lỗ thời gian thực</span></td>
+                <td><span class="cmp-yes">✓ Đa chi nhánh hợp nhất</span></td>
+              </tr>
+              <tr>
+                <td>Số thiết bị &amp; nhân viên phân quyền (Chủ, Quản lý, Thu ngân, Thủ kho, Kế toán)</td>
+                <td>1 thiết bị · 1 tài khoản chủ</td>
+                <td>Tối đa 10 thiết bị · 5 vai trò</td>
+                <td><strong>Không giới hạn</strong></td>
+              </tr>
+              <tr>
+                <td>Số kho hàng &amp; điều chuyển liên kho</td>
+                <td>1 kho mặc định</td>
+                <td>Đa kho cơ bản + Kiểm kê CSV</td>
+                <td><strong>Đa chi nhánh không giới hạn</strong></td>
+              </tr>
+              <tr>
+                <td>Nghiệp vụ 5 mô hình (Cà phê, Nhà hàng, Khách sạn, Thời trang, Bán sỉ)</td>
+                <td>14 ngày dùng thử Pro</td>
+                <td><span class="cmp-yes">✓ Đủ cả 5 mô hình</span></td>
+                <td><span class="cmp-yes">✓ Đủ 5 mô hình + B2B nâng cao</span></td>
+              </tr>
+              <tr>
+                <td>Xuất sổ sách thuế &amp; kế toán chuẩn Thông tư 152</td>
+                <td><span class="cmp-no">—</span></td>
+                <td><span class="cmp-yes">✓ Xuất TT152 / Excel</span></td>
+                <td><span class="cmp-yes">✓ TT152 + Khóa kỳ kế toán</span></td>
+              </tr>
+              <tr>
+                <td>Phát hành Hóa đơn điện tử (e-Invoice Hub)</td>
+                <td><span class="cmp-no">—</span></td>
+                <td><span class="cmp-no">—</span></td>
+                <td><span class="cmp-yes">✓ Kết nối phát hành trực tiếp</span></td>
+              </tr>
+              <tr>
+                <td>Trợ lý AI (đọc ảnh hóa đơn nhập hàng, lên đơn giọng nói/TMĐT)</td>
+                <td>10 lượt dùng thử</td>
+                <td>Hạn mức tiêu chuẩn (200 lượt)</td>
+                <td><strong>Hạn mức cao &amp; ưu tiên xử lý</strong></td>
+              </tr>
+              <tr>
+                <td>Ưu đãi thanh toán theo năm &amp; hỗ trợ</td>
+                <td>Giữ dữ liệu vĩnh viễn</td>
+                <td>Tặng 2 tháng (990k/năm)</td>
+                <td>Tiết kiệm 369k (1.779k/năm) + Setup 1-1 &amp; SLA ưu tiên</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="sub-card" aria-labelledby="faq-heading">
+        <div class="sub-card-head">
+          <h2 id="faq-heading">Câu hỏi thường gặp về thanh toán</h2>
+        </div>
+        <div class="sub-faq-list">
+          <details class="sub-faq-item">
+            <summary>Tôi chưa đăng nhập hoặc mới tạo cửa hàng thì thanh toán như thế nào?</summary>
+            <p>Cửa hàng mới có sẵn 14 ngày dùng thử Pro miễn phí. Sau khi đăng nhập với tài khoản Chủ cửa hàng và quay lại trang này (hoặc bấm <em>Cài đặt → Gói dịch vụ Slink</em>), hệ thống sẽ tự nhận diện cửa hàng để bạn tạo đơn payOS hoặc mã VietQR ngay.</p>
+          </details>
+          <details class="sub-faq-item">
+            <summary>Khi hết hạn gói Pro hoặc Business, dữ liệu cửa hàng có bị mất không?</summary>
+            <p>Không bao giờ mất. Sau khi hết hạn, cửa hàng có thêm 3 ngày ân hạn, sau đó chuyển về gói Miễn phí với toàn bộ đơn hàng, khách hàng, công nợ và tồn kho được giữ nguyên.</p>
+          </details>
+          <details class="sub-faq-item">
+            <summary>Nếu tôi gia hạn sớm khi gói cũ vẫn còn ngày thì sao?</summary>
+            <p>Số tháng mới được cộng dồn trực tiếp vào mốc hết hạn hiện tại (`pro_until`). Nếu bạn nâng từ Pro lên Business, quyền lợi Business được kích hoạt ngay sau khi thanh toán thành công.</p>
+          </details>
+          <details class="sub-faq-item">
+            <summary>Khác biệt giữa thanh toán payOS và chuyển khoản VietQR thủ công là gì?</summary>
+            <p><strong>payOS</strong> kích hoạt tự động trong vài giây ngay sau khi ngân hàng báo có (hỗ trợ áp dụng ưu đãi giới thiệu). <strong>VietQR</strong> cho phép bạn nhập thêm mã khuyến mãi sự kiện (`SLINK...`) và gửi duyệt chứng từ đối soát.</p>
+          </details>
+        </div>
       </section>
     </main>
+
+    <footer class="sub-footer">
+      <span>Mọi giao dịch đều được lưu vết kiểm toán và hỗ trợ xuất chứng từ.</span>
+      <nav class="sub-footer-links" aria-label="Pháp lý thanh toán">
+        <a href="/legal/payment-policy">Chính sách thanh toán &amp; Hoàn tiền</a>
+        <a href="/legal/service-policy">Cam kết dịch vụ &amp; SLA</a>
+        <a href="/legal/terms">Điều khoản sử dụng</a>
+        <a href="/lien-he">Liên hệ hỗ trợ</a>
+      </nav>
+    </footer>
   </div>
 </body>
 </html>

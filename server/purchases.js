@@ -83,9 +83,13 @@ function registerPurchaseRoutes(app, { pool, env }) {
     const { items, total } = parsePurchaseLines(body);
     const offline = normalizeOffline(body.offline);
     const offlineVersions = {};
-    if (offline) for (const item of body.items || []) {
-      if (!Number.isSafeInteger(item.expectedProductVersion) || item.expectedProductVersion < 1) throw new ApiError(400, 'offline_product_version_required', 'Thiếu phiên bản mặt hàng của phiếu nhập chờ.');
-      offlineVersions[item.productId] = item.expectedProductVersion;
+    if (offline) {
+      const rawItems = Array.isArray(body.items) ? body.items : [{ productId: body.productId, expectedProductVersion: body.expectedProductVersion }];
+      for (const item of rawItems) {
+        if (typeof item?.productId !== 'string' || !UUID_PATTERN.test(item.productId)) throw new ApiError(400, 'validation_error', 'Mã mặt hàng nhập chờ không hợp lệ.');
+        if (!Number.isSafeInteger(item.expectedProductVersion) || item.expectedProductVersion < 1) throw new ApiError(400, 'offline_product_version_required', 'Thiếu phiên bản mặt hàng của phiếu nhập chờ.');
+        offlineVersions[item.productId.toLowerCase()] = item.expectedProductVersion;
+      }
     }
     const warehouseIdInput = body.warehouseId || null;
     if (warehouseIdInput !== null && (typeof warehouseIdInput !== 'string' || !UUID_PATTERN.test(warehouseIdInput))) throw new ApiError(400, 'validation_error', 'Kho nhận hàng không hợp lệ.');
@@ -225,14 +229,13 @@ function registerPurchaseRoutes(app, { pool, env }) {
           [storeId, product.id, item.unitCostVnd.toString(), purchaseId, auth.userId]
         );
         if (product.inventory_tracked) {
-          await client.query(
-            `UPDATE inventory_balances SET on_hand = on_hand + $3::numeric, version = version + 1, updated_at = now()
-             WHERE store_id = $1 AND product_id = $2 AND warehouse_id = $4`,
-            [storeId, product.id, qty, warehouseId]
-          );
           const balance = await client.query(
-            `SELECT on_hand::text AS on_hand FROM inventory_balances WHERE store_id = $1 AND product_id = $2 AND warehouse_id = $3`,
-            [storeId, product.id, warehouseId]
+            `INSERT INTO inventory_balances (store_id, warehouse_id, product_id, on_hand)
+             VALUES ($1, $4, $2, $3::numeric)
+             ON CONFLICT (store_id, warehouse_id, product_id)
+             DO UPDATE SET on_hand = inventory_balances.on_hand + $3::numeric, version = inventory_balances.version + 1, updated_at = now()
+             RETURNING on_hand::text AS on_hand`,
+            [storeId, product.id, qty, warehouseId]
           );
           await client.query(
             `INSERT INTO inventory_movements (store_id, warehouse_id, product_id, movement_type, quantity_delta, quantity_after,

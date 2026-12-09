@@ -1667,7 +1667,6 @@
     }
     else if (action === 'export-csv') S.fn.exportCsv(button.dataset.dataset || 'products', '', '', button);
     else if (action === 'export-customers') S.fn.exportCsv('customers', '', '', button);
-    else if (action === 'settings-tab') { S.dom.modal.querySelectorAll('.settings-tab').forEach(function (el) { el.classList.toggle('active', el === button); }); }
     else if (action === 'archive-product') S.fn.archiveProduct(id);
     else if (action === 'new-staff-invite') S.fn.openStaffInvite();
     else if (action === 'new-staff-direct') S.fn.openStaffDirectCreateModal();

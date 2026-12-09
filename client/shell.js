@@ -18,15 +18,18 @@
     { id: 'staff', label: 'Nhân viên', icon: 'users' },
     { id: 'audit', label: 'Nhật ký', icon: 'clock' },
     { id: 'settings', label: 'Cài đặt', icon: 'settings' },
+    { id: 'lodging', label: 'Lưu trú', icon: 'home' },
+    { id: 'dining', label: 'Phục vụ bàn', icon: 'cart' },
+    { id: 'wholesale', label: 'Bán sỉ / đại lý', icon: 'receipt' },
     { id: 'channels', label: 'Kênh bán', icon: 'shop' },
     { id: 'workspace', label: 'Quản lý', icon: 'layers' },
     { id: 'affiliate', label: 'Link của tôi', icon: 'tag' },
   ];
 
   S.state.sidebarGroups = [
-    { title: '', routes: ['dashboard'] },
+    { title: '', routes: ['dashboard', 'lodging', 'dining', 'wholesale'] },
     { title: 'Hàng hóa', routes: ['products', 'inventory', 'inventory-count', 'inventory-transfer'] },
-    { title: 'Giao dịch', routes: ['orders', 'inventory-receive', 'promotions'] },
+    { title: 'Giao dịch', routes: ['orders', 'inventory-receive', 'promotions', 'channels'] },
     { title: 'Đối tác', routes: ['customers', 'suppliers'] },
     { title: 'Tài chính & Báo cáo', routes: ['finance', 'reports'] },
     { title: 'Hệ thống', routes: ['staff', 'audit', 'settings'] },
@@ -67,7 +70,12 @@
     truck: '<path d="M3 5h12v12H3zM15 9h4l3 4v4h-7z"/><circle cx="7.5" cy="18" r="1.8"/><circle cx="18.5" cy="18" r="1.8"/>',
     shop: '<path d="M4 10v10h16V10M3 10l2-6h14l2 6"/><path d="M3 10a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0M9 20v-6h6v6"/>',
     help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4.5 1.5c-1.1 1.1-2 1.3-2 3m0 3h.01"/>',
-    mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>'
+    mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+    coffee: '<path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><path d="M6 2v3M10 2v3M14 2v3"/>',
+    utensils: '<path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/>',
+    bed: '<path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/>',
+    shirt: '<path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"/>',
+    boxes: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>'
   };
 
 
@@ -110,9 +118,9 @@
     }
     const showModeTabs = mode === 'login' || mode === 'register';
     const modeTabs = showModeTabs
-      ? `<div class='auth-mode-tabs' data-tab-glider-host role='tablist' aria-label='Tài khoản'>
-          <button type='button' role='tab' aria-selected='${mode === 'login'}' class='auth-mode-tab ${mode === 'login' ? 'active' : ''}' data-action='auth-mode' data-mode='login'>Đăng nhập</button>
-          <button type='button' role='tab' aria-selected='${mode === 'register'}' class='auth-mode-tab ${mode === 'register' ? 'active' : ''}' data-action='auth-mode' data-mode='register'>Tạo cửa hàng mới</button>
+      ? `<div class='auth-mode-tabs glass-pill' data-tab-glider-host role='tablist' aria-label='Tài khoản'>
+          <button type='button' role='tab' aria-selected='${mode === 'login'}' class='auth-mode-tab spring-interactive ${mode === 'login' ? 'active' : ''}' data-action='auth-mode' data-mode='login'>Đăng nhập</button>
+          <button type='button' role='tab' aria-selected='${mode === 'register'}' class='auth-mode-tab spring-interactive ${mode === 'register' ? 'active' : ''}' data-action='auth-mode' data-mode='register'>Tạo tài khoản</button>
         </div>`
       : '';
     if (isApp) {
@@ -138,13 +146,21 @@
     }
 
     const brandHtml = S.fn.slinkBrandLogoHtml ? S.fn.slinkBrandLogoHtml() : `<span class='brand-mark' aria-hidden='true'><svg viewBox='0 0 32 32'><path d='M8 8.5h16v5H13v2h11v8H8v-5h11v-2H8z' fill='currentColor'/><circle cx='24.5' cy='7.5' r='2.5' fill='#c8f36c'/></svg></span><span class='brand-name'>slink<span class='brand-period'>.</span></span>`;
+    const isInviteMode = ['invite-confirm', 'invite-register', 'invite-login'].includes(mode);
+    const inviteBanner = isInviteMode && S.state.invitationInfo
+      ? `<div class='auth-invited-banner'>
+          <span class='role-pill is-role-invited'><i class='role-pill-dot' aria-hidden='true'></i>Tài khoản được mời</span>
+          <strong>${S.fn.esc(S.state.invitationInfo.storeName)}</strong>
+          ${S.fn.renderRolePill?.(S.state.invitationInfo.role) || ''}
+        </div>`
+      : '';
     const asideHtml = S.fn.renderAuthPortalAside ? S.fn.renderAuthPortalAside(mode) : '';
     const cardInnerHtml = `${modeTabs}
+      ${inviteBanner}
       <h1>${S.fn.esc(title)}</h1>
       ${subtitle ? `<p class='auth-portal-subtitle'>${S.fn.esc(subtitle)}</p>` : ''}
       ${message ? `<div class='auth-message ${tone === 'error' ? 'error' : ''}'>${message}</div>` : ''}
       ${body}
-      <div class='auth-footnote'>Dữ liệu tách biệt theo từng cửa hàng.</div>
       <nav class='legal-links' aria-label='Thông tin pháp lý'><a href='/legal/privacy'>Chính sách quyền riêng tư</a><a href='/legal/terms'>Điều khoản sử dụng</a></nav>`;
 
     document.title = `${title} — Slink`;
@@ -190,13 +206,16 @@
 
 
   S.fn.openLegalModal = function openLegalModal(kind) {
-    const allowed = ['terms', 'privacy', 'payment-policy', 'service-policy'];
-    const k = allowed.includes(kind) ? kind : 'terms';
+    const alias = { payment: 'payment-policy', service: 'service-policy' };
+    const normalized = alias[kind] || kind;
+    const allowed = ['terms', 'privacy', 'payment-policy', 'service-policy', 'dpa'];
+    const k = allowed.includes(normalized) ? normalized : 'terms';
     const titles = {
       terms: 'Điều khoản sử dụng',
-      privacy: 'Chính sách bảo mật',
-      'payment-policy': 'Chính sách thanh toán & hoàn tiền',
-      'service-policy': 'Chính sách cung cấp dịch vụ',
+      privacy: 'Chính sách bảo vệ dữ liệu cá nhân',
+      'payment-policy': 'Chính sách thanh toán & Hoàn tiền',
+      'service-policy': 'Chính sách cung cấp dịch vụ & SLA',
+      dpa: 'Thỏa thuận xử lý dữ liệu (DPA)',
     };
     const title = titles[k] || 'Điều khoản sử dụng';
     const legal = window.SlinkLegalContent;
@@ -218,7 +237,9 @@
 
   S.fn.authPasswordField = function authPasswordField(id, name, label, autocomplete, confirmationFor) {
     const confirmationAttribute = confirmationFor ? ` data-password-confirm-for='${S.fn.esc(confirmationFor)}'` : '';
-    return `<div class='form-field'><label class='input-label' for='${S.fn.esc(id)}'>${S.fn.esc(label)}</label><div class='auth-password-control'><input class='input auth-password-input' id='${S.fn.esc(id)}' name='${S.fn.esc(name)}' type='password' autocomplete='${S.fn.esc(autocomplete)}' required minlength='${name === 'password' || name === 'newPassword' ? '12' : '1'}' maxlength='128'${confirmationAttribute}/><button class='auth-password-toggle' type='button' data-action='toggle-password' data-target='${S.fn.esc(id)}' aria-label='Hiện mật khẩu' aria-pressed='false' title='Hiện mật khẩu'><svg viewBox='0 0 24 24' aria-hidden='true'><path d='M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z'/><circle cx='12' cy='12' r='2.7'/></svg></button></div></div>`;
+    const needMin12 = name === 'password' && autocomplete === 'new-password' || name === 'newPassword';
+    const placeholder = confirmationFor ? 'Nhập lại mật khẩu…' : needMin12 ? 'Tối thiểu 12 ký tự…' : 'Nhập mật khẩu…';
+    return `<div class='form-field'><label class='input-label' for='${S.fn.esc(id)}'>${S.fn.esc(label)}</label><div class='auth-password-control'><input class='input auth-password-input' id='${S.fn.esc(id)}' name='${S.fn.esc(name)}' type='password' autocomplete='${S.fn.esc(autocomplete)}' placeholder='${S.fn.esc(placeholder)}' required minlength='${name === 'password' || name === 'newPassword' ? '12' : '1'}' maxlength='128'${confirmationAttribute}/><button class='auth-password-toggle' type='button' data-action='toggle-password' data-target='${S.fn.esc(id)}' aria-label='Hiện mật khẩu' aria-pressed='false' title='Hiện mật khẩu'><svg viewBox='0 0 24 24' aria-hidden='true'><path d='M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z'/><circle cx='12' cy='12' r='2.7'/></svg></button></div></div>`;
   }
 
 
@@ -241,10 +262,10 @@
   ];
 
   S.state.businessProfileNavigation = {
-    retail: ['dashboard', 'pos', 'products', 'orders', 'inventory', 'inventory-count', 'inventory-transfer', 'inventory-receive', 'promotions', 'customers', 'suppliers', 'finance', 'reports', 'staff', 'audit', 'settings'],
+    retail: ['dashboard', 'pos', 'products', 'orders', 'inventory', 'inventory-count', 'inventory-transfer', 'inventory-receive', 'promotions', 'customers', 'suppliers', 'finance', 'reports', 'staff', 'audit', 'settings', 'lodging'],
     online: ['dashboard', 'pos', 'products', 'orders', 'inventory', 'customers', 'suppliers', 'finance', 'reports', 'settings'],
     warehouse: ['dashboard', 'inventory', 'inventory-count', 'inventory-transfer', 'inventory-receive', 'products', 'orders', 'pos', 'suppliers', 'finance', 'reports', 'settings'],
-    large_business: ['dashboard', 'pos', 'products', 'orders', 'inventory', 'inventory-count', 'inventory-transfer', 'inventory-receive', 'promotions', 'customers', 'suppliers', 'finance', 'reports', 'staff', 'audit', 'settings'],
+    large_business: ['dashboard', 'pos', 'products', 'orders', 'inventory', 'inventory-count', 'inventory-transfer', 'inventory-receive', 'promotions', 'customers', 'suppliers', 'finance', 'reports', 'staff', 'audit', 'settings', 'lodging'],
     unsure: ['dashboard', 'pos', 'products', 'orders', 'inventory', 'customers', 'finance', 'reports', 'settings'],
   };
 
@@ -258,6 +279,7 @@
 
 
   S.fn.isProfileRouteEnabled = function isProfileRouteEnabled(routeId) {
+    if(routeId==='lodging'&&S.state.store.workspaceWorkflow?.lodging)return true;
     const profileRoutes = S.state.businessProfileNavigation[S.state.store.businessProfile] || S.state.businessProfileNavigation.unsure;
     return profileRoutes.includes(routeId) || ['finance', 'settings'].includes(routeId);
   }
@@ -458,15 +480,7 @@
 
 
   S.fn.scheduleInitialGuidedTour = function scheduleInitialGuidedTour() {
-    if (!S.state.authSession || !S.state.store.id || S.fn.guidedTourWasSeen()) return;
-    const products = S.state.store?.products || [];
-    const orders = S.state.store?.orders || [];
-    if (S.state.page !== 'dashboard' || products.length > 0 || orders.length > 0) return;
-    window.setTimeout(function () {
-      if (S.state.page === 'dashboard' && S.dom.modal.hidden && !S.fn.guidedTourWasSeen()) {
-        S.fn.startGuidedTour(false);
-      }
-    }, 900);
+    return;
   }
 
 
@@ -704,7 +718,11 @@
     let subtitle = '';
     let body = '';
     const captchaHtml = S.fn.renderCaptchaField();
-    const passwordMeterHtml = `<div class='auth-password-meter' data-password-meter><div class='auth-password-meter-track'><span class='auth-password-meter-bar'></span></div><small class='auth-password-meter-hint'>Tối thiểu 12 ký tự để bảo vệ cửa hàng</small></div>`;
+    const passwordMeterHtml = `<div class='auth-password-meter' data-password-meter><div class='auth-password-meter-track'><span class='auth-password-meter-bar'></span></div></div>`;
+    const authTermsHtml = `<label class='auth-terms-box'>
+      <input type='checkbox' name='acceptTerms' value='1' required/>
+      <span>Tôi đồng ý với <button type='button' class='link-button auth-legal-inline' data-action='open-legal' data-kind='terms'>Điều khoản sử dụng</button> và <span style='white-space:nowrap'><button type='button' class='link-button auth-legal-inline' data-action='open-legal' data-kind='privacy'>Chính sách bảo mật</button>&nbsp;*</span></span>
+    </label>`;
     const firebaseQuickButtonsHtml = S.state.firebaseConfig?.enabled
       ? `<div class='auth-oauth-divider'><span>hoặc</span></div>
          <div class='auth-oauth-group'>
@@ -716,63 +734,61 @@
       : '';
     if (S.state.authMode === 'firebase-onboarding' && S.state.firebasePendingIdToken) {
       const profile = S.state.firebasePendingProfile || {};
-      const identityLabel = profile.email
-        ? `Tài khoản Google: ${profile.email}`
-        : 'Thiết lập cửa hàng mới trên Slink';
-      title = 'Hoàn tất khởi tạo cửa hàng';
+      const identityLabel = profile.email || '';
+      title = 'Hoàn tất tạo tài khoản';
       subtitle = identityLabel;
-      body = `<form class='auth-form' data-auth-form='firebase-onboarding'><div class='form-field'><label class='input-label' for='auth-name'>Tên của bạn</label><input class='input' id='auth-name' name='displayName' autocomplete='name' value='${S.fn.esc(profile.displayName || '')}' required minlength='2' maxlength='120'/></div><div class='form-field'><label class='input-label' for='auth-store'>Tên cửa hàng</label><input class='input' id='auth-store' name='storeName' value='${S.fn.esc(S.state.registrationStoreName || '')}' autocomplete='organization' required minlength='2' maxlength='160' placeholder='Ví dụ: Linh Chi Boutique'/></div><input type='hidden' name='workspaceMode' value='shop'/>${referralSignupField()}<button class='btn btn-primary auth-submit' type='submit'>Hoàn tất &amp; vào cửa hàng →</button></form><button class='auth-switch' type='button' data-action='firebase-cancel-onboarding'>← Dùng tài khoản khác</button>`;
+      body = `<form class='auth-form' data-auth-form='firebase-onboarding'><div class='form-field'><label class='input-label' for='auth-name'>Họ và tên</label><input class='input' id='auth-name' name='displayName' autocomplete='name' value='${S.fn.esc(profile.displayName || '')}' required minlength='2' maxlength='120'/></div><div class='form-field'><label class='input-label' for='auth-store'>Tên cửa hàng</label><input class='input' id='auth-store' name='storeName' value='${S.fn.esc(S.state.registrationStoreName || '')}' autocomplete='organization' required minlength='2' maxlength='160'/></div><input type='hidden' name='workspaceMode' value='shop'/>${referralSignupField()}${authTermsHtml}<button class='btn btn-primary auth-submit' type='submit'>Hoàn tất &amp; tiếp tục →</button></form><button class='auth-switch' type='button' data-action='firebase-cancel-onboarding'>← Dùng tài khoản khác</button>`;
     } else if (S.state.authMode === 'verify-email') {
       const pendingEmail = S.state.pendingVerifyEmail || '';
-      title = 'Xác nhận email tài khoản';
-      subtitle = pendingEmail ? `Đã gửi thư tới ${pendingEmail}` : 'Mở liên kết trong email hoặc dán mã xác nhận vào ô bên dưới.';
+      title = 'Xác nhận email';
+      subtitle = pendingEmail || '';
       body = `<div class='auth-verify-actions'>
-          ${S.state.firebaseConfig?.enabled ? `<button class='btn btn-primary auth-submit' type='button' data-action='firebase-check-verified'>Tôi đã bấm liên kết trong email → Vào cửa hàng</button>` : ''}
+          ${S.state.firebaseConfig?.enabled ? `<button class='btn btn-primary auth-submit' type='button' data-action='firebase-check-verified'>Đã xác nhận qua email →</button>` : ''}
         </div>
         <form class='auth-form' data-auth-form='verify-code'>
-          <div class='form-field'><label class='input-label' for='auth-verify-code'>Mã xác nhận hoặc liên kết từ email</label><input class='input' id='auth-verify-code' name='code' autocomplete='off' required maxlength='2048' placeholder='Dán mã oobCode hoặc liên kết xác nhận trong email'/></div>
-          <button class='btn ${S.state.firebaseConfig?.enabled ? 'btn-secondary' : 'btn-primary'} auth-submit' type='submit'>Xác nhận mã</button>
+          <div class='form-field'><label class='input-label' for='auth-verify-code'>Mã xác nhận</label><input class='input' id='auth-verify-code' name='code' autocomplete='off' required maxlength='2048' placeholder='Dán mã hoặc liên kết xác nhận'/></div>
+          <button class='btn ${S.state.firebaseConfig?.enabled ? 'btn-secondary' : 'btn-primary'} auth-submit' type='submit'>Xác nhận</button>
         </form>
         <div class='auth-secondary-links'>
-          <button class='link-button' type='button' data-action='auth-mode' data-mode='resend'>Gửi lại email xác nhận</button>
-          <button class='link-button' type='button' data-action='auth-mode' data-mode='login'>← Quay lại đăng nhập</button>
+          <button class='link-button' type='button' data-action='auth-mode' data-mode='resend'>Gửi lại email</button>
+          <button class='link-button' type='button' data-action='auth-mode' data-mode='login'>← Đăng nhập</button>
         </div>`;
     } else if (S.state.authMode === 'invite-confirm' && S.state.invitationInfo) {
-      title = 'Xác nhận tham gia cửa hàng';
-      subtitle = `Bạn được mời vào ${S.state.invitationInfo.storeName} với vai trò ${S.fn.staffRoleName(S.state.invitationInfo.role)}.`;
-      body = `<form class='auth-form' data-auth-form='invite-accept'><p class='muted'>Lời mời dành cho ${S.fn.esc(S.state.invitationInfo.email)}.</p><button class='btn btn-primary auth-submit' type='submit'>Tham gia cửa hàng</button></form><button class='auth-switch' type='button' data-action='leave-invitation'>Để sau</button>`;
-    } else if (S.state.authMode === 'invite-register') {
       title = 'Tham gia cửa hàng';
+      subtitle = `${S.state.invitationInfo.storeName} · ${S.fn.staffRoleName(S.state.invitationInfo.role)}`;
+      body = `<form class='auth-form' data-auth-form='invite-accept'><button class='btn btn-primary auth-submit' type='submit'>Xác nhận tham gia</button></form><button class='auth-switch' type='button' data-action='leave-invitation'>Để sau</button>`;
+    } else if (S.state.authMode === 'invite-register') {
+      title = 'Tạo tài khoản nhân viên';
       subtitle = S.state.invitationInfo ? `${S.state.invitationInfo.storeName} · ${S.fn.staffRoleName(S.state.invitationInfo.role)}` : '';
-      body = `<form class='auth-form' data-auth-form='invite-register'><div class='auth-form-row-2'><div class='form-field'><label class='input-label' for='auth-name'>Tên của bạn</label><input class='input' id='auth-name' name='displayName' autocomplete='name' required minlength='2' maxlength='120'/></div><div class='form-field'><label class='input-label' for='auth-email'>Email được mời</label><input class='input' id='auth-email' name='email' type='email' value='${S.fn.esc(S.state.invitationInfo ? S.state.invitationInfo.email : '')}' readonly/></div></div><div class='auth-form-row-2'>${S.fn.authPasswordField('auth-password', 'password', 'Mật khẩu (≥ 12 ký tự)', 'new-password')}${S.fn.authPasswordField('auth-password-confirm', 'passwordConfirm', 'Nhập lại mật khẩu', 'new-password', 'auth-password')}</div>${passwordMeterHtml}<button class='btn btn-primary auth-submit' type='submit'>Tạo tài khoản và tham gia</button></form><button class='auth-switch' type='button' data-action='auth-mode' data-mode='invite-login'>Đã có tài khoản? Đăng nhập</button>`;
+      body = `<form class='auth-form' data-auth-form='invite-register'><div class='auth-form-row-2'><div class='form-field'><label class='input-label' for='auth-name'>Họ và tên</label><input class='input' id='auth-name' name='displayName' autocomplete='name' required minlength='2' maxlength='120'/></div><div class='form-field'><label class='input-label' for='auth-email'>Email được mời</label><input class='input' id='auth-email' name='email' type='email' value='${S.fn.esc(S.state.invitationInfo ? S.state.invitationInfo.email : '')}' readonly/></div></div><div class='auth-form-row-2'>${S.fn.authPasswordField('auth-password', 'password', 'Mật khẩu (≥ 12 ký tự)', 'new-password')}${S.fn.authPasswordField('auth-password-confirm', 'passwordConfirm', 'Nhập lại mật khẩu', 'new-password', 'auth-password')}</div>${passwordMeterHtml}${authTermsHtml}<button class='btn btn-primary auth-submit' type='submit'>Tạo tài khoản &amp; tham gia</button></form><button class='auth-switch' type='button' data-action='auth-mode' data-mode='invite-login'>← Đã có tài khoản? Đăng nhập</button>`;
     } else if (S.state.authMode === 'register') {
-      title = 'Tạo cửa hàng mới';
-      subtitle = 'Không gian riêng theo từng cửa hàng, chuẩn VND.';
-      body = `<form class='auth-form' data-auth-form='register'><input type='hidden' name='workspaceMode' value='shop'/><div class='auth-form-row-2'><div class='form-field'><label class='input-label' for='auth-name'>Tên của bạn</label><input class='input' id='auth-name' name='displayName' autocomplete='name' required minlength='2' maxlength='120'/></div><div class='form-field' data-shop-registration><label class='input-label' for='auth-store'>Tên cửa hàng</label><input class='input' id='auth-store' name='storeName' value='${S.fn.esc(S.state.registrationStoreName || '')}' autocomplete='organization' required minlength='2' maxlength='160'/></div></div><div class='form-field'><label class='input-label' for='auth-email'>Email quản trị</label><input class='input' id='auth-email' name='email' type='email' autocomplete='email' required maxlength='254'/></div><div class='auth-form-row-2'>${S.fn.authPasswordField('auth-password', 'password', 'Mật khẩu (≥ 12 ký tự)', 'new-password')}${S.fn.authPasswordField('auth-password-confirm', 'passwordConfirm', 'Nhập lại mật khẩu', 'new-password', 'auth-password')}</div> ${passwordMeterHtml}${captchaHtml}${referralSignupField()}<button class='btn btn-primary auth-submit' type='submit'>Tạo cửa hàng miễn phí →</button></form>${firebaseQuickButtonsHtml}`;
+      title = 'Tạo tài khoản mới';
+      subtitle = '';
+      body = `<form class='auth-form' data-auth-form='register'><input type='hidden' name='workspaceMode' value='shop'/><div class='auth-form-row-2'><div class='form-field'><label class='input-label' for='auth-name'>Họ và tên</label><input class='input' id='auth-name' name='displayName' placeholder='Nguyễn Văn An' autocomplete='name' required minlength='2' maxlength='120'/></div><div class='form-field' data-shop-registration><label class='input-label' for='auth-store'>Tên cửa hàng</label><input class='input' id='auth-store' name='storeName' placeholder='VD: Cà Phê Sáng' value='${S.fn.esc(S.state.registrationStoreName || '')}' autocomplete='organization' required minlength='2' maxlength='160'/></div></div><div class='form-field'><label class='input-label' for='auth-email'>Email quản trị</label><input class='input' id='auth-email' name='email' type='email' placeholder='chuquan@cuahang.vn' autocomplete='email' required maxlength='254'/></div><div class='auth-form-row-2'>${S.fn.authPasswordField('auth-password', 'password', 'Mật khẩu (≥ 12 ký tự)', 'new-password')}${S.fn.authPasswordField('auth-password-confirm', 'passwordConfirm', 'Nhập lại mật khẩu', 'new-password', 'auth-password')}</div>${passwordMeterHtml}${captchaHtml}${referralSignupField()}${authTermsHtml}<button class='btn btn-primary auth-submit' type='submit'>Tạo tài khoản →</button></form>${firebaseQuickButtonsHtml}`;
     } else if (S.state.authMode === 'resend') {
       title = 'Gửi lại email xác nhận';
-      subtitle = S.state.firebaseConfig?.enabled ? 'Nhập email và mật khẩu để Firebase gửi lại liên kết / mã xác nhận.' : '';
+      subtitle = '';
       const needPwdForFirebase = Boolean(S.state.firebaseConfig?.enabled && !(window.firebase?.auth?.()?.currentUser));
-      body = `<form class='auth-form' data-auth-form='resend'><div class='form-field'><label class='input-label' for='auth-email'>Email</label><input class='input' id='auth-email' name='email' type='email' autocomplete='email' value='${S.fn.esc(S.state.pendingVerifyEmail || '')}' required maxlength='254'/></div>${needPwdForFirebase && !S.state.pendingVerifyPassword ? S.fn.authPasswordField('auth-resend-password', 'password', 'Mật khẩu tài khoản', 'current-password') : ''}${captchaHtml}<button class='btn btn-primary auth-submit' type='submit'>Gửi email xác nhận mới</button></form><div class='auth-secondary-links'><button class='link-button' type='button' data-action='auth-mode' data-mode='verify-email'>Đã có mã xác nhận?</button><button class='link-button' type='button' data-action='auth-mode' data-mode='login'>← Quay lại đăng nhập</button></div>`;
+      body = `<form class='auth-form' data-auth-form='resend'><div class='form-field'><label class='input-label' for='auth-email'>Email</label><input class='input' id='auth-email' name='email' type='email' autocomplete='email' value='${S.fn.esc(S.state.pendingVerifyEmail || '')}' required maxlength='254'/></div>${needPwdForFirebase && !S.state.pendingVerifyPassword ? S.fn.authPasswordField('auth-resend-password', 'password', 'Mật khẩu', 'current-password') : ''}${captchaHtml}<button class='btn btn-primary auth-submit' type='submit'>Gửi email xác nhận</button></form><div class='auth-secondary-links'><button class='link-button' type='button' data-action='auth-mode' data-mode='verify-email'>Nhập mã xác nhận</button><button class='link-button' type='button' data-action='auth-mode' data-mode='login'>← Đăng nhập</button></div>`;
     } else if (S.state.authMode === 'reset') {
       title = 'Đặt lại mật khẩu';
-      subtitle = 'Slink sẽ gửi liên kết và mã xác nhận đặt lại mật khẩu qua email.';
-      body = `<form class='auth-form' data-auth-form='reset'><div class='form-field'><label class='input-label' for='auth-email'>Email</label><input class='input' id='auth-email' name='email' type='email' autocomplete='email' required maxlength='254'/></div>${captchaHtml}<button class='btn btn-primary auth-submit' type='submit'>Gửi email đặt lại mật khẩu</button></form><div class='auth-secondary-links'><button class='link-button' type='button' data-action='auth-mode' data-mode='reset-complete'>Đã có mã xác nhận trong email?</button><button class='link-button' type='button' data-action='auth-mode' data-mode='login'>← Quay lại đăng nhập</button></div>`;
+      subtitle = '';
+      body = `<form class='auth-form' data-auth-form='reset'><div class='form-field'><label class='input-label' for='auth-email'>Email</label><input class='input' id='auth-email' name='email' type='email' autocomplete='email' required maxlength='254'/></div>${captchaHtml}<button class='btn btn-primary auth-submit' type='submit'>Gửi yêu cầu đặt lại</button></form><div class='auth-secondary-links'><button class='link-button' type='button' data-action='auth-mode' data-mode='reset-complete'>Nhập mã đặt lại</button><button class='link-button' type='button' data-action='auth-mode' data-mode='login'>← Đăng nhập</button></div>`;
     } else if (S.state.authMode === 'reset-complete') {
-      title = 'Xác nhận email &amp; đặt mật khẩu mới';
+      title = 'Đặt mật khẩu mới';
       subtitle = '';
       const resetHashToken = new URLSearchParams(window.location.hash.slice(1)).get('reset') || '';
       const oobCode = S.state.pendingResetOobCode || '';
       const prefilledCode = resetHashToken || oobCode;
       const codeFieldHtml = resetHashToken
         ? `<input type='hidden' name='token' value='${S.fn.esc(resetHashToken)}'/>`
-        : `<div class='form-field'><label class='input-label' for='auth-reset-code'>Mã xác nhận hoặc liên kết từ email</label><input class='input' id='auth-reset-code' name='code' value='${S.fn.esc(prefilledCode)}' required maxlength='2048' autocomplete='off' placeholder='Dán mã oobCode hoặc liên kết từ email'/></div>`;
-      body = `<form class='auth-form' data-auth-form='reset-complete'>${codeFieldHtml}<div class='auth-form-row-2'>${S.fn.authPasswordField('auth-password', 'password', 'Mật khẩu mới (≥ 12 ký tự)', 'new-password')}${S.fn.authPasswordField('auth-password-confirm', 'passwordConfirm', 'Nhập lại mật khẩu', 'new-password', 'auth-password')}</div>${passwordMeterHtml}<button class='btn btn-primary auth-submit' type='submit'>Xác nhận &amp; cập nhật mật khẩu</button></form><button class='auth-switch' type='button' data-action='auth-mode' data-mode='login'>← Quay lại đăng nhập</button>`;
+        : `<div class='form-field'><label class='input-label' for='auth-reset-code'>Mã xác nhận</label><input class='input' id='auth-reset-code' name='code' value='${S.fn.esc(prefilledCode)}' required maxlength='2048' autocomplete='off' placeholder='Dán mã xác nhận'/></div>`;
+      body = `<form class='auth-form' data-auth-form='reset-complete'>${codeFieldHtml}<div class='auth-form-row-2'>${S.fn.authPasswordField('auth-password', 'password', 'Mật khẩu mới (≥ 12 ký tự)', 'new-password')}${S.fn.authPasswordField('auth-password-confirm', 'passwordConfirm', 'Nhập lại mật khẩu', 'new-password', 'auth-password')}</div>${passwordMeterHtml}<button class='btn btn-primary auth-submit' type='submit'>Cập nhật mật khẩu</button></form><button class='auth-switch' type='button' data-action='auth-mode' data-mode='login'>← Đăng nhập</button>`;
     } else {
       const invited = S.state.authMode === 'invite-login' && S.state.invitationInfo;
       if (invited) { title = 'Đăng nhập để tham gia'; subtitle = `${S.state.invitationInfo.storeName} · ${S.fn.staffRoleName(S.state.invitationInfo.role)}`; }
-      else { subtitle = 'Mở quầy bán hàng, kho và sổ quỹ.'; }
-      body = `<form class='auth-form' data-auth-form='login'><div class='form-field'><label class='input-label' for='auth-email'>Email đăng nhập</label><input class='input' id='auth-email' name='email' type='email' autocomplete='username' value='${S.fn.esc(invited ? S.state.invitationInfo.email : '')}' required maxlength='254'/></div>${S.fn.authPasswordField('auth-password', 'password', 'Mật khẩu', 'current-password')}<button class='btn btn-primary auth-submit' type='submit'>${invited ? 'Đăng nhập và tham gia' : 'Đăng nhập vào cửa hàng →'}</button></form><div class='auth-secondary-links'>${invited ? `<button class='link-button' type='button' data-action='auth-mode' data-mode='invite-register'>Tạo tài khoản mới</button><button class='link-button' type='button' data-action='auth-mode' data-mode='resend'>Gửi lại xác nhận</button>` : `<button class='link-button' type='button' data-action='auth-mode' data-mode='reset'>Quên mật khẩu?</button><button class='link-button' type='button' data-action='auth-mode' data-mode='verify-email'>Nhập mã xác nhận</button><button class='link-button' type='button' data-action='auth-mode' data-mode='resend'>Gửi lại xác nhận</button>`}</div>${invited ? '' : firebaseQuickButtonsHtml}`;
+      else { title = 'Đăng nhập'; subtitle = ''; }
+      body = `<form class='auth-form' data-auth-form='login'><div class='form-field'><label class='input-label' for='auth-email'>Email</label><input class='input' id='auth-email' name='email' type='email' placeholder='chuquan@cuahang.vn' autocomplete='username' value='${S.fn.esc(invited ? S.state.invitationInfo.email : '')}' required maxlength='254'/></div>${S.fn.authPasswordField('auth-password', 'password', 'Mật khẩu', 'current-password')}<button class='btn btn-primary auth-submit' type='submit'>${invited ? 'Đăng nhập &amp; tham gia' : 'Đăng nhập →'}</button></form><div class='auth-secondary-links'>${invited ? `<button class='link-button' type='button' data-action='auth-mode' data-mode='invite-register'>Tạo tài khoản mới</button><button class='link-button' type='button' data-action='auth-mode' data-mode='resend'>Gửi lại xác nhận</button>` : `<button class='link-button' type='button' data-action='auth-mode' data-mode='reset'>Quên mật khẩu?</button><button class='link-button' type='button' data-action='auth-mode' data-mode='verify-email'>Nhập mã xác nhận</button><button class='link-button' type='button' data-action='auth-mode' data-mode='resend'>Gửi lại xác nhận</button>`}</div>${invited ? '' : firebaseQuickButtonsHtml}`;
     }
     let htmlMessage = message ? S.fn.esc(message) : '';
     if (verificationUrl) htmlMessage += `<br/><a href='${S.fn.esc(verificationUrl)}'>${S.state.authMode === 'reset' ? 'Mở liên kết đặt lại mật khẩu' : 'Xác nhận email và kích hoạt cửa hàng'}</a>`;
@@ -780,7 +796,53 @@
   }
 
 
+  S.fn.resetStoreScopedStates = function resetStoreScopedStates() {
+    S.state.verticalSubtab = '';
+    S.state.activeSettingsArea = 0;
+    S.state.productDetailState = null;
+    S.state.selectedProductIds = new Set();
+    S.state.lastCompletedSale = null;
+    S.state.supportTicketsState = { items: [], loading: false, error: '' };
+    S.state.extendedSettingsState = {
+      storeId: '', loading: false, error: '',
+      hardwareProfiles: [], periodLocks: [], budgets: [], giftCards: [], duplicateGroups: [],
+    };
+    S.state.payrollState = {
+      periodMonth: new Date().toISOString().slice(0, 7),
+      rows: [], totalEstimatedPayableVnd: '0', loading: false, error: '',
+      requestNumber: (S.state.payrollState?.requestNumber || 0) + 1,
+    };
+    S.state.radarState = {
+      prebillAlerts: [], refundAlerts: [], shortageAlerts: [], loading: false, error: '',
+      requestNumber: (S.state.radarState?.requestNumber || 0) + 1,
+    };
+    if (S.state.shiftScheduleState) {
+      S.state.shiftScheduleState = {
+        ...S.state.shiftScheduleState,
+        shifts: [], loading: false, error: '',
+        requestNumber: (S.state.shiftScheduleState.requestNumber || 0) + 1,
+      };
+    }
+    if (S.state.batchState) {
+      S.state.batchState = {
+        ...S.state.batchState,
+        items: [], loading: false, error: '',
+      };
+    }
+    if (S.state.productCache?.clear) S.state.productCache.clear();
+    if (S.state.customerCache?.clear) S.state.customerCache.clear();
+    if (S.state.affiliateState) {
+      S.state.affiliateState = { links: [], total: 0, offset: 0, nextOffset: null, loading: false, error: '', requestNumber: (S.state.affiliateState.requestNumber || 0) + 1 };
+    }
+  };
+
   S.fn.showSignedOut = function showSignedOut(message, tone, notifyTabs = true) {
+    if (S.dom.onboardingRoot) {
+      S.dom.onboardingRoot.hidden = true;
+      S.dom.onboardingRoot.innerHTML = '';
+    }
+    S.state.onboardingWizard = null;
+    S.fn.resetStoreScopedStates();
     const prevUserId = S.state.authSession?.user?.id || '';
     S.state.offlineSender?.close(); S.state.offlineSender = null; S.state.offlineSenderScope = ''; S.state.offlineState.pending = 0; S.state.offlineState.conflicts = 0; S.state.offlineState.issue = ''; S.state.cartDraftReady = '';
     if (prevUserId && notifyTabs) S.state.offlineChannel?.postMessage({ reason: 'signed-out', userId: prevUserId });
@@ -841,6 +903,7 @@
     S.state.pendingResetOobCode = '';
     S.state.authCaptcha = null;
     S.state.passwordChangeEmailState = null;
+    S.fn.resetStoreScopedStates();
     S.state.store = S.fn.emptyStore();
     S.state.dashboardState = { data: null, loading: false, error: '', fallback: false, loadedAt: 0 };
     S.state.posCatalogStale = false;
@@ -860,6 +923,7 @@
   S.fn.enterAffiliate = async function enterAffiliate(session) {
     S.state.offlineState.pending = 0; S.state.offlineState.conflicts = 0; S.state.offlineState.issue = '';
     S.state.authSession = { user: session.user, stores: session.stores || [] };
+    S.fn.resetStoreScopedStates();
     S.state.store = S.fn.emptyStore(); S.state.store.role = 'affiliate'; S.state.store.permissions = {}; S.state.store.effectivePermissions = S.fn.resolveEffectivePermissions('affiliate', null, null); S.state.store.settings.storeName = 'Không gian Affiliate';
     S.state.dashboardState = { data: null, loading: false, error: '', fallback: false, loadedAt: 0 };
     S.state.posCatalogStale = false;
@@ -943,7 +1007,8 @@
     S.state.cartDraftReady = '';
     if (session?.user?.workspaceMode === 'affiliate' && !session.stores?.length) {
       S.state.authSession = { user: session.user, stores: [] };
-      S.state.store = S.fn.emptyStore();
+      S.fn.resetStoreScopedStates();
+    S.state.store = S.fn.emptyStore();
       S.state.store.role = 'affiliate';
       S.state.page = 'workspace';
       S.dom.authRoot.hidden = true; S.dom.appShell.hidden = false;
@@ -1031,6 +1096,7 @@
     if (preferredStoreId && requestedStore) {
       try { sessionStorage.setItem('slink-current-store:' + session.user.id, requestedStore.id); } catch (error) { /* Current selection still works. */ }
     }
+    S.fn.resetStoreScopedStates();
     S.state.store = S.fn.emptyStore();
     S.state.store.id = activeStore.id;
     S.fn.resetPosCatalog();
@@ -1043,6 +1109,7 @@
     S.state.dashboardState = { data: null, loading: false, error: '', fallback: false, loadedAt: 0 };
     if (window.SlinkSyncBus) window.SlinkSyncBus.setContext({ storeId: activeStore.id, userId: session.user.id });
     S.state.store.businessProfile = activeStore.business_profile || '';
+    S.fn.applyWorkflowProfile(activeStore);
     S.state.store.onboardingCompletedAt = activeStore.onboarding_completed_at || null;
     S.state.taskFocusRoute = S.fn.readTaskFocusRoute();
     S.fn.updatePendingCompatibilityWarning(S.state.store.id);
@@ -1056,6 +1123,8 @@
     S.state.store.settings.phone = activeStore.phone || '';
     S.state.store.settings.address = activeStore.address || '';
     S.state.store.settings.receiptFooter = activeStore.receipt_footer || '';
+    S.state.store.settings.businessScale = activeStore.business_scale || '';
+    S.state.store.settings.taxCode = activeStore.tax_code || '';
     S.state.store.settings.version = Number(activeStore.version) || 1;
     S.state.store.settings.loyaltyEarnUnitVnd = String(activeStore.loyalty_earn_unit_vnd || '100000');
     S.state.store.settings.loyaltyRedeemValueVnd = String(activeStore.loyalty_redeem_value_vnd || '1000');
@@ -1075,7 +1144,17 @@
     S.state.integrationState.loading = false;
     S.state.integrationState.error = '';
     S.state.integrationState.storeId = '';
-    S.state.page = S.state.checkoutPendingPayload ? 'pos' : S.state.taskFocusRoute || (S.state.store.role === 'stockkeeper' ? 'inventory' : S.state.store.role === 'accountant' ? 'finance' : S.state.store.role === 'cashier' ? 'pos' : 'dashboard');
+    if (S.fn.needsMandatoryOnboarding && S.fn.needsMandatoryOnboarding()) {
+      S.fn.openMandatoryOnboardingScreen(true);
+      await S.fn.offlineRowsChanged(false);
+      S.fn.startOfflineSync();
+      return;
+    }
+    if (S.dom.onboardingRoot) {
+      S.dom.onboardingRoot.hidden = true;
+      S.dom.onboardingRoot.innerHTML = '';
+    }
+    S.state.page = S.state.checkoutPendingPayload ? 'pos' : S.fn.defaultHomeRouteForRole();
     const initialBootPage = S.state.page;
     S.dom.authRoot.hidden = true;
     S.dom.appShell.hidden = false;
@@ -1092,6 +1171,12 @@
       S.state.channelState.view = 'orders'; await Promise.all([S.fn.loadChannelCatalog(), S.fn.loadChannelOrders(0)]);
     } else if (S.state.page === 'finance') {
       await S.fn.loadFinancePage();
+    } else if (S.state.page === 'lodging') {
+      await S.fn.loadLodging?.();
+    } else if (S.state.page === 'dining') {
+      await S.fn.loadDining?.();
+    } else if (S.state.page === 'wholesale') {
+      await S.fn.loadWholesale?.();
     } else if (S.state.page === 'dashboard') {
       if (typeof S.fn.loadDashboardPage === 'function') {
         await S.fn.loadDashboardPage();
@@ -1122,8 +1207,7 @@
     if (S.state.authSession) S.fn.render();
     if (requestedStoreId && !requestedStore) S.fn.toast('Cửa hàng trước không còn truy cập được', 'Bạn đang ở ' + activeStore.name + '.', 'error');
     if (S.state.page === initialBootPage && S.dom.modal.hidden) {
-      if (S.state.store.role === 'owner' && !S.state.store.onboardingCompletedAt && !S.fn.businessProfileDeferred()) S.fn.openBusinessProfileOnboarding();
-      else S.fn.scheduleInitialGuidedTour();
+      S.fn.scheduleInitialGuidedTour();
     }
     await S.fn.offlineRowsChanged(false);
     S.fn.startOfflineSync();
@@ -1228,7 +1312,7 @@
   }
 
 
-  S.fn.isNavItemActive = function isNavItemActive(id) {
+  S.fn.isNavItemActive = function isNavItemActive(id, subtab) {
     if (id === 'products' && S.state.page === 'product-detail') return true;
     if (id === 'orders' && S.state.page === 'order-detail') return true;
     if (S.state.page === 'inventory') {
@@ -1239,19 +1323,21 @@
       if (id === 'inventory-receive') return tab === 'purchases';
       return false;
     }
-    return S.state.page === id;
+    if (S.state.page !== id) return false;
+    if (subtab !== undefined) return (S.state.verticalSubtab || '') === (subtab || '');
+    return true;
   }
 
 
   S.fn.navHtml = function navHtml(item, mobile) {
-    const active = S.fn.isNavItemActive(item.id);
+    const route = item.route || item.id;
+    const subtab = item.subtab;
+    const active = S.fn.isNavItemActive(route, subtab);
+    const subAttr = subtab !== undefined ? ` data-subtab='${S.fn.esc(subtab || '')}'` : '';
     if (mobile) {
-      const mobileLabels = { dashboard: 'Tổng quan', orders: 'Đơn hàng', pos: 'Bán hàng', products: 'Hàng hóa', inventory: 'Kho hàng', 'inventory-count': 'Kiểm kho', 'inventory-transfer': 'Chuyển kho', 'inventory-receive': 'Nhập hàng', finance: 'Thu chi', reports: 'Báo cáo', customers: 'Khách hàng', suppliers: 'Nhà CC', promotions: 'Khuyến mãi', staff: 'Nhân viên', settings: 'Cài đặt' };
-      const label = mobileLabels[item.id] || item.label;
-      const centerClass = item.id === 'pos' ? ' is-pos-center' : '';
-      return `<button class='mobile-nav-link${centerClass} ${active ? 'active' : ''}' type='button' data-route='${item.id}' aria-label='${S.fn.esc(item.label)}' ${active ? "aria-current='page'" : ''}><span class='nav-icon'>${S.fn.icon(item.icon, 18)}</span><span>${S.fn.esc(label)}</span></button>`;
+      return `<button class='mobile-nav-link ${active ? 'active' : ''}' type='button' data-route='${S.fn.esc(route)}'${subAttr} aria-label='${S.fn.esc(item.label)}' ${active ? "aria-current='page'" : ''}><span class='nav-icon'>${S.fn.icon(item.icon, 18)}</span><span>${S.fn.esc(item.label)}</span></button>`;
     }
-    return `<button class='nav-link ${active ? 'active' : ''}' type='button' data-route='${item.id}' aria-label='${S.fn.esc(item.label)}' title='${S.fn.esc(item.label)}' ${active ? "aria-current='page'" : ''}><span class='nav-icon'>${S.fn.icon(item.icon, 18)}</span><span class='nav-label'>${S.fn.esc(item.label)}</span>${item.id === 'inventory' && S.fn.lowStockProducts().length ? `<span class='nav-count'>${S.fn.lowStockProducts().length}</span>` : ''}</button>`;
+    return `<button class='nav-link ${active ? 'active' : ''}' type='button' data-route='${S.fn.esc(route)}'${subAttr} aria-label='${S.fn.esc(item.label)}' title='${S.fn.esc(item.label)}' ${active ? "aria-current='page'" : ''}><span class='nav-icon'>${S.fn.icon(item.icon, 18)}</span><span class='nav-label'>${S.fn.esc(item.label)}</span></button>`;
   }
 
 
@@ -1260,14 +1346,28 @@
     const impBanner = document.getElementById('impersonation-banner');
     if (impBanner) impBanner.hidden = !S.state.authSession?.user?.impersonateStoreId;
     document.getElementById('sidebar-store-name').textContent = S.state.store.settings.storeName;
+    const wfMeta = S.fn.getWorkflowModelMeta?.(S.state.store.workspaceWorkflow?.model);
+    const storeModelEl = document.getElementById('sidebar-store-model');
+    if (storeModelEl) {
+      storeModelEl.textContent = wfMeta ? wfMeta.name : '';
+    }
     const storeAvatar = document.querySelector('.store-avatar');
     if (storeAvatar) storeAvatar.textContent = S.fn.initials(S.state.store.settings.storeName).slice(0, 1);
     const userName = S.state.authSession && S.state.authSession.user ? S.state.authSession.user.displayName : 'Slink';
-    const userEmail = S.state.authSession && S.state.authSession.user ? S.state.authSession.user.email : '';
     const profileName = document.querySelector('.profile-button strong');
-    const profileEmail = document.querySelector('.profile-button small');
+    const profileRoleWrap = document.querySelector('.profile-button small');
     if (profileName) profileName.textContent = userName;
-    if (profileEmail) profileEmail.textContent = userEmail;
+    if (profileRoleWrap) {
+      const roleMeta = S.fn.roleVisualMeta ? S.fn.roleVisualMeta(S.state.store.role) : { label: S.fn.staffRoleName(S.state.store.role), toneClass: 'is-role-staff' };
+      profileRoleWrap.innerHTML = `<span class='role-pill ${roleMeta.toneClass}'><i class='role-pill-dot' aria-hidden='true'></i>${S.fn.esc(roleMeta.label)}</span>`;
+    }
+    const topbarRoleEl = document.getElementById('topbar-role-pill');
+    if (topbarRoleEl) {
+      const roleMeta = S.fn.roleVisualMeta ? S.fn.roleVisualMeta(S.state.store.role) : { label: S.fn.staffRoleName(S.state.store.role), toneClass: 'is-role-staff' };
+      topbarRoleEl.className = `role-pill ${roleMeta.toneClass}`;
+      topbarRoleEl.innerHTML = `<i class='role-pill-dot' aria-hidden='true'></i>${S.fn.esc(roleMeta.label)}`;
+      topbarRoleEl.hidden = false;
+    }
     const profileAvatar = document.querySelector('.profile-avatar');
     const topbarAvatar = document.querySelector('.topbar-avatar');
     if (profileAvatar) profileAvatar.textContent = S.fn.initials(userName);
@@ -1277,58 +1377,46 @@
     document.body.dataset.role = S.state.store.role;
     const isAffiliate = S.state.store.role === 'affiliate';
     const isCashier = S.state.store.role === 'cashier';
-    const isStockkeeper = S.state.store.role === 'stockkeeper';
-    const isAccountant = S.state.store.role === 'accountant';
-    const home = isAffiliate
-      ? 'affiliate'
-      : isCashier
-        ? 'pos'
-        : S.state.taskFocusRoute || (isStockkeeper ? 'inventory' : isAccountant ? 'finance' : 'dashboard');
+    const wfModel = S.state.store.workspaceWorkflow?.model || 'general';
+    const home = typeof S.fn.defaultHomeRouteForRole === 'function' ? S.fn.defaultHomeRouteForRole() : 'dashboard';
 
     const findNav = function (id) { return S.state.navItems.find(function (n) { return n.id === id; }); };
+    let primaryItems = [];
+    let extraItems = [];
     let primaryNavHtml = '';
     if (isAffiliate) {
-      primaryNavHtml = ['affiliate', 'settings'].filter(S.fn.canAccessRoute).map(findNav).filter(Boolean).map(function (item) {
-        return S.fn.navHtml(item, false);
-      }).join('');
+      primaryItems = ['affiliate', 'settings'].filter(S.fn.canAccessRoute).map(findNav).filter(Boolean);
+      primaryNavHtml = primaryItems.map(function (item) { return S.fn.navHtml(item, false); }).join('');
     } else {
-      const posCta = S.fn.canAccessRoute('pos')
-        ? `<button class='btn btn-primary sidebar-pos-cta' type='button' data-route='pos'>${S.fn.icon('cart', 18)}<span>Bán hàng (POS)</span></button>`
+      const rawModelItems = S.fn.modelNavItems ? S.fn.modelNavItems(S.state.store.workspaceWorkflow) : [];
+      primaryItems = rawModelItems.filter(function (item) { return S.fn.canAccessRoute(item.route); });
+      const primaryRoutes = new Set(primaryItems.map(function (item) { return item.route; }));
+      const secondaryCandidates = ['orders', 'suppliers', 'promotions', 'channels', 'inventory-receive', 'inventory-count', 'inventory-transfer', 'dining', 'products', 'inventory']
+        .concat(['hotel', 'wholesale', 'warehouse'].includes(wfModel) ? ['pos'] : [])
+        .concat(['reports', 'staff', 'audit']);
+      extraItems = secondaryCandidates
+        .filter(function (routeId) { return !primaryRoutes.has(routeId) && S.fn.canAccessRoute(routeId); })
+        .map(findNav)
+        .filter(Boolean);
+      const primaryHtml = `<div class='nav-group'>${primaryItems.map(function (item) { return S.fn.navHtml(item, false); }).join('')}</div>`;
+      const hasActiveExtra = extraItems.some(function (item) { return S.fn.isNavItemActive(item.id); });
+      const extraHtml = extraItems.length
+        ? `<details class='nav-group nav-group-fold' ${hasActiveExtra ? 'open' : ''}><summary class='nav-group-label nav-group-summary'>Khác</summary>${extraItems.map(function (item) { return S.fn.navHtml(item, false); }).join('')}</details>`
         : '';
-      const groupsHtml = (S.state.sidebarGroups || []).map(function (group) {
-        const items = group.routes.filter(S.fn.canAccessRoute).map(findNav).filter(Boolean);
-        if (!items.length) return '';
-        const hasActive = items.some(function (item) { return S.fn.isNavItemActive(item.id); });
-        const collapsible = group.title === 'Đối tác' || group.title === 'Hệ thống';
-        const itemsHtml = items.map(function (item) { return S.fn.navHtml(item, false); }).join('');
-        if (collapsible) {
-          return `<details class='nav-group nav-group-fold' ${hasActive ? 'open' : ''}><summary class='nav-group-label nav-group-summary'>${S.fn.esc(group.title)}</summary>${itemsHtml}</details>`;
-        }
-        return `<div class='nav-group'>${group.title ? `<div class='nav-group-label'>${S.fn.esc(group.title)}</div>` : ''}${itemsHtml}</div>`;
-      }).join('');
-      primaryNavHtml = posCta + groupsHtml;
+      primaryNavHtml = primaryHtml + extraHtml;
     }
 
-    const mobileCoreCandidates = isAffiliate
-      ? ['affiliate', 'settings']
-      : isCashier
-        ? ['orders', 'customers', 'pos', 'finance']
-        : isStockkeeper
-          ? ['inventory', 'products', 'inventory-receive', 'inventory-count']
-          : isAccountant
-            ? ['finance', 'orders', 'reports', 'customers']
-            : ['dashboard', 'orders', 'pos', 'products'];
-    const mobileCoreIds = mobileCoreCandidates.filter(S.fn.canAccessRoute).slice(0, 4);
-    const visibleMobileNav = mobileCoreIds.map(findNav).filter(Boolean);
-    const mobileActiveInCore = visibleMobileNav.some(function (item) { return S.fn.isNavItemActive(item.id); });
+    const mobilePool = isAffiliate ? primaryItems : primaryItems.filter(function (item) { return (item.route || item.id) !== 'settings'; });
+    const visibleMobileNav = (mobilePool.length ? mobilePool : primaryItems).slice(0, 4);
+    const mobileActiveInCore = visibleMobileNav.some(function (item) { return S.fn.isNavItemActive(item.route || item.id, item.subtab); });
     const moreActive = !isAffiliate && !mobileActiveInCore;
     const moreBtnHtml = isAffiliate
       ? ''
-      : `<button class='mobile-nav-link ${moreActive ? 'active' : ''}' type='button' data-action='more-menu' aria-label='Mở menu chức năng' ${moreActive ? "aria-current='page'" : ''}><span class='nav-icon'>${S.fn.icon('more', 18)}</span><span>Thêm</span></button>`;
+      : `<button class='mobile-nav-link ${moreActive ? 'active' : ''}' type='button' data-action='more-menu' aria-label='Mở menu chức năng' ${moreActive ? "aria-current='page'" : ''}><span class='nav-icon'>${S.fn.icon('more', 18)}</span><span>Khác</span></button>`;
 
     const topbarPosCta = document.getElementById('topbar-pos-cta');
     if (topbarPosCta) {
-      const showTopbarPos = S.fn.canAccessRoute('pos') && !isCashier && !isAffiliate;
+      const showTopbarPos = ['fashion', 'general'].includes(wfModel) && S.fn.canAccessRoute('pos') && !isCashier && !isAffiliate;
       topbarPosCta.hidden = !showTopbarPos;
       topbarPosCta.classList.toggle('active', S.state.page === 'pos');
       topbarPosCta.setAttribute('aria-current', S.state.page === 'pos' ? 'page' : 'false');
@@ -1338,7 +1426,7 @@
     mobileNavEl.style.setProperty('--nav-count', String(visibleMobileNav.length + (moreBtnHtml ? 1 : 0)));
     mobileNavEl.innerHTML = visibleMobileNav.map(function (item) { return S.fn.navHtml(item, true); }).join('') + moreBtnHtml;
     const brand = document.querySelector('.mobile-brand');
-    if (brand) { brand.dataset.route = isCashier ? 'pos' : home; brand.setAttribute('aria-label', visibleMobileNav[0]?.label || 'Slink'); }
+    if (brand) { brand.dataset.route = home; brand.setAttribute('aria-label', visibleMobileNav[0]?.label || 'Slink'); }
     const workspaceName = document.querySelector('.workspace-name');
     const storeName = isAffiliate ? 'Affiliate' : S.state.store.settings.storeName;
     const canSwitchStore = Boolean(S.state.store.id && S.state.authSession?.stores?.length > 1);
@@ -1350,11 +1438,12 @@
       workspaceName.disabled = !canSwitchStore;
       workspaceName.setAttribute('aria-label', canSwitchStore ? 'Đổi cửa hàng · ' + storeName : storeName);
     }
-    const invNames = { stock: ['Hàng hóa', 'Tồn kho'], purchases: ['Giao dịch', 'Nhập hàng'], 'supplier-returns': ['Giao dịch', 'Trả hàng NCC'], 'stock-count': ['Hàng hóa', 'Kiểm kho'], transfers: ['Hàng hóa', 'Chuyển kho'] };
-    const names = { dashboard: ['Trang chủ', 'Tổng quan'], pos: ['Bán hàng', 'Quầy thu ngân'], products: ['Hàng hóa', 'Sản phẩm'], orders: ['Giao dịch', 'Hóa đơn'], promotions: ['Giao dịch', 'Khuyến mãi'], customers: ['Đối tác', 'Khách hàng'], suppliers: ['Đối tác', 'Nhà cung cấp'], inventory: invNames[S.state.inventoryTab || 'stock'] || ['Hàng hóa', 'Tồn kho'], finance: ['Tài chính', 'Sổ quỹ & công nợ'], reports: ['Phân tích', 'Báo cáo'], workspace: ['Hệ thống', 'Chức năng'], affiliate: ['Affiliate', 'Link của tôi'], settings: ['Hệ thống', 'Cài đặt'], channels: ['Giao dịch', 'Kênh bán'], staff: ['Hệ thống', 'Nhân viên'], audit: ['Hệ thống', 'Nhật ký hoạt động'], 'order-detail': ['Giao dịch', 'Chi tiết đơn'], 'product-detail': ['Hàng hóa', 'Chi tiết sản phẩm'] };
-    const meta = names[S.state.page] || ['Slink', 'Cửa hàng'];
-    document.getElementById('crumb').textContent = meta[0];
-    document.getElementById('crumb-current').textContent = meta[1];
+    const allRendered = [...primaryItems, ...extraItems];
+    const activeNavItem = allRendered.find(function (item) { return S.fn.isNavItemActive(item.route || item.id, item.subtab); });
+    const invNames = { stock: 'Kho', purchases: 'Nhập hàng', 'supplier-returns': 'Trả hàng NCC', 'stock-count': 'Kiểm kê', transfers: 'Điều chuyển' };
+    const fallbackNames = { dashboard: 'Tổng quan', pos: 'Bán hàng', products: 'Sản phẩm', orders: 'Đơn hàng', promotions: 'Khuyến mãi', customers: 'Khách hàng', suppliers: 'Nhà cung cấp', inventory: invNames[S.state.inventoryTab || 'stock'] || 'Kho', finance: 'Sổ quỹ', reports: 'Báo cáo', workspace: 'Chức năng', affiliate: 'Link của tôi', settings: 'Cài đặt', channels: 'Kênh bán', staff: 'Nhân viên', audit: 'Nhật ký', lodging: 'Phòng', dining: 'Phục vụ', wholesale: 'Đơn sỉ', 'order-detail': 'Chi tiết đơn', 'product-detail': 'Chi tiết sản phẩm' };
+    document.getElementById('crumb').textContent = isAffiliate ? 'Affiliate' : (wfMeta?.name || 'Slink');
+    document.getElementById('crumb-current').textContent = activeNavItem ? activeNavItem.label : (fallbackNames[S.state.page] || 'Cửa hàng');
     S.fn.updateOfflineStatus();
   }
 
@@ -1395,7 +1484,7 @@
           child.classList.add('settings-block');
         });
       });
-      const tabs = document.createElement('div'); tabs.className = 'settings-areas'; tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Các phần cài đặt');
+      const tabs = document.createElement('div'); tabs.className = 'settings-areas settings-tabs'; tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Các phần cài đặt');
       tabs.innerHTML = sections.map(function (section, i) { section.id = 'settings-area-' + i; section.setAttribute('role', 'tabpanel'); section.setAttribute('aria-labelledby', 'settings-tab-' + i); return "<button role='tab' id='settings-tab-" + i + "' aria-controls='" + section.id + "' data-action='settings-area' data-index='" + i + "'>" + S.fn.esc(section.dataset.label || 'Cài đặt') + '</button>'; }).join('');
       S.dom.root.querySelector('.page-heading')?.after(tabs); S.fn.selectSettingsArea(S.state.activeSettingsArea);
       if (window.SlinkAndroid) S.fn.nativeAction({ type: 'appUpdate', action: 'state' }).catch(() => {});
@@ -1412,7 +1501,7 @@
       inventory: 'Kho hàng', suppliers: 'Nhà cung cấp', orders: 'Đơn hàng',
       customers: 'Khách hàng', promotions: 'Khuyến mãi', finance: 'Thu chi',
       reports: 'Báo cáo', staff: 'Nhân viên', audit: 'Nhật ký hoạt động',
-      channels: 'Kênh bán', settings: 'Cài đặt', affiliate: 'Cộng tác viên',
+      channels: 'Kênh bán', settings: 'Cài đặt', lodging: 'Lưu trú', dining: 'Phục vụ bàn', wholesale: 'Bán sỉ / đại lý', affiliate: 'Cộng tác viên',
     };
     document.title = `${pageTitles[S.state.page] || 'Slink'} — Slink`;
     const previousDrawer = S.dom.root.querySelector('#drawer-cart');
@@ -1431,7 +1520,7 @@
     const editing = S.dom.root.dataset.page === S.state.page && S.dom.root.contains(active) && active.matches('input[id],textarea[id]') ? { id: active.id, page: S.state.page, start: active.selectionStart, end: active.selectionEnd } : null;
     S.dom.root.dataset.page = S.state.page;
     S.fn.renderShell();
-    const renderers = { workspace: S.fn.renderWorkspace, affiliate: S.fn.renderAffiliate, dashboard: S.fn.renderDashboard, products: S.fn.renderProducts, pos: S.fn.renderPOS, orders: S.fn.renderOrders, promotions: S.fn.renderPromotions, customers: S.fn.renderCustomers, suppliers: S.fn.renderSuppliers, inventory: S.fn.renderInventory, finance: S.fn.renderFinance, reports: S.fn.renderReports, settings: S.fn.renderSettings, channels: S.fn.renderChannelMappings, staff: S.fn.renderStaff, audit: S.fn.renderAudit };
+    const renderers = { workspace: S.fn.renderWorkspace, affiliate: S.fn.renderAffiliate, dashboard: S.fn.renderDashboard, products: S.fn.renderProducts, pos: S.fn.renderPOS, orders: S.fn.renderOrders, promotions: S.fn.renderPromotions, customers: S.fn.renderCustomers, suppliers: S.fn.renderSuppliers, inventory: S.fn.renderInventory, finance: S.fn.renderFinance, reports: S.fn.renderReports, settings: S.fn.renderSettings, lodging: S.fn.renderLodging, dining: S.fn.renderDining, wholesale: S.fn.renderWholesale, channels: S.fn.renderChannelMappings, staff: S.fn.renderStaff, audit: S.fn.renderAudit };
     const pageHtml = renderers[S.state.page] ? renderers[S.state.page]() : `<section class='panel locked-page'><div class='empty-icon'>${S.fn.icon('clock', 23)}</div><h2>Đang hoàn thiện</h2><p>Mục này hiện chưa khả dụng.</p><button class='btn btn-primary' data-route='products'>Mở danh mục sản phẩm</button></section>`;
     S.dom.root.innerHTML = pageHtml;
     S.fn.enhanceWorkspace();
@@ -1478,38 +1567,48 @@
 
 
   S.fn.openMoreDrawer = function openMoreDrawer() {
-    const groups = [
-      { title: 'Hàng hóa & Kho', routes: ['products', 'inventory', 'inventory-count', 'inventory-transfer', 'inventory-receive'] },
-      { title: 'Bán hàng & Đối tác', routes: ['pos', 'promotions', 'customers', 'suppliers'] },
-      { title: 'Tài chính & Báo cáo', routes: ['finance', 'reports'] },
-      { title: 'Hệ thống', routes: ['staff', 'audit', 'settings'] },
-    ];
-    const sections = groups.map(function (group) {
-      const items = group.routes.filter(S.fn.canAccessRoute).map(function (id) {
-        return S.state.navItems.find(function (item) { return item.id === id; });
-      }).filter(Boolean);
-      if (!items.length) return '';
-      return `<section class='more-drawer-section'><h3>${S.fn.esc(group.title)}</h3><div class='more-drawer-items'>${items.map(function (item) {
-        const active = S.fn.isNavItemActive(item.id);
-        return `<button class='more-drawer-item ${active ? 'active' : ''}' type='button' data-route='${item.id}'>${S.fn.icon(item.icon, 20)}<span>${S.fn.esc(item.label)}</span></button>`;
-      }).join('')}</div></section>`;
-    }).filter(Boolean).join('');
+    const findNav = function (id) { return S.state.navItems.find(function (n) { return n.id === id; }); };
+    const wf = S.state.store.workspaceWorkflow;
+    const wfModel = wf?.model || 'general';
+    const primaryItems = (S.fn.modelNavItems ? S.fn.modelNavItems(wf) : []).filter(function (item) { return S.fn.canAccessRoute(item.route); });
+    const mobileCoreSet = new Set(primaryItems.filter(function (item) { return (item.route || item.id) !== 'settings'; }).slice(0, 4));
+    const remainingPrimary = primaryItems.filter(function (item) { return !mobileCoreSet.has(item); });
+    const primaryRoutes = new Set(primaryItems.map(function (item) { return item.route; }));
+    const secondaryCandidates = ['orders', 'suppliers', 'promotions', 'channels', 'inventory-receive', 'inventory-count', 'inventory-transfer', 'dining', 'products', 'inventory']
+      .concat(['hotel', 'wholesale', 'warehouse'].includes(wfModel) ? ['pos'] : [])
+      .concat(['reports', 'staff', 'audit']);
+    const extraItems = secondaryCandidates
+      .filter(function (routeId) { return !primaryRoutes.has(routeId) && S.fn.canAccessRoute(routeId); })
+      .map(findNav)
+      .filter(Boolean);
+    const renderItems = function (list) {
+      return list.map(function (item) {
+        const route = item.route || item.id;
+        const active = S.fn.isNavItemActive(route, item.subtab);
+        const subAttr = item.subtab !== undefined ? ` data-subtab='${S.fn.esc(item.subtab || '')}'` : '';
+        return `<button class='more-drawer-item ${active ? 'active' : ''}' type='button' data-route='${S.fn.esc(route)}'${subAttr}>${S.fn.icon(item.icon, 20)}<span>${S.fn.esc(item.label)}</span></button>`;
+      }).join('');
+    };
+    const sections = [
+      remainingPrimary.length ? `<section class='more-drawer-section'><div class='more-drawer-items'>${renderItems(remainingPrimary)}</div></section>` : '',
+      extraItems.length ? `<section class='more-drawer-section'><h3>Mở rộng</h3><div class='more-drawer-items'>${renderItems(extraItems)}</div></section>` : '',
+    ].filter(Boolean).join('');
     const storeName = S.state.store.settings.storeName || 'Cửa hàng';
     const canSwitch = Boolean(S.state.store.id && S.state.authSession?.stores?.length > 1);
-    const body = `<div class='more-drawer-grid'>${sections || `<p class='muted'>Không có mục mở rộng khác.</p>`}</div>`;
+    const body = `<div class='more-drawer-grid'>${sections || `<p class='muted'>Không có mục khác.</p>`}</div>`;
     const footer = `${canSwitch ? `<button class='btn btn-secondary' type='button' data-action='store-picker'>Đổi cửa hàng (${S.fn.esc(storeName)})</button>` : ''}<button class='btn btn-secondary' type='button' data-action='help'>Trợ giúp</button><button class='btn btn-primary' type='button' data-action='close-modal'>Đóng</button>`;
-    S.fn.showModal('Chức năng cửa hàng', storeName, body, footer, true);
+    S.fn.showModal('Menu', storeName, body, footer, true);
   }
 
 
   S.fn.renderWorkspace = function renderWorkspace() {
     if (S.state.store.role === 'affiliate' || (!S.fn.hasPerm('viewReports') && !S.fn.hasPerm('manageInventory') && !S.fn.hasPerm('recordCashbook') && !S.fn.hasPerm('manageSettings') && !S.fn.hasPerm('viewAudit'))) {
-      return S.fn.pageHeading('Tài khoản', '', '') + S.fn.renderWorkspaceLinks([{ title: '', routes: ['settings'] }]);
+      return S.fn.pageHeading('Tài khoản', '', '') + S.fn.renderWorkspaceLinks([{ title: '', routes: ['settings','lodging'] }]);
     }
     const groups = [
       { title: 'Hàng hóa & Kho', routes: ['products', 'inventory', 'inventory-count', 'inventory-transfer', 'inventory-receive'] },
       { title: 'Bán hàng & Đối tác', routes: ['dashboard', 'orders', 'promotions', 'customers', 'suppliers'] },
-      { title: 'Tài chính & Hệ thống', routes: ['finance', 'reports', 'staff', 'channels', 'audit', 'settings'] },
+      { title: 'Tài chính & Hệ thống', routes: ['finance', 'reports', 'staff', 'channels', 'audit', 'settings', 'lodging'] },
     ];
     return S.fn.pageHeading('Tất cả chức năng', '', '') + S.fn.renderWorkspaceLinks(groups);
   }
@@ -1605,12 +1704,39 @@
   }
 
 
-  S.fn.routeTo = function routeTo(next) {
+  document.addEventListener('click', function (ev) {
+    const subEl = ev.target?.closest?.('[data-subtab]');
+    if (!subEl) return;
+    if (subEl.dataset.route) {
+      S.state._pendingRouteSubtab = { route: subEl.dataset.route, subtab: subEl.dataset.subtab || '' };
+    }
+  }, true);
+
+  document.addEventListener('click', function (ev) {
+    const subEl = ev.target?.closest?.('[data-subtab]');
+    if (!subEl || subEl.dataset.route || !subEl.isConnected) return;
+    const nextSubtab = subEl.dataset.subtab || '';
+    if (S.state.verticalSubtab !== nextSubtab) {
+      S.state.verticalSubtab = nextSubtab;
+      S.fn.render();
+    }
+  });
+
+  S.fn.routeTo = function routeTo(next, opts) {
+    const pendingSubtab = S.state._pendingRouteSubtab;
+    S.state._pendingRouteSubtab = null;
     if (!next) return;
     if (!S.fn.canAccessRoute(next)) return S.fn.toast('Không có quyền truy cập', 'Vai trò của bạn không được mở khu vực này.', 'error');
     if (S.state.page === 'settings' && next !== S.state.page && S.dom.root.querySelector('form[data-dirty="true"]')) {
       S.fn.showModal('Bạn đang sửa cài đặt', 'Chọn tiếp tục nhập để giữ nội dung, hoặc bỏ thay đổi để sang trang khác.', '', `<button class='btn btn-secondary' data-action='discard-settings' data-next='${S.fn.esc(next)}'>Bỏ thay đổi</button><button class='btn btn-primary' data-action='close-modal'>Tiếp tục nhập</button>`);
       return;
+    }
+    if (opts && Object.hasOwn(opts, 'subtab')) {
+      S.state.verticalSubtab = opts.subtab || '';
+    } else if (pendingSubtab && pendingSubtab.route === next) {
+      S.state.verticalSubtab = pendingSubtab.subtab || '';
+    } else {
+      S.state.verticalSubtab = '';
     }
     if (next === 'inventory-count') { S.state.inventoryTab = 'stock-count'; next = 'inventory'; }
     else if (next === 'inventory-transfer') { S.state.inventoryTab = 'transfers'; next = 'inventory'; }
@@ -1632,7 +1758,7 @@
       inventory: 'Kho hàng', suppliers: 'Nhà cung cấp', orders: 'Đơn hàng',
       customers: 'Khách hàng', promotions: 'Khuyến mãi', finance: 'Thu chi',
       reports: 'Báo cáo', staff: 'Nhân viên', audit: 'Nhật ký hoạt động',
-      channels: 'Kênh bán', settings: 'Cài đặt', affiliate: 'Cộng tác viên',
+      channels: 'Kênh bán', settings: 'Cài đặt', lodging: 'Lưu trú', dining: 'Phục vụ bàn', wholesale: 'Bán sỉ / đại lý', affiliate: 'Cộng tác viên',
     };
     document.title = `${pageTitles[S.state.page] || 'Slink'} — Slink`;
     window.scrollTo({ top: 0, behavior: 'instant' });
@@ -1654,8 +1780,11 @@
     }
     else if (S.state.page === 'finance') S.fn.loadFinancePage();
     else if (S.state.page === 'reports') S.fn.loadAnalytics();
-    else if (S.state.page === 'settings') { if (S.state.store.id) { S.fn.loadStoreProfile(); S.fn.loadIntegrationStatus(true); S.fn.loadSupportTickets?.(); } S.fn.loadAccountSecurity(); }
+    else if (S.state.page === 'settings') { if (S.state.store.id) { S.fn.loadStoreProfile(); S.fn.loadIntegrationStatus(true); S.fn.loadSupportTickets?.(); S.fn.loadExtendedSettingsData?.(); } S.fn.loadAccountSecurity(); }
     else if (S.state.page === 'affiliate') S.fn.loadAffiliateLinks(0);
+    else if (S.state.page === 'wholesale') S.fn.loadWholesale();
+    else if (S.state.page === 'dining') S.fn.loadDining();
+    else if (S.state.page === 'lodging') S.fn.loadLodging();
     else if (S.state.page === 'staff') S.fn.loadStaffPage();
     else if (S.state.page === 'channels') { S.fn.loadChannelCatalog(); if (S.state.channelState.view === 'orders') S.fn.loadChannelOrders(0); }
     else if (S.state.page === 'audit') S.fn.loadAuditEvents(null, 0);
@@ -1737,6 +1866,9 @@
     if (submit) submit.disabled = true;
     try {
       if (type === 'firebase-onboarding') {
+        if (!form.querySelector('input[name="acceptTerms"]')?.checked) {
+          throw new Error('Vui lòng xác nhận đồng ý với Điều khoản sử dụng và Chính sách bảo mật.');
+        }
         if (!S.state.firebasePendingIdToken) throw new Error('Phiên xác thực đã hết hạn. Hãy đăng nhập lại.');
         const result = await S.fn.apiRequest('/api/auth/firebase', {
           method: 'POST',
@@ -1796,6 +1928,9 @@
       } else if (type === 'invite-accept') {
         await S.fn.acceptStoreInvitation();
       } else if (type === 'register') {
+        if (!form.querySelector('input[name="acceptTerms"]')?.checked) {
+          throw new Error('Vui lòng xác nhận đồng ý với Điều khoản sử dụng và Chính sách bảo mật.');
+        }
         const displayName = String(data.get('displayName') || '').trim();
         const storeName = String(data.get('storeName') || '').trim();
         const workspaceMode = String(data.get('workspaceMode') || 'shop');
@@ -1931,6 +2066,9 @@
         S.state.authMode = 'login';
         S.fn.renderAuth(result.message, 'success');
       } else if (type === 'invite-register') {
+        if (!form.querySelector('input[name="acceptTerms"]')?.checked) {
+          throw new Error('Vui lòng xác nhận đồng ý với Điều khoản sử dụng và Chính sách bảo mật.');
+        }
         if (!S.state.invitationToken || !S.state.invitationInfo || S.state.invitationInfo.status !== 'pending') throw new Error('Lời mời không còn hiệu lực. Hãy xin chủ cửa hàng gửi liên kết mới.');
         const result = await S.fn.apiRequest(`/api/invitations/${encodeURIComponent(S.state.invitationToken)}/register`, {
           method: 'POST', body: { displayName: String(data.get('displayName') || '').trim(), password: String(data.get('password') || '') },

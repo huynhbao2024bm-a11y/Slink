@@ -23,6 +23,7 @@
     "db:backup:verify": "node scripts/postgres-backup.js verify",
     "db:restore": "node scripts/postgres-backup.js restore",
     "db:import:pglite": "node server/import-pglite-to-postgres.js",
+    "prod:preflight": "node scripts/production-preflight.js",
     "test": "node --test"
   },
   "dependencies": {

@@ -6,6 +6,7 @@ const { UUID_PATTERN, withStore } = require('./db');
 const { lockActiveCashSession } = require('./cash-register');
 const { insertCashMovement } = require('./cashbook-ledger');
 const { quantityMilli, quantityText, distributeDiscount } = require('./sales');
+const { deductBatchesFefo } = require('./batches');
 const { getPosMaxDiscountPct, requirePermission } = require('./rbac');
 
 const MAX_BIGINT = 9223372036854775807n;
@@ -221,7 +222,7 @@ async function loadOrderAndReturns(client, storeId, orderId, returnItems) {
 async function prepareReplacementProducts(client, storeId, replacementWarehouseId, replacementItems, discountVnd, membership) {
   const productIds = [...new Set(replacementItems.map((i) => i.productId))].sort();
   const prodRes = await client.query(
-    `SELECT id, sku, name, unit, sale_price_vnd::text AS sale_price_vnd, cost_vnd::text AS cost_vnd, inventory_tracked, serial_tracked, status
+    `SELECT id, sku, name, unit, sale_price_vnd::text AS sale_price_vnd, cost_vnd::text AS cost_vnd, inventory_tracked, serial_tracked, batch_tracked, status
      FROM products WHERE store_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR UPDATE`,
     [storeId, productIds]
   );
@@ -526,6 +527,15 @@ async function createReplacementOrderHeader(client, storeId, actorUserId, req, r
        RETURNING on_hand::text AS on_hand`,
       [storeId, warehouseId, quantityText(l.quantityMilli), l.product.id]
     );
+    if (l.product.batch_tracked) {
+      await deductBatchesFefo(client, {
+        storeId,
+        productId: l.product.id,
+        warehouseId,
+        quantityMilli: l.quantityMilli,
+        preferredBatchId: null,
+      });
+    }
     await client.query(
       `INSERT INTO inventory_movements (store_id, warehouse_id, product_id, movement_type, quantity_delta, quantity_after,
                                          reason, source_type, source_id, actor_user_id)

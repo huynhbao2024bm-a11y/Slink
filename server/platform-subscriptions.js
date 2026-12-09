@@ -3,7 +3,7 @@
 const path = require('node:path');
 const { authenticate, requireCsrf, ApiError } = require('./auth');
 const { UUID_PATTERN, withUser } = require('./db');
-const { readPublicConfig } = require('./platform-config');
+const { readPublicConfig, DEFAULT_PRICING_PLANS } = require('./platform-config');
 const { makePayosSubscriptions } = require('./providers/payos-subscriptions');
 const { sendLifecycleEmail } = require('./lifecycle-emails');
 const { parseStrict, subscriptionCheckoutSchema, subscriptionCancelSchema } = require('./security-validation');
@@ -68,7 +68,8 @@ function registerSubscriptionRoutes(app, { pool, env, payos = makePayosSubscript
       : await owner(request,'latest');
     const reward = await owner(request,'reward');
     const pricing = (await readPublicConfig(pool)).pricing?.value;
-    return { order, plans:pricing?.plans || [], reward:reward || null, checkoutEnabled };
+    const plans = Array.isArray(pricing?.plans) && pricing.plans.length ? pricing.plans : DEFAULT_PRICING_PLANS;
+    return { order, plans, reward:reward || null, checkoutEnabled };
   });
 
   app.post(API + '/cancel', { config:{rateLimit:{max:8,timeWindow:'1 minute'}} }, async request => {
@@ -77,9 +78,9 @@ function registerSubscriptionRoutes(app, { pool, env, payos = makePayosSubscript
   });
 
   app.post(API, { config:{rateLimit:{max:8,timeWindow:'1 minute'}} }, async request => {
-    const { requestId, months, expectedAmount } = parseStrict(subscriptionCheckoutSchema, request.body, 'Chọn đúng gói và kiểm tra số tiền.');
+    const { requestId, months, expectedAmount, tier, planCode } = parseStrict(subscriptionCheckoutSchema, request.body, 'Chọn đúng gói và kiểm tra số tiền.');
     if (!checkoutEnabled) throw new ApiError(503,'subscription_not_configured','Thanh toán tự động chưa mở. Hãy liên hệ hỗ trợ.');
-    const checkout = await owner(request,'reserve',{requestId,months,expectedAmount});
+    const checkout = await owner(request,'reserve',{ requestId, months, expectedAmount, tier: tier || 'pro', planCode: planCode || null });
     if (checkout.checkoutUrl || checkout.status !== 'pending') return checkout;
     const args = { orderCode:checkout.orderCode, amount:checkout.amount, storeId:request.params.storeId,
       expiredAt:Math.floor(Date.parse(checkout.expiresAt)/1000) };

@@ -27,7 +27,7 @@ const files = [
   'receipt-image.js', 'client/core.js', 'client/charts.js', 'client/landing.js', 'client/shell.js',
   'client/dashboard.js', 'client/pos.js', 'client/products.js', 'client/orders.js',
   'client/inventory.js', 'client/customers.js', 'client/finance.js', 'client/reports.js',
-  'client/staff.js', 'client/settings.js', 'client/actions.js',
+  'client/staff.js', 'client/settings.js', 'client/lodging.js', 'client/lodging-folio.js', 'client/dining.js', 'client/wholesale.js', 'client/workflow-profile.js', 'client/actions.js',
   'register-sw.js', 'sw.js', 'manifest.webmanifest',
   'assets/slink-icon.svg', 'assets/slink-icon-180.png', 'assets/slink-icon-192.png',
   'assets/slink-icon-512.png', 'assets/slink-icon-maskable-512.png',

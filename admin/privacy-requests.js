@@ -99,7 +99,7 @@ $('privacy-form').onsubmit = async event => {
 (async () => {
   try {
     const me = await request('/api/auth/me');
-    if (!me.user?.id) throw new Error('Vui lòng đăng nhập lại.');
+    if (!me.user?.id) throw Object.assign(new Error('Vui lòng đăng nhập Slink để quản lý yêu cầu dữ liệu cá nhân.'), { status: 401 });
     savedKey = 'slink.privacy.pending.' + me.user.id + '.' + (storeId || 'account');
     await refresh();
     const owned = me.stores?.find(store => store.id===storeId && store.role==='owner');
@@ -111,5 +111,16 @@ $('privacy-form').onsubmit = async event => {
       $('privacy-message').textContent='Có yêu cầu chưa xác nhận kết quả. Bấm Gửi yêu cầu để kiểm tra lại cùng nội dung.';
     }
     $('privacy-form').hidden=false;
-  } catch (error) { $('privacy-message').textContent=error.message; }
+  } catch (error) {
+    if (error.status === 401) {
+      const msgEl = $('privacy-message');
+      msgEl.replaceChildren(
+        node('span', 'Vui lòng đăng nhập tài khoản Slink để gửi hoặc theo dõi yêu cầu dữ liệu cá nhân. '),
+        Object.assign(node('a', 'Đăng nhập Slink →'), { href: '/', className: 'btn btn-primary btn-sm', style: 'margin-left:8px' })
+      );
+      $('privacy-list').hidden = true;
+    } else {
+      $('privacy-message').textContent = error.message;
+    }
+  }
 })();

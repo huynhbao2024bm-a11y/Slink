@@ -40,20 +40,21 @@
 
   S.fn.loadStaffPayroll = async function loadStaffPayroll(monthOverride) {
     if (!S.state.authSession || !S.state.store.id || S.state.store.role !== 'owner') return;
+    const storeId = S.state.store.id;
     if (monthOverride) S.state.payrollState.periodMonth = monthOverride;
     const reqNum = ++S.state.payrollState.requestNumber;
     S.state.payrollState.loading = true;
     S.state.payrollState.error = '';
     if (S.state.page === 'staff') S.fn.render();
     try {
-      const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/payroll?month=${encodeURIComponent(S.state.payrollState.periodMonth)}`);
-      if (reqNum !== S.state.payrollState.requestNumber) return;
+      const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(storeId)}/payroll?month=${encodeURIComponent(S.state.payrollState.periodMonth)}`);
+      if (reqNum !== S.state.payrollState.requestNumber || S.state.store.id !== storeId) return;
       S.state.payrollState.periodMonth = res.periodMonth || S.state.payrollState.periodMonth;
       S.state.payrollState.rows = Array.isArray(res.staffPayroll) ? res.staffPayroll : (Array.isArray(res.rows) ? res.rows : []);
       S.state.payrollState.totalEstimatedPayableVnd = res.totalEstimatedPayableVnd || '0';
       S.state.payrollState.loading = false;
     } catch (error) {
-      if (reqNum !== S.state.payrollState.requestNumber) return;
+      if (reqNum !== S.state.payrollState.requestNumber || S.state.store.id !== storeId) return;
       S.state.payrollState.loading = false;
       S.state.payrollState.error = error.message;
     }
@@ -63,19 +64,20 @@
 
   S.fn.loadLossPreventionRadar = async function loadLossPreventionRadar() {
     if (!S.state.authSession || !S.state.store.id || S.state.store.role !== 'owner') return;
+    const storeId = S.state.store.id;
     const reqNum = ++S.state.radarState.requestNumber;
     S.state.radarState.loading = true;
     S.state.radarState.error = '';
     if (S.state.page === 'staff') S.fn.render();
     try {
-      const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/loss-prevention-radar`);
-      if (reqNum !== S.state.radarState.requestNumber) return;
+      const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(storeId)}/loss-prevention-radar`);
+      if (reqNum !== S.state.radarState.requestNumber || S.state.store.id !== storeId) return;
       S.state.radarState.prebillAlerts = Array.isArray(res.prebillAlerts) ? res.prebillAlerts : [];
       S.state.radarState.refundAlerts = Array.isArray(res.refundAlerts) ? res.refundAlerts : [];
       S.state.radarState.shortageAlerts = Array.isArray(res.shortageAlerts) ? res.shortageAlerts : [];
       S.state.radarState.loading = false;
     } catch (error) {
-      if (reqNum !== S.state.radarState.requestNumber) return;
+      if (reqNum !== S.state.radarState.requestNumber || S.state.store.id !== storeId) return;
       S.state.radarState.loading = false;
       S.state.radarState.error = error.message;
     }
@@ -93,9 +95,8 @@
         <div class='form-field'><label class='input-label' for='advance-method'>Nguồn tiền chi *</label><select class='input' id='advance-method' name='method'><option value='bank_transfer'>Chuyển khoản ngân hàng</option><option value='cash'>Tiền mặt tại két</option></select></div>
         <div class='form-field full'><label class='input-label' for='advance-note'>Ghi chú ứng lương</label><input class='input' id='advance-note' name='note' maxlength='240' placeholder='Ứng lương giữa tháng…'/></div>
       </div>
-      <div class='modal-note'>Slink sẽ tự động tạo phiếu chi trong Sổ quỹ và tự động trừ khoản ứng này khi chốt bảng lương cuối tháng của <strong>${S.fn.esc(name)}</strong>.</div>
     </form>`;
-    S.fn.showModal(`Ứng lương · ${name}`, 'Ghi nhận khoản tạm ứng lương nhanh 1 chạm.', form, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Hủy</button><button class='btn btn-primary' type='submit' form='entity-form'>Xác nhận chi ứng lương</button>`);
+    S.fn.showModal(`Ứng lương · ${name}`, '', form, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Hủy</button><button class='btn btn-primary' type='submit' form='entity-form'>Xác nhận chi</button>`);
   }
 
 
@@ -395,7 +396,7 @@
 
 
   S.fn.renderStaff = function renderStaff() {
-    if (S.state.store.role !== 'owner') return `<section class='panel locked-page'><div class='empty-icon'>${S.fn.icon('users', 23)}</div><h2>Không có quyền quản lý nhân viên</h2><p>Chỉ chủ cửa hàng mới có thể mời, phân quyền hoặc tạm khóa thành viên.</p></section>`;
+    if (S.state.store.role !== 'owner') return `<section class='panel locked-page'><div class='empty-icon'>${S.fn.icon('users', 23)}</div><h2>Không có quyền quản lý nhân viên</h2></section>`;
     const q = S.state.staffSearchTerm.trim().toLocaleLowerCase('vi');
     const filteredMembers = S.state.staffState.members.filter(function (member) {
       if (S.state.staffRoleFilter && member.role !== S.state.staffRoleFilter) return false;
@@ -416,13 +417,16 @@
       const codeBadge = member.staff_code ? `<span class='badge badge-neutral' style='margin-right:6px'>${S.fn.esc(member.staff_code)}</span>` : '';
       const commPercent = Number(member.commission_rate_bps || 0) / 100;
       const perfSummary = `${S.fn.number(member.orders_count || 0)} đơn bán · Doanh số ${S.fn.moneyVndText(member.revenue_vnd || '0')}${commPercent > 0 ? ` · Hoa hồng (${commPercent}%): ${S.fn.moneyVndText(member.commission_vnd || '0')}` : ''}${Number(member.base_salary_vnd || 0) > 0 ? ` · Lương cứng: ${S.fn.moneyVndText(member.base_salary_vnd)}` : ''}${Number(member.shifts_count || 0) > 0 ? ` · ${S.fn.number(member.shifts_count)} ca thu ngân` : ''}`;
-      return `<article class='staff-row'><div class='staff-person'><span class='avatar'>${S.fn.esc(S.fn.initials(member.display_name))}</span><span class='staff-person-info'><div>${codeBadge}<button type='button' class='link-button' data-action='staff-activity' data-id='${S.fn.esc(member.user_id)}'>${S.fn.esc(member.display_name)}</button>${member.job_title ? ` <small class='muted'>(${S.fn.esc(member.job_title)})</small>` : ''}</div><small>${S.fn.esc(member.email)}${member.phone ? ` · SĐT: ${S.fn.esc(member.phone)}` : ''}</small><small>${S.fn.esc(S.fn.staffRoleName(member.role))} · ${member.status === 'suspended' ? 'Tạm khóa' : 'Đang làm'} · Tham gia ${S.fn.esc(joined)}</small><small style='color:var(--accent-strong);font-weight:600'>${perfSummary}</small></span><div class='staff-person-actions'><button type='button' class='btn btn-secondary' data-action='open-staff-advance' data-id='${S.fn.esc(member.user_id)}'>${S.fn.icon('wallet', 15)} Ứng lương</button></div></div><details class='staff-details' data-staff-detail='${S.fn.esc(member.user_id)}' ${S.state.staffExpandedIds.has(member.user_id) ? 'open' : ''}><summary>Sửa hồ sơ, lương hoa hồng &amp; quyền</summary><div class='staff-controls' style='display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px'><label><span>Họ tên</span><input class='input' data-member-name='${member.user_id}' value='${S.fn.esc(member.display_name || '')}' maxlength='120'/></label><label><span>Mã NV</span><input class='input' data-member-code='${member.user_id}' value='${S.fn.esc(member.staff_code || '')}' maxlength='40' placeholder='NV-001'/></label><label><span>Số điện thoại</span><input class='input' data-member-phone='${member.user_id}' value='${S.fn.esc(member.phone || '')}' maxlength='32' placeholder='09xx...'/></label><label><span>Chức danh / Ca</span><input class='input' data-member-title='${member.user_id}' value='${S.fn.esc(member.job_title || '')}' maxlength='120' placeholder='Thu ngân ca sáng'/></label><label><span>Vai trò</span><select class='input' data-member-role='${member.user_id}'>${Array.from(['manager', 'cashier', 'stockkeeper', 'accountant']).map(function (role) { return `<option value='${role}' ${member.role === role ? 'selected' : ''}>${S.fn.staffRoleName(role)}</option>`; }).join('')}</select></label><label><span>Trạng thái</span><select class='input' data-member-status='${member.user_id}'><option value='active' ${member.status === 'active' ? 'selected' : ''}>Đang hoạt động</option><option value='suspended' ${member.status === 'suspended' ? 'selected' : ''}>Tạm khóa</option></select></label><label><span>Hình thức lương</span><select class='input' data-member-salary-mode='${member.user_id}'><option value='monthly' ${(member.salary_mode || 'monthly') === 'monthly' ? 'selected' : ''}>Theo tháng (26 công)</option><option value='shift' ${member.salary_mode === 'shift' ? 'selected' : ''}>Theo ca làm việc</option><option value='hourly' ${member.salary_mode === 'hourly' ? 'selected' : ''}>Theo giờ làm việc</option></select></label><label><span>Mức lương cơ bản (đ)</span><input class='input' type='number' min='0' step='1' data-member-salary='${member.user_id}' value='${S.fn.esc(member.base_salary_vnd || '0')}'/></label><label><span>Hoa hồng doanh số (%)</span><input class='input' type='number' min='0' max='100' step='0.1' data-member-commission='${member.user_id}' value='${S.fn.esc(commPercent)}'/></label><label><span>Ngân hàng nhận lương</span><select class='input' data-member-bank-bin='${member.user_id}'>${bankOptionsHtml(member.bank_bin || '')}</select></label><label><span>Số tài khoản</span><input class='input' data-member-bank-acc='${member.user_id}' value='${S.fn.esc(member.bank_account_number || '')}' maxlength='40' placeholder='STK nhận lương'/></label><label><span>Chủ tài khoản</span><input class='input' data-member-bank-owner='${member.user_id}' value='${S.fn.esc(member.bank_account_owner || '')}' maxlength='120' placeholder='NGUYEN VAN A'/></label><label style='grid-column:1 / -1'><span>Ghi chú hồ sơ</span><input class='input' data-member-note='${member.user_id}' value='${S.fn.esc(member.note || '')}' maxlength='500' placeholder='Ghi chú hợp đồng, ca làm việc...'/></label><div style='grid-column:1 / -1;display:flex;justify-content:flex-end'><button class='btn btn-primary' data-action='save-staff-member' data-id='${member.user_id}'>Lưu hồ sơ &amp; quyền</button></div></div>${S.fn.renderStaffPermFieldset(member)}<fieldset class='staff-scope' data-member-scope='${member.user_id}' ${member.role === 'stockkeeper' ? '' : 'hidden'}><legend>Phạm vi kho của nhân viên kho</legend><label class='staff-scope-mode'><span>Kho được phép truy cập</span><select class='input' data-member-scope-mode='${member.user_id}'><option value='all' ${scopeMode === 'all' ? 'selected' : ''}>Tất cả kho hiện tại và kho mới</option><option value='selected' ${scopeMode === 'selected' ? 'selected' : ''}>Chỉ các kho đã chọn</option></select></label><div class='staff-warehouse-options' data-member-warehouse-list='${member.user_id}' ${scopeMode === 'selected' ? '' : 'hidden'}>${warehouseChecks || `<small>Chưa có kho đang hoạt động.</small>`}</div><small>Kho mới chỉ tự cấp cho nhân viên ở chế độ “Tất cả kho”.</small></fieldset></details></article>`;
+      const rolePill = S.fn.renderRolePill ? S.fn.renderRolePill(member.role) : S.fn.esc(S.fn.staffRoleName(member.role));
+      return `<article class='staff-row'><div class='staff-person'><span class='avatar'>${S.fn.esc(S.fn.initials(member.display_name))}</span><span class='staff-person-info'><div class='staff-person-head'>${codeBadge}<button type='button' class='link-button' data-action='staff-activity' data-id='${S.fn.esc(member.user_id)}'>${S.fn.esc(member.display_name)}</button>${rolePill}${member.job_title ? `<small class='muted'>${S.fn.esc(member.job_title)}</small>` : ''}</div><small>${S.fn.esc(member.email)}${member.phone ? ` · SĐT: ${S.fn.esc(member.phone)}` : ''}</small><small>${member.status === 'suspended' ? 'Tạm khóa' : 'Đang hoạt động'} · Tham gia ${S.fn.esc(joined)}</small><small style='color:var(--accent-strong);font-weight:600'>${perfSummary}</small></span><div class='staff-person-actions'><button type='button' class='btn btn-secondary' data-action='open-staff-advance' data-id='${S.fn.esc(member.user_id)}'>${S.fn.icon('wallet', 15)} Ứng lương</button></div></div><details class='staff-details' data-staff-detail='${S.fn.esc(member.user_id)}' ${S.state.staffExpandedIds.has(member.user_id) ? 'open' : ''}><summary>Sửa hồ sơ, lương hoa hồng &amp; quyền</summary><div class='staff-controls' style='display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px'><label><span>Họ tên</span><input class='input' data-member-name='${member.user_id}' value='${S.fn.esc(member.display_name || '')}' maxlength='120'/></label><label><span>Mã NV</span><input class='input' data-member-code='${member.user_id}' value='${S.fn.esc(member.staff_code || '')}' maxlength='40' placeholder='NV-001'/></label><label><span>Số điện thoại</span><input class='input' data-member-phone='${member.user_id}' value='${S.fn.esc(member.phone || '')}' maxlength='32' placeholder='09xx...'/></label><label><span>Chức danh / Ca</span><input class='input' data-member-title='${member.user_id}' value='${S.fn.esc(member.job_title || '')}' maxlength='120' placeholder='Thu ngân ca sáng'/></label><label><span>Vai trò</span><select class='input' data-member-role='${member.user_id}'>${Array.from(['manager', 'cashier', 'stockkeeper', 'accountant']).map(function (role) { return `<option value='${role}' ${member.role === role ? 'selected' : ''}>${S.fn.staffRoleName(role)}</option>`; }).join('')}</select></label><label><span>Trạng thái</span><select class='input' data-member-status='${member.user_id}'><option value='active' ${member.status === 'active' ? 'selected' : ''}>Đang hoạt động</option><option value='suspended' ${member.status === 'suspended' ? 'selected' : ''}>Tạm khóa</option></select></label><label><span>Hình thức lương</span><select class='input' data-member-salary-mode='${member.user_id}'><option value='monthly' ${(member.salary_mode || 'monthly') === 'monthly' ? 'selected' : ''}>Theo tháng (26 công)</option><option value='shift' ${member.salary_mode === 'shift' ? 'selected' : ''}>Theo ca làm việc</option><option value='hourly' ${member.salary_mode === 'hourly' ? 'selected' : ''}>Theo giờ làm việc</option></select></label><label><span>Mức lương cơ bản (đ)</span><input class='input' type='number' min='0' step='1' data-member-salary='${member.user_id}' value='${S.fn.esc(member.base_salary_vnd || '0')}'/></label><label><span>Hoa hồng doanh số (%)</span><input class='input' type='number' min='0' max='100' step='0.1' data-member-commission='${member.user_id}' value='${S.fn.esc(commPercent)}'/></label><label><span>Ngân hàng nhận lương</span><select class='input' data-member-bank-bin='${member.user_id}'>${bankOptionsHtml(member.bank_bin || '')}</select></label><label><span>Số tài khoản</span><input class='input' data-member-bank-acc='${member.user_id}' value='${S.fn.esc(member.bank_account_number || '')}' maxlength='40' placeholder='STK nhận lương'/></label><label><span>Chủ tài khoản</span><input class='input' data-member-bank-owner='${member.user_id}' value='${S.fn.esc(member.bank_account_owner || '')}' maxlength='120' placeholder='NGUYEN VAN A'/></label><label style='grid-column:1 / -1'><span>Ghi chú hồ sơ</span><input class='input' data-member-note='${member.user_id}' value='${S.fn.esc(member.note || '')}' maxlength='500' placeholder='Ghi chú hợp đồng, ca làm việc...'/></label><div style='grid-column:1 / -1;display:flex;justify-content:flex-end'><button class='btn btn-primary' data-action='save-staff-member' data-id='${member.user_id}'>Lưu hồ sơ &amp; quyền</button></div></div>${S.fn.renderStaffPermFieldset(member)}<fieldset class='staff-scope' data-member-scope='${member.user_id}' ${member.role === 'stockkeeper' ? '' : 'hidden'}><legend>Phạm vi kho của nhân viên kho</legend><label class='staff-scope-mode'><span>Kho được phép truy cập</span><select class='input' data-member-scope-mode='${member.user_id}'><option value='all' ${scopeMode === 'all' ? 'selected' : ''}>Tất cả kho hiện tại và kho mới</option><option value='selected' ${scopeMode === 'selected' ? 'selected' : ''}>Chỉ các kho đã chọn</option></select></label><div class='staff-warehouse-options' data-member-warehouse-list='${member.user_id}' ${scopeMode === 'selected' ? '' : 'hidden'}>${warehouseChecks || `<small>Chưa có kho đang hoạt động.</small>`}</div><small>Kho mới chỉ tự cấp cho nhân viên ở chế độ “Tất cả kho”.</small></fieldset></details></article>`;
     }).join('');
     const inviteRows = S.state.staffState.invitations.map(function (invite) {
       const pendingInvite = invite.status === 'pending';
       const canResend = pendingInvite || invite.status === 'expired';
-      const statusLabel = { pending: 'Đang chờ', accepted: 'Đã tham gia', revoked: 'Đã thu hồi', expired: 'Đã hết hạn' }[invite.status] || invite.status;
-      return `<article class='staff-invite-row'><div><strong>${S.fn.esc(invite.email)}</strong><small>${S.fn.staffRoleName(invite.role)} · Hết hạn ${S.fn.humanDate(invite.expires_at)}</small></div><span class='badge ${pendingInvite ? 'badge-warning' : invite.status === 'accepted' ? 'badge-success' : 'badge-neutral'}'><i class='badge-dot'></i>${statusLabel}</span>${canResend ? `<div class='staff-invite-actions'><button class='link-button' data-action='resend-staff-invite' data-id='${invite.id}'>Gửi lại</button>${pendingInvite ? `<button class='link-button danger-text' data-action='revoke-staff-invite' data-id='${invite.id}'>Thu hồi</button>` : ''}</div>` : ''}</article>`;
+      const statusLabel = { pending: 'Đang chờ nhận lời mời', accepted: 'Đã tham gia', revoked: 'Đã thu hồi', expired: 'Đã hết hạn' }[invite.status] || invite.status;
+      const invitedTag = S.fn.renderRolePill ? S.fn.renderRolePill('invited') : '';
+      const roleTag = S.fn.renderRolePill ? S.fn.renderRolePill(invite.role) : S.fn.esc(S.fn.staffRoleName(invite.role));
+      return `<article class='staff-invite-row'><div class='staff-invite-main'><div class='staff-person-head'><strong>${S.fn.esc(invite.email)}</strong>${invitedTag}${roleTag}</div><small>Hết hạn ${S.fn.humanDate(invite.expires_at)}</small></div><span class='badge ${pendingInvite ? 'badge-warning' : invite.status === 'accepted' ? 'badge-success' : 'badge-neutral'}'><i class='badge-dot'></i>${statusLabel}</span>${canResend ? `<div class='staff-invite-actions'><button class='link-button' data-action='resend-staff-invite' data-id='${invite.id}'>Gửi lại</button>${pendingInvite ? `<button class='link-button danger-text' data-action='revoke-staff-invite' data-id='${invite.id}'>Thu hồi</button>` : ''}</div>` : ''}</article>`;
     }).join('');
     const summary = S.state.staffState.summary || {
       totalStaff: S.state.staffState.members.length,
@@ -466,8 +470,11 @@
     ];
     const permRoles = [['owner', 'Chủ'], ['manager', 'Quản lý'], ['cashier', 'Thu ngân'], ['stockkeeper', 'Kho'], ['accountant', 'Kế toán']];
     const permMatrixHtml = `<section class='panel staff-panel'><div class='panel-header'><h2>Phân quyền theo vai trò</h2></div><div class='table-wrap'><table class='data-table'><thead><tr><th>Chức năng</th>${permRoles.map(([, l]) => `<th class='text-right'>${l}</th>`).join('')}</tr></thead><tbody>${permRows.map(([label, key]) => `<tr><td>${label}</td>${permRoles.map(([r]) => `<td class='text-right'>${S.state.ROLE_CAPABILITIES[r]?.[key] ? `<span class='badge badge-success'>Có</span>` : `<span class='muted'>—</span>`}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`;
+    const roleLegendHtml = S.fn.renderRolePill
+      ? `<div class='staff-role-legend' aria-label='Phân loại tài khoản'>${['owner', 'manager', 'cashier', 'accountant', 'stockkeeper', 'invited'].map(r => S.fn.renderRolePill(r)).join('')}</div>`
+      : '';
     return S.fn.pageHeading('Nhân viên', '', `<button class='btn btn-secondary' data-action='new-staff-invite' data-tour-target='staff-invite'>${S.fn.icon('mail', 15)} Mời Email</button><button class='btn btn-primary' data-action='new-staff-direct'>${S.fn.icon('plus', 15)} Thêm NV</button>`) +
-      kpiHtml + subTabs + roleTabs +
+      kpiHtml + subTabs + roleTabs + roleLegendHtml +
       `<div class='toolbar' style='margin-bottom:12px'><div class='toolbar-left'><div class='search-wrap'><span class='search-symbol'>⌕</span><input class='input' id='staff-search-input' type='search' placeholder='Tìm theo mã NV, họ tên, SĐT, chức danh hoặc email…' value='${S.fn.esc(S.state.staffSearchTerm)}' aria-label='Tìm nhân viên'/></div></div></div>` +
       `${S.state.staffState.error ? `<div class='auth-message error'>${S.fn.esc(S.state.staffState.error)} <button class='link-button' data-action='reload-staff'>Tải lại</button></div>` : ''}<section class='panel staff-panel'><div class='panel-header'><h2>Danh sách nhân viên</h2><span class='badge badge-info'><i class='badge-dot'></i>${filteredMembers.length} nhân viên</span></div>${S.state.staffState.loading ? `<div class='empty-state'><strong>Đang tải thành viên…</strong></div>` : memberRows ? `<div class='staff-list'>${memberRows}</div>` : `<div class='empty-state'><strong>Chưa có nhân viên</strong></div>`}</section>${permMatrixHtml}<section class='panel staff-panel'><div class='panel-header'><h2>Lời mời Email</h2></div>${inviteRows ? `<div class='staff-list'>${inviteRows}</div>` : `<div class='empty-state'><strong>Chưa có lời mời</strong></div>`}</section>`;
   }
@@ -535,8 +542,8 @@
       <div class='form-field'><label class='input-label'>Lương cơ bản (đ/tháng)</label><input class='input' name='baseSalaryVnd' type='number' min='0' step='1' value='0'/></div>
       <div class='form-field'><label class='input-label'>Hoa hồng doanh số (%)</label><input class='input' name='commissionPercent' type='number' min='0' max='100' step='0.1' value='0'/></div>
       <div class='form-field full'><label class='input-label'>Ghi chú nhân sự</label><input class='input' name='note' maxlength='500' placeholder='Ghi chú ca trực, chi nhánh, hợp đồng...'/></div>
-    </div><details class='staff-perms' data-direct-perms><summary style='cursor:pointer;font-weight:700;font-size:13px'>Quyền chi tiết theo nhân viên (tùy chọn)</summary><div class='staff-perm-grid' style='margin-top:10px'>${permToggles}</div><label class='staff-perm-discount'><span>Mức giảm giá tối đa tại POS (%)</span><input class='input' type='number' min='0' max='100' step='1' data-direct-perm='pos_max_discount_pct' value='${S.fn.esc(String(defaultEff.pos_max_discount_pct ?? 10))}'/></label></details><div class='modal-note'>Tài khoản kích hoạt ngay để đăng nhập trên web hoặc Android.</div></form>`;
-    S.fn.showModal('Tạo nhanh nhân viên', '', form, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Hủy</button><button class='btn btn-primary' type='submit' form='entity-form'>Tạo tài khoản nhân viên</button>`);
+    </div><details class='staff-perms' data-direct-perms><summary style='cursor:pointer;font-weight:700;font-size:13px'>Quyền chi tiết</summary><div class='staff-perm-grid' style='margin-top:10px'>${permToggles}</div><label class='staff-perm-discount'><span>Mức giảm giá tối đa tại POS (%)</span><input class='input' type='number' min='0' max='100' step='1' data-direct-perm='pos_max_discount_pct' value='${S.fn.esc(String(defaultEff.pos_max_discount_pct ?? 10))}'/></label></details></form>`;
+    S.fn.showModal('Tạo nhanh nhân viên', '', form, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Hủy</button><button class='btn btn-primary' type='submit' form='entity-form'>Tạo tài khoản</button>`);
   }
 
 
@@ -681,6 +688,7 @@
 
   S.fn.loadStaffShifts = async function loadStaffShifts(monthOverride) {
     if (!S.state.authSession || !S.state.store.id) return;
+    const storeId = S.state.store.id;
     const st = S.state.shiftScheduleState;
     if (monthOverride) st.month = monthOverride;
     const reqNum = ++st.requestNumber;
@@ -688,15 +696,15 @@
     st.error = '';
     if (S.state.page === 'staff') S.fn.render();
     try {
-      const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/shifts?month=${encodeURIComponent(st.month)}`);
-      if (reqNum !== st.requestNumber) return;
+      const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(storeId)}/shifts?month=${encodeURIComponent(st.month)}`);
+      if (reqNum !== st.requestNumber || S.state.store.id !== storeId) return;
       st.month = res.month || st.month;
       st.shifts = Array.isArray(res.shifts) ? res.shifts : [];
       st.staff = Array.isArray(res.staff) ? res.staff : [];
       st.summary = res.summary || null;
       st.loading = false;
     } catch (error) {
-      if (reqNum !== st.requestNumber) return;
+      if (reqNum !== st.requestNumber || S.state.store.id !== storeId) return;
       st.loading = false;
       st.error = error.message;
     }
@@ -748,7 +756,7 @@
         <div><div class='shift-calendar-grid'>${['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map(w => `<div class='shift-weekday-head'>${w}</div>`).join('')}${cells.join('')}</div></div>
         <div class='panel' style='padding:14px'>
           <div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:10px'><strong>Chi tiết ngày ${S.fn.esc(st.selectedDate)}</strong><button type='button' class='btn btn-secondary' style='padding:4px 10px;font-size:12px' data-action='open-assign-shift'>＋ Phân ca</button></div>
-          ${detailRows ? `<div class='staff-list'>${detailRows}</div>` : `<div class='empty-state'><strong>Chưa có ca làm việc</strong><span>Bấm “＋ Phân ca” để xếp lịch cho nhân viên.</span></div>`}
+          ${detailRows ? `<div class='staff-list'>${detailRows}</div>` : `<div class='empty-state'><strong>Chưa có ca làm việc</strong></div>`}
         </div>
       </div>`}
     </section>`;
@@ -765,7 +773,7 @@
       <div class='form-field'><label class='input-label' for='shift-type'>Ca làm việc *</label><div class='select-wrap'><select class='input' id='shift-type' name='shiftType'><option value='morning'>Ca sáng (08:00–12:00)</option><option value='afternoon'>Ca chiều (13:00–17:30)</option><option value='evening'>Ca tối (17:30–21:30)</option><option value='full'>Cả ngày (08:00–17:30)</option></select></div></div>
       <div class='form-field full'><label class='input-label' for='shift-note'>Ghi chú</label><input class='input' id='shift-note' name='note' maxlength='300' placeholder='VD: Trực quầy POS hoặc kiểm kho…'/></div>
     </div></form>`;
-    S.fn.showModal('Phân ca làm việc', 'Xếp lịch trực ca và chấm công cho nhân viên.', form, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Hủy</button><button class='btn btn-primary' type='submit' form='entity-form'>Lưu phân ca</button>`);
+    S.fn.showModal('Phân ca làm việc', '', form, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Hủy</button><button class='btn btn-primary' type='submit' form='entity-form'>Lưu phân ca</button>`);
   }
 
 

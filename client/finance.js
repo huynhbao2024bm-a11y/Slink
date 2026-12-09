@@ -571,17 +571,16 @@
         const closePermissionNote = canCloseCash ? '' : S.state.store.role === 'cashier' ? 'Chỉ người mở ca mới chốt được ca.' : '';
         cashSessionContent = `<div class='cash-session-summary'><div><small>Trạng thái</small><strong>Đang mở · ${S.fn.esc(cashSession.openedByName || 'Nhân viên')}</strong></div><div><small>Tiền đầu ca</small><strong>${S.fn.moneyVndText(cashSession.openingFloatVnd)}</strong></div><div><small>Thu bằng tiền mặt</small><strong>${S.fn.moneyVndText(cashSession.cashInVnd)}</strong></div><div><small>Chi bằng tiền mặt</small><strong>${S.fn.moneyVndText(cashSession.cashOutVnd)}</strong></div><div><small>Dự kiến trong quầy</small><strong>${S.fn.moneyVndText(cashSession.expectedCashVnd)}</strong></div></div><div class='modal-note'>Mở lúc ${S.fn.humanDate(cashSession.openedAt, true)}. ${closePermissionNote}</div>`;
       } else {
-        const message = canOpenCash ? 'Mở ca và nhập tiền đầu ca trước khi ghi giao dịch tiền mặt.' : 'Nhân viên có quyền mở ca sẽ cần bắt đầu trước khi phát sinh giao dịch tiền mặt.';
-        cashSessionContent = `<div class='empty-state' style='padding:18px'><strong>Chưa có ca tiền mặt đang mở</strong><span>${message}</span></div>`;
+        cashSessionContent = `<div class='empty-state' style='padding:18px'><strong>Chưa có ca tiền mặt đang mở</strong></div>`;
       }
       const cashSessionAction = cashSession && canCloseCash
         ? `<button class='btn btn-primary' data-action='close-cash-session'>Chốt ca</button>`
         : !cashSession && canOpenCash ? `<button class='btn btn-primary' data-action='open-cash-session'>Mở ca</button>` : '';
-      const cashSessionHistory = S.state.cashRegisterError ? '' : `<section class='cash-session-history' aria-labelledby='cash-session-history-title'><div class='cash-session-history-heading'><div><h3 id='cash-session-history-title'>Lịch sử ca đã chốt</h3><p>10 ca gần nhất${S.state.store.role === 'cashier' ? ' của bạn' : ''}</p></div></div>${recentClosed.length ? `<div class='cash-session-history-list'>${recentClosed.map(function (item) {
+      const cashSessionHistory = S.state.cashRegisterError ? '' : `<section class='cash-session-history' aria-labelledby='cash-session-history-title'><div class='cash-session-history-heading'><div><h3 id='cash-session-history-title'>Lịch sử ca đã chốt</h3></div></div>${recentClosed.length ? `<div class='cash-session-history-list'>${recentClosed.map(function (item) {
         const variance = BigInt(String(item.varianceVnd || '0'));
         const varianceLabel = variance === 0n ? 'Khớp số tiền' : variance > 0n ? `Thừa ${S.fn.moneyVndText(variance)}` : `Thiếu ${S.fn.moneyVndText(-variance)}`;
         return `<article class='cash-session-history-card'><div class='cash-session-history-top'><div><strong>Chốt ${S.fn.humanDate(item.closedAt, true)}</strong><small>Mở ${S.fn.humanDate(item.openedAt, true)} · ${S.fn.esc(item.openedByName || 'Nhân viên')} → ${S.fn.esc(item.closedByName || 'Nhân viên')}</small></div><span class='cash-session-variance ${variance === 0n ? 'matched' : 'mismatch'}'>${S.fn.esc(varianceLabel)}</span></div><div class='cash-session-history-summary'><div><small>Đầu ca</small><strong>${S.fn.moneyVndText(item.openingFloatVnd)}</strong></div><div><small>Thu tiền mặt</small><strong>${S.fn.moneyVndText(item.cashInVnd)}</strong></div><div><small>Chi tiền mặt</small><strong>${S.fn.moneyVndText(item.cashOutVnd)}</strong></div><div><small>Dự kiến</small><strong>${S.fn.moneyVndText(item.expectedCashVnd)}</strong></div><div><small>Đã đếm</small><strong>${S.fn.moneyVndText(item.countedCashVnd)}</strong></div><div><small>Chênh lệch</small><strong>${S.fn.moneyVndText(variance)}</strong></div></div>${item.closeNote ? `<p class='cash-session-history-note'><strong>Lý do:</strong> ${S.fn.esc(item.closeNote)}</p>` : ''}</article>`;
-      }).join('')}</div>` : `<div class='empty-state cash-session-history-empty'><strong>Chưa có ca nào được chốt</strong><span>Lịch sử đối soát sẽ xuất hiện sau khi chốt ca đầu tiên.</span></div>`}</section>`;
+      }).join('')}</div>` : `<div class='empty-state cash-session-history-empty'><strong>Chưa có ca nào được chốt</strong></div>`}</section>`;
       cashSessionPanel = `<section class='panel finance-register-card'><div class='panel-header'><div><h2>Tiền mặt trong quầy</h2><p>${cashSession ? 'Đang mở · ' + S.fn.esc(cashSession.openedByName || 'Nhân viên') : 'Chưa mở ca'}</p>${cashSession ? `<strong class='finance-register-amount'>${S.fn.moneyVndText(cashSession.expectedCashVnd)}</strong>` : ''}</div>${cashSessionAction}</div>
         ${S.state.cashRegisterError ? cashSessionContent : cashSession ? `<details class='work-details' data-finance-fold='shift-current'><summary>Chi tiết ca đang mở</summary>${cashSessionContent}</details>` : ''}
         ${cashSessionHistory ? `<details class='work-details' data-finance-fold='shift-closed'><summary>Xem các ca đã chốt</summary>${cashSessionHistory}</details>` : ''}</section>`;
@@ -820,7 +819,7 @@
     if (!window.SlinkFinanceUI) return;
     if (S.state.offlineState.mode !== 'online') return S.fn.toast('Cần kết nối mạng', 'Chuyển quỹ nội bộ cần thực hiện khi trực tuyến.', 'error');
     const body = window.SlinkFinanceUI.renderTransferModalHtml();
-    S.fn.showModal('Chuyển quỹ nội bộ', 'Chuyển tiền qua lại giữa quỹ Tiền mặt và Ngân hàng.', body, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Hủy</button><button class='btn btn-primary' type='submit' form='entity-form'>Xác nhận chuyển</button>`);
+    S.fn.showModal('Chuyển quỹ nội bộ', '', body, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Hủy</button><button class='btn btn-primary' type='submit' form='entity-form'>Xác nhận chuyển</button>`);
     const form = S.dom.modal.querySelector('[data-form="cash-transfer"]');
     if (form) {
       form.elements.fromFund.addEventListener('change', () => {
@@ -847,7 +846,7 @@
     if (!window.SlinkFinanceUI) return;
     if (!S.state.financeCategories.ready && S.state.offlineState.mode === 'online') await S.fn.loadFinanceCategories();
     const body = window.SlinkFinanceUI.renderCategoriesModalHtml(S.state.financeCategories.rows);
-    S.fn.showModal('Quản lý khoản mục thu chi', 'Khoản mục giúp phân loại chi phí vận hành và tự động tính Lãi/Lỗ.', body, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Đóng</button><button class='btn btn-primary' type='submit' form='entity-form'>Thêm khoản mục</button>`);
+    S.fn.showModal('Quản lý khoản mục thu chi', '', body, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Đóng</button><button class='btn btn-primary' type='submit' form='entity-form'>Thêm khoản mục</button>`);
   }
 
 
@@ -855,8 +854,8 @@
     const pending = S.fn.loadPendingCashSessionOpen();
     const initial = pending ? pending.payload.openingFloatVnd : S.state.cashRegisterState.lastClosed ? S.state.cashRegisterState.lastClosed.countedCashVnd : '0';
     const disabled = pending ? 'disabled' : '';
-    const form = `<form id='entity-form' data-form='cash-session-open' data-return-flow='${returnFlow === 'checkout' ? 'checkout' : ''}'><div class='form-field'><label class='input-label' for='cash-session-opening'>Tiền mặt có sẵn trong quầy (VND) *</label><input class='input' id='cash-session-opening' name='openingFloatVnd' type='number' inputmode='numeric' min='0' step='1' value='${S.fn.esc(initial)}' required ${disabled}/></div><div class='modal-note'>Nhập số tiền thực tế đã đếm trước khi bắt đầu bán. Giao dịch tiền mặt sẽ được gắn vào ca này cho đến khi chốt ca.</div></form>`;
-    S.fn.showModal(pending ? 'Kiểm tra yêu cầu mở ca' : 'Mở ca tiền mặt', pending ? 'Gửi lại đúng số tiền đầu ca để xác nhận trạng thái.' : 'Xác nhận số tiền ban đầu có trong quầy.', form, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Hủy</button><button class='btn btn-primary' type='submit' form='entity-form'>${pending ? 'Kiểm tra yêu cầu' : 'Bắt đầu ca'}</button>`);
+    const form = `<form id='entity-form' data-form='cash-session-open' data-return-flow='${returnFlow === 'checkout' ? 'checkout' : ''}'><div class='form-field'><label class='input-label' for='cash-session-opening'>Tiền mặt đầu ca (VND) *</label><input class='input' id='cash-session-opening' name='openingFloatVnd' type='number' inputmode='numeric' min='0' step='1' value='${S.fn.esc(initial)}' required ${disabled}/></div></form>`;
+    S.fn.showModal(pending ? 'Kiểm tra yêu cầu mở ca' : 'Mở ca tiền mặt', '', form, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Hủy</button><button class='btn btn-primary' type='submit' form='entity-form'>${pending ? 'Kiểm tra yêu cầu' : 'Bắt đầu ca'}</button>`);
   }
 
 
@@ -882,7 +881,7 @@
     </form>`;
     const footer = `<button class='btn btn-secondary' type='button' data-action='close-modal'>Để sau</button>
       <button class='btn btn-primary' type='submit' form='entity-form'>${pending ? 'Kiểm tra yêu cầu' : 'Xác nhận chốt ca'}</button>`;
-    S.fn.showModal(pending ? 'Kiểm tra yêu cầu chốt ca' : 'Chốt ca tiền mặt', 'Đếm tiền mặt trong quầy rồi nhập tổng thực tế.', form, footer);
+    S.fn.showModal(pending ? 'Kiểm tra yêu cầu chốt ca' : 'Chốt ca tiền mặt', '', form, footer);
     S.fn.updateCashClosePreview(S.dom.modal.querySelector('[data-form="cash-session-close"]'));
   }
 

@@ -4,23 +4,24 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#0F6B4E" />
-    <meta name="description" content="Slink — Phần mềm quản lý bán hàng POS, tồn kho đa chi nhánh, biến thể màu/size, công nợ khách hàng và sổ quỹ số nguyên VND trên web và Android." />
+    <meta name="description" content="Quản lý bán hàng chuẩn quy trình cho Quán cà phê, Nhà hàng, Khách sạn, Shop thời trang và Đại lý bán sỉ. Tồn kho, công nợ, sổ quỹ VND trên Web & Android." />
     <meta name="robots" content="index,follow" />
     <meta name="application-name" content="Slink" />
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="vi_VN" />
     <meta property="og:site_name" content="Slink" />
-    <meta property="og:title" content="Slink — Quản lý bán hàng nhanh gọn, chính xác từng đồng" />
-    <meta property="og:description" content="Bán hàng tại quầy (POS), quản lý biến thể, tồn kho đa chi nhánh, công nợ và báo cáo lãi gộp đồng bộ trên máy tính & điện thoại Android." />
+    <meta property="og:title" content="Slink — Phần mềm quản lý bán hàng cho 5 mô hình kinh doanh" />
+    <meta property="og:description" content="Vận hành chuẩn quy trình cho Quán cà phê, Nhà hàng, Khách sạn, Shop thời trang & Đại lý bán sỉ. Bán hàng POS, tồn kho, công nợ và sổ quỹ VND trên Web & Android." />
     <meta property="og:url" content="https://slink.com.vn/" />
     <meta property="og:image" content="https://slink.com.vn/assets/slink-og-cover.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Giao diện quản lý bán hàng Slink trên máy tính và điện thoại" />
+    <meta property="og:image:alt" content="Giao diện phần mềm quản lý bán hàng đa mô hình Slink trên máy tính và điện thoại" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Slink — Quản lý bán hàng nhanh gọn, chính xác từng đồng" />
-    <meta name="twitter:description" content="Phần mềm bán hàng POS, tồn kho đa chi nhánh và sổ quỹ số nguyên VND cho cửa hàng tại Việt Nam." />
+    <meta name="twitter:title" content="Slink — Phần mềm quản lý bán hàng cho 5 mô hình kinh doanh" />
+    <meta name="twitter:description" content="Quản lý Quán cà phê, Nhà hàng, Khách sạn, Shop thời trang & Đại lý bán sỉ đồng bộ trên Web & Android 10+." />
     <meta name="twitter:image" content="https://slink.com.vn/assets/slink-og-cover.png" />
+    <meta name="twitter:image:alt" content="Giao diện phần mềm quản lý bán hàng đa mô hình Slink trên máy tính và điện thoại" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Slink" />
@@ -32,9 +33,10 @@
     <link rel="icon" type="image/svg+xml" href="./assets/slink-icon.svg" />
     <link rel="icon" type="image/png" sizes="192x192" href="./assets/slink-icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="./assets/slink-icon-180.png" />
+    <link rel="preload" as="image" href="./assets/slink-showcase-web-pos.webp" fetchpriority="high" />
     <link rel="stylesheet" href="./styles.css" />
     <link rel="stylesheet" href="./workspace.css" />
-    <title>Slink — Quản lý bán hàng</title>
+    <title>Phần mềm quản lý bán hàng đa mô hình, POS & Kho — Slink</title>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -44,18 +46,23 @@
             "@id": "https://slink.com.vn/#organization",
             "name": "Slink",
             "url": "https://slink.com.vn/",
-            "logo": "https://slink.com.vn/assets/slink-icon-512.png"
+            "logo": {
+              "@type": "ImageObject",
+              "url": "https://slink.com.vn/assets/slink-icon-512.png"
+            }
           },
           {
             "@type": "WebSite",
             "@id": "https://slink.com.vn/#website",
-            "name": "Slink — Quản lý bán hàng",
+            "name": "Slink — Phần mềm quản lý bán hàng đa mô hình",
             "url": "https://slink.com.vn/",
+            "description": "Phần mềm quản lý bán hàng chuyên biệt cho Quán cà phê, Nhà hàng, Khách sạn, Shop thời trang và Đại lý bán sỉ tại Việt Nam.",
             "inLanguage": "vi",
             "publisher": { "@id": "https://slink.com.vn/#organization" }
           },
           {
             "@type": "SoftwareApplication",
+            "@id": "https://slink.com.vn/#software",
             "name": "Slink",
             "applicationCategory": "BusinessApplication",
             "operatingSystem": "Web, Android 10+",
@@ -68,13 +75,14 @@
               "https://slink.com.vn/assets/slink-showcase-web-dashboard.webp",
               "https://slink.com.vn/assets/slink-showcase-mobile-pos.webp"
             ],
-            "description": "Phần mềm quản lý bán hàng POS, tồn kho đa chi nhánh, biến thể màu/size, công nợ khách hàng và sổ quỹ số nguyên VND cho cửa hàng tại Việt Nam.",
+            "description": "Phần mềm quản lý bán hàng chuyên biệt cho 5 mô hình kinh doanh: Quán cà phê / Đồ uống, Nhà hàng phục vụ bàn, Khách sạn / Lưu trú, Shop thời trang / Bán lẻ và Đại lý / Bán sỉ với sổ quỹ số nguyên VND trên Web và Android 10+.",
             "featureList": [
-              "Bán hàng tại quầy (POS) và in nhiệt Bluetooth 58mm/80mm",
-              "Quản lý biến thể Màu/Size, mã vạch và Serial/IMEI",
-              "Tồn kho đa chi nhánh, điều chuyển kho và đặt hàng NCC",
-              "Sổ quỹ tiền mặt/ngân hàng số nguyên VND và công nợ khách hàng",
-              "Cô lập dữ liệu theo cửa hàng và phân quyền 5 vai trò"
+              "Quán cà phê / Đồ uống: gọi món tại quầy & QR tại bàn, màn hình pha chế (Bar), định lượng nguyên liệu",
+              "Nhà hàng phục vụ bàn: sơ đồ bàn theo khu vực, tách/gộp bàn, điều phối bếp (KDS) và thanh toán gộp",
+              "Khách sạn / Lưu trú: sơ đồ phòng 4 trạng thái, tính giá giờ/qua đêm/dài ngày, buồng phòng và chốt ngày",
+              "Shop thời trang / Bán lẻ: biến thể Màu x Size, mã vạch, đặt cọc giữ hàng, đổi trả và Serial/IMEI",
+              "Đại lý / Bán sỉ: bảng giá theo cấp đại lý, báo giá B2B, giao hàng nhiều đợt và quản lý tuổi nợ",
+              "Thanh toán VietQR trực tiếp, in hóa đơn nhiệt Bluetooth 58mm/80mm, bán hàng ngoại tuyến và sổ quỹ số nguyên VND"
             ],
             "offers": {
               "@type": "Offer",
@@ -90,30 +98,31 @@
   <body>
     <div id="platform-notice" class="platform-notice" role="status" hidden></div>
     <main id="auth-screen" class="auth-screen" hidden></main>
+    <main id="onboarding-screen" class="onboarding-screen" hidden></main>
     <div class="app-shell" hidden>
-      <aside class="sidebar" id="sidebar">
+      <aside class="sidebar app-sidebar nav-rail" id="sidebar">
         <div class="brand-lockup">
           <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M8 8.5h16v5H13v2h11v8H8v-5h11v-2H8z" fill="currentColor"/><circle cx="24.5" cy="7.5" r="2.5" fill="#c8f36c"/></svg></span>
           <span class="brand-name">slink<span class="brand-period">.</span></span>
         </div>
         <button class="store-switcher" id="store-switcher" type="button" data-action="store-picker" aria-haspopup="dialog" disabled>
-          <span class="store-avatar">L</span>
-          <span class="store-meta"><strong id="sidebar-store-name">Cửa hàng</strong><small>Cửa hàng của bạn</small></span>
+          <span class="store-avatar">S</span>
+          <span class="store-meta"><strong id="sidebar-store-name">Cửa hàng</strong><small id="sidebar-store-model"></small></span>
           <span class="switch-chevron" aria-hidden="true">⌄</span>
         </button>
         <nav class="primary-nav" id="primary-nav" aria-label="Điều hướng chính"></nav>
         <div class="sidebar-bottom">
-          <button class="profile-button" data-action="account-menu" aria-label="Mở menu tài khoản" aria-haspopup="dialog"><span class="profile-avatar">S</span><span><strong>Slink</strong><small>Đăng xuất</small></span><span class="profile-more" aria-hidden="true">⌄</span></button>
+          <button class="profile-button" data-action="account-menu" aria-label="Mở menu tài khoản" aria-haspopup="dialog"><span class="profile-avatar">S</span><span><strong>Slink</strong><small></small></span><span class="profile-more" aria-hidden="true">⌄</span></button>
         </div>
       </aside>
 
       <main class="main-panel">
         <header class="topbar">
-          <button class="mobile-brand" data-route="pos" aria-label="Bán hàng"><span class="brand-mark"><svg viewBox="0 0 32 32"><path d="M8 8.5h16v5H13v2h11v8H8v-5h11v-2H8z" fill="currentColor"/><circle cx="24.5" cy="7.5" r="2.5" fill="#c8f36c"/></svg></span><span class="brand-name">slink<span class="brand-period">.</span></span></button>
-          <div class="topbar-left"><span class="crumb" id="crumb">Tổng quan</span><span class="crumb-separator">/</span><span class="crumb-current" id="crumb-current">Hôm nay</span></div>
+          <button class="mobile-brand" data-route="pos" aria-label="Trang chính"><span class="brand-mark"><svg viewBox="0 0 32 32"><path d="M8 8.5h16v5H13v2h11v8H8v-5h11v-2H8z" fill="currentColor"/><circle cx="24.5" cy="7.5" r="2.5" fill="#c8f36c"/></svg></span><span class="brand-name">slink<span class="brand-period">.</span></span></button>
+          <div class="topbar-left"><span class="crumb" id="crumb"></span><span class="crumb-separator">/</span><span class="crumb-current" id="crumb-current"></span></div>
           <button class="workspace-name" type="button" data-action="store-picker" aria-haspopup="dialog" disabled></button>
           <button class="topbar-pos-btn" id="topbar-pos-cta" type="button" data-route="pos" aria-label="Bán hàng tại quầy (POS)" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 4h2l2.2 11.3a2 2 0 0 0 2 1.7h8.5a2 2 0 0 0 2-1.6L21 9H7"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg><span>Bán hàng</span></button>
-          <div class="topbar-right"><span id="offline-status-pill" class="badge warning offline-status-pill" role="status" aria-live="polite" hidden></span><button class="icon-button" type="button" aria-label="Làm mới dữ liệu" title="Làm mới dữ liệu" data-action="refresh-data"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button><div class="topbar-font-controls" role="group" aria-label="Cỡ chữ"><button class="icon-button font-step-btn" type="button" data-action="font-decrease" title="Giảm cỡ chữ" aria-label="Giảm cỡ chữ">A−</button><button class="icon-button font-step-btn" type="button" data-action="font-increase" title="Tăng cỡ chữ" aria-label="Tăng cỡ chữ">A+</button></div><button class="icon-button help-button" type="button" aria-label="Trợ giúp" title="Trợ giúp" data-action="help"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4.5 1.5c-1.1 1.1-2 1.3-2 3"/><path d="M12 17h.01"/></svg></button><button class="icon-button" type="button" aria-label="Cài đặt" data-action="account-settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9.5 3-.5 2-2 .9-1.9-.6-2.4 4.1L4.2 11v2l-1.5 1.6 2.4 4.1 1.9-.6 2 .9.5 2h5l.5-2 2-.9 1.9.6 2.4-4.1-1.5-1.6v-2l1.5-1.6-2.4-4.1-1.9.6-2-.9-.5-2Z"/><circle cx="12" cy="12" r="3"/></svg></button><button class="topbar-avatar" data-action="account-menu" aria-label="Mở menu tài khoản" aria-haspopup="dialog">S</button></div>
+          <div class="topbar-right"><span id="topbar-role-pill" class="role-pill" hidden></span><span id="offline-status-pill" class="badge warning offline-status-pill" role="status" aria-live="polite" hidden></span><button class="icon-button" type="button" aria-label="Làm mới dữ liệu" title="Làm mới dữ liệu" data-action="refresh-data"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button><div class="topbar-font-controls" role="group" aria-label="Cỡ chữ"><button class="icon-button font-step-btn" type="button" data-action="font-decrease" title="Giảm cỡ chữ" aria-label="Giảm cỡ chữ">A−</button><button class="icon-button font-step-btn" type="button" data-action="font-increase" title="Tăng cỡ chữ" aria-label="Tăng cỡ chữ">A+</button></div><button class="icon-button help-button" type="button" aria-label="Trợ giúp" title="Trợ giúp" data-action="help"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4.5 1.5c-1.1 1.1-2 1.3-2 3"/><path d="M12 17h.01"/></svg></button><button class="icon-button" type="button" aria-label="Cài đặt" data-action="account-settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9.5 3-.5 2-2 .9-1.9-.6-2.4 4.1L4.2 11v2l-1.5 1.6 2.4 4.1 1.9-.6 2 .9.5 2h5l.5-2 2-.9 1.9.6 2.4-4.1-1.5-1.6v-2l1.5-1.6-2.4-4.1-1.9.6-2-.9-.5-2Z"/><circle cx="12" cy="12" r="3"/></svg></button><button class="topbar-avatar" data-action="account-menu" aria-label="Mở menu tài khoản" aria-haspopup="dialog">S</button></div>
         </header>
         <div id="impersonation-banner" class="auth-message info impersonation-banner" role="status" hidden>
           <span><strong>Chế độ Hỗ trợ (Chỉ đọc):</strong> Bạn đang xem cửa hàng này dưới quyền hỗ trợ kỹ thuật; mọi thao tác ghi đều bị khóa.</span>
@@ -125,26 +134,47 @@
         </div>
         <section id="view" class="view" aria-live="polite"></section>
       </main>
-      <nav class="mobile-nav" id="mobile-nav" aria-label="Điều hướng nhanh"></nav>
+      <nav class="mobile-nav mobile-bottom-nav" id="mobile-nav" aria-label="Điều hướng nhanh"></nav>
     </div>
     <div class="modal-backdrop" id="modal-backdrop" hidden></div>
     <section class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-description" hidden></section>
     <div class="toast-stack" id="toast-stack" aria-live="polite" aria-atomic="true"></div>
     <noscript>
-      <div style="max-width:780px;margin:32px auto;padding:24px;font-family:system-ui,-apple-system,sans-serif;line-height:1.6;color:#1b2621;background:#f6f8f5;border:1px solid #d5e0d9;border-radius:14px">
-        <h1>Slink — Phần mềm quản lý bán hàng POS, tồn kho đa chi nhánh và sổ quỹ số nguyên VND</h1>
-        <p>Slink giúp cửa hàng thời trang, mỹ phẩm, tạp hóa và bán lẻ đa kênh tính tiền tại quầy (POS), quản lý biến thể màu/size, theo dõi tồn kho nhiều chi nhánh, công nợ khách hàng/nhà cung cấp và chốt ca thu ngân chính xác từng đồng trên Web và Android 10+.</p>
-        <ul>
-          <li>Bán hàng tại quầy (POS), gộp phương thức thanh toán, tạo mã VietQR và in bill nhiệt Bluetooth 58mm/80mm.</li>
-          <li>Quản lý hàng hóa, biến thể Màu/Size, mã vạch, Serial/IMEI và cảnh báo định mức tồn kho.</li>
-          <li>Sổ quỹ tiền mặt/ngân hàng số nguyên VND, công nợ khách hàng, đặt hàng nhà cung cấp (PO) và điều chuyển đa kho.</li>
-          <li>Cô lập dữ liệu từng cửa hàng, phân quyền 5 vai trò và nhật ký kiểm toán thao tác.</li>
-        </ul>
-        <p>
-          <a href="/download/android">Tải ứng dụng Slink Android (.apk)</a> ·
-          <a href="/legal/privacy">Chính sách bảo mật</a> ·
-          <a href="/legal/terms">Điều khoản sử dụng</a>
-        </p>
+      <div style="max-width:820px;margin:32px auto;padding:24px;font-family:system-ui,-apple-system,sans-serif;line-height:1.6;color:#1b2621;background:#f6f8f5;border:1px solid #d5e0d9;border-radius:14px">
+        <h1>Slink — Phần mềm quản lý bán hàng chuyên biệt cho 5 mô hình kinh doanh</h1>
+        <p>Quản lý bán hàng chuẩn quy trình cho Quán cà phê, Nhà hàng, Khách sạn, Shop thời trang và Đại lý bán sỉ — mỗi mô hình hoạt động đúng nghiệp vụ, đồng bộ trên Web &amp; Android 10+.</p>
+        <section>
+          <h2>5 mô hình vận hành chuyên biệt</h2>
+          <ul>
+            <li><strong>Quán cà phê / Đồ uống:</strong> Gọi món nhanh tại quầy và mã QR tại bàn, màn hình pha chế (Bar), định lượng công thức nguyên liệu và chốt ca thu ngân.</li>
+            <li><strong>Nhà hàng phục vụ bàn:</strong> Sơ đồ bàn theo khu vực, tách/gộp bàn, điều phối bếp (KDS), đặt bàn và thanh toán gộp nhiều phương thức.</li>
+            <li><strong>Khách sạn / Lưu trú:</strong> Sơ đồ phòng 4 trạng thái, tính giá theo giờ/qua đêm/dài ngày, điều phối buồng phòng và báo cáo chốt ngày.</li>
+            <li><strong>Shop thời trang / Bán lẻ:</strong> Quản lý biến thể Màu × Size, in tem mã vạch, đặt cọc giữ hàng, đổi trả và tra cứu bảo hành Serial/IMEI.</li>
+            <li><strong>Đại lý / Bán sỉ:</strong> Bảng giá theo cấp đại lý, báo giá B2B, giao hàng nhiều đợt, theo dõi hạn mức và tuổi nợ phải thu.</li>
+          </ul>
+        </section>
+        <section>
+          <h2>Nền tảng bán hàng, tồn kho và sổ quỹ số nguyên VND</h2>
+          <ul>
+            <li>Thanh toán VietQR chuyển thẳng tài khoản cửa hàng, hỗ trợ in hóa đơn nhiệt Bluetooth 58mm/80mm và bán hàng ngoại tuyến.</li>
+            <li>Tồn kho đa chi nhánh, đặt hàng nhà cung cấp (PO), sổ quỹ số nguyên VND và báo cáo doanh thu, lãi gộp minh bạch.</li>
+            <li>Cô lập dữ liệu từng cửa hàng, phân quyền nhân sự rõ ràng và dùng thử miễn phí 14 ngày.</li>
+          </ul>
+        </section>
+        <nav aria-label="Liên kết hữu ích Slink">
+          <p>
+            <a href="/huong-dan">Hướng dẫn sử dụng Slink</a> ·
+            <a href="/lien-he">Liên hệ &amp; Hỗ trợ</a> ·
+            <a href="/download/android">Tải ứng dụng Android (.apk)</a>
+          </p>
+          <p>
+            <a href="/legal/terms">Điều khoản sử dụng</a> ·
+            <a href="/legal/privacy">Chính sách bảo vệ dữ liệu cá nhân</a> ·
+            <a href="/legal/payment-policy">Chính sách thanh toán &amp; Hoàn tiền</a> ·
+            <a href="/legal/service-policy">Chính sách dịch vụ &amp; SLA</a> ·
+            <a href="/legal/dpa">Thỏa thuận xử lý dữ liệu (DPA)</a>
+          </p>
+        </nav>
         <p><em>Vui lòng bật JavaScript trên trình duyệt để sử dụng đầy đủ giao diện quản lý cửa hàng Slink.</em></p>
       </div>
     </noscript>
@@ -180,6 +210,11 @@
     <script src="./client/reports.js" defer></script>
     <script src="./client/staff.js" defer></script>
     <script src="./client/settings.js" defer></script>
+    <script src="./client/lodging.js" defer></script>
+    <script src="./client/lodging-folio.js" defer></script>
+    <script src="./client/dining.js" defer></script>
+    <script src="./client/wholesale.js" defer></script>
+    <script src="./client/workflow-profile.js" defer></script>
     <script src="./client/actions.js" defer></script>
     <script src="./app.js" defer></script>
     <script src="./register-sw.js" defer></script>

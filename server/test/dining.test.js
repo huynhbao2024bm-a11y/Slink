@@ -1,0 +1,66 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {randomUUID}=require('node:crypto');
+const {test}=require('node:test');
+const {bootWorkflowApp}=require('../../e2e/workflow-test-runtime');
+
+test('dining: served menu items post real POS payment once, only after full workflow',async(t)=>{
+  const app=await bootWorkflowApp();t.after(()=>app.close());
+  const reg=await fetch(app.origin+'/api/auth/register',{method:'POST',headers:{origin:app.origin,'content-type':'application/json'},
+    body:JSON.stringify({email:'dining-'+randomUUID()+'@example.com',password:'Password12345!',displayName:'Chủ QA',storeName:'Nhà hàng QA'})});
+  assert.equal(reg.status,201,await reg.clone().text());
+  const jar=Object.fromEntries(reg.headers.getSetCookie().map(x=>x.split(';')[0].split(/=(.*)/s).slice(0,2)));
+  const headers={origin:app.origin,cookie:Object.entries(jar).map(x=>x.join('=')).join('; '),'x-csrf-token':jar.slink_csrf,'content-type':'application/json'};
+  const store=(await (await fetch(app.origin+'/api/auth/me',{headers})).json()).stores[0].id;
+  async function http(route,body,wanted=200,key=randomUUID()){
+    const r=await fetch(app.origin+'/api/stores/'+store+route,{headers:{...headers,'idempotency-key':key},method:body?'POST':'GET',body:body&&JSON.stringify(body)});
+    const j=await r.json();if(wanted!==null)assert.equal(r.status,wanted,JSON.stringify(j));return {status:r.status,...j};
+  }
+  const item=(await http('/products',{name:'Cà phê thật',sku:'CAF-01',category:'Đồ uống',unit:'ly',salePriceVnd:30000,costVnd:5000,lowStockThreshold:0,inventoryTracked:true})).product;
+  const warehouse=(await http('/warehouses')).warehouses[0].id;
+  await http('/purchases',{warehouseId:warehouse,supplierName:'NCC QA',items:[{productId:item.id,quantity:8,unitCostVnd:5000}],amountPaidVnd:40000,method:'bank_transfer'},201);
+  await http('/cash-register/open',{openingFloatVnd:100000},201);
+  const table=(await http('/dining/tables',{area:'Tầng 1',label:'A1',capacity:4},201)).table;
+  const duplicate=await Promise.all([http('/dining/services',{tableId:table.id,partySize:2},null),http('/dining/services',{tableId:table.id,partySize:4},null)]);
+  assert.deepEqual(duplicate.map(x=>x.status).sort(),[201,409]);
+  const sid=duplicate.find(x=>x.status===201).service.id;
+  const service='/dining/services/'+sid;
+  const line={submissionId:randomUUID(),productId:item.id,quantity:2,station:'bar',note:'Ít đá'};
+  const l=(await http(service+'/lines',line,201)).line;
+  assert.equal((await http(service+'/lines',line)).replayed,true);
+  assert.equal((await http(service+'/send',{})).sent,1);
+  assert.equal((await http(service+'/send',{})).sent,0);
+  const sell={diningServiceId:sid,warehouseId:warehouse,items:[{productId:item.id,quantity:2}],tenders:[{method:'cash',amountReceivedVnd:'60000'}]};
+  await http('/sales',sell,409);
+  const t2=(await http('/dining/tables',{area:'Tầng 1',label:'A2',capacity:4},201)).table;
+  const occupied=(await http('/dining/services',{tableId:t2.id,partySize:1},201)).service;
+  await http(service+'/move',{tableId:t2.id},409);
+  await http('/dining/services/'+occupied.id+'/cancel',{});
+  assert.equal((await http(service+'/move',{tableId:t2.id})).service.table_id,t2.id);
+  assert.equal((await http(service+'/send',{})).sent,0);
+  assert.equal((await http('/dining')).lines.filter(x=>x.service_id===sid&&x.station==='bar').length,1);
+  const next=service+'/lines/'+l.id+'/status';
+  await http(next,{state:'ready'},409);
+  await http(next,{state:'preparing'});
+  await http(next,{state:'ready'});
+  await http(next,{state:'served'});
+  await http('/sales',{...sell,items:[{productId:item.id,quantity:1}]},409);
+  sell.tenders=[{method:'cash',amountReceivedVnd:'40000'},{method:'bank_transfer',amountReceivedVnd:'20000'}];
+  const payKey=randomUUID();
+  const payments=await Promise.all([http('/sales',sell,null,payKey),http('/sales',sell,null)]);
+  assert.deepEqual(payments.map(x=>x.status).sort(),[201,409]);
+  const winning=payments.find(x=>x.status===201);
+  assert.equal(winning.order.paidVnd,'60000');
+  assert.equal(winning.order.totalVnd,'60000');
+  assert.deepEqual(winning.order.payments,[{method:'cash',amountVnd:'40000'},{method:'bank_transfer',amountVnd:'20000'}]);
+  const view=await http('/dining');
+  assert.equal(view.services.find(x=>x.id===sid).order_id,winning.order.id);
+  assert.equal(view.services.find(x=>x.id===sid).state,'closed');
+  assert.equal(view.lines.length,0);
+  const after=(await http('/products?warehouseId='+warehouse+'&id='+item.id)).products.find(x=>x.id===item.id);
+  assert.equal(Number(after.on_hand),6);
+  const cash=(await http('/cash-register')).session;
+  assert.equal(cash.expectedCashVnd,'140000');
+  assert.equal(cash.cashInVnd,'40000');
+  await http('/dining/services',{tableId:t2.id,partySize:1},201);
+});

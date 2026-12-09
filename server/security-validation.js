@@ -53,8 +53,10 @@ const passwordResetCompleteSchema = z.object({
 
 const subscriptionCheckoutSchema = z.object({
   requestId: uuidString,
-  months: z.union([z.literal(1), z.literal(6), z.literal(12)]),
+  months: z.number().int().min(1).max(60),
   expectedAmount: z.number().int().min(1).max(1_000_000_000),
+  tier: z.enum(['pro', 'business']).optional(),
+  planCode: z.string().regex(/^[a-z0-9_-]{2,40}$/i).optional(),
 }).strict();
 
 const subscriptionCancelSchema = z.object({

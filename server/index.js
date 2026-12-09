@@ -44,8 +44,16 @@ const { registerChannelMappingRoutes } = require('./channel-mappings');
 const { registerChannelOrderRoutes } = require('./channel-orders');
 const { registerIntegrationRoutes } = require('./integrations');
 const { registerHrCrmRoutes } = require('./hr-crm');
+const { registerWorkflowProfileRoutes } = require('./workflow-profile');
+const { registerWholesaleRoutes } = require('./wholesale');
+const { registerDiningRoutes } = require('./dining');
+const { registerHousekeepingRoutes } = require('./lodging-housekeeping');
+const { registerLodgingFolioRoutes } = require('./lodging-folio');
+const { registerLodgingRoutes } = require('./lodging');
 const { registerBatchRoutes } = require('./batches');
 const { registerShiftRoutes } = require('./shifts');
+const { registerOpsExtensionsRoutes } = require('./ops-extensions');
+const { registerOpsWave22Routes } = require('./ops-wave22');
 const { registerPrivacyRoutes } = require('./platform-privacy');
 const { registerAiSampleRoutes } = require('./platform-ai-samples');
 const { registerSubscriptionRoutes } = require('./platform-subscriptions');
@@ -114,6 +122,11 @@ const ASSETS = new Map([
   ['/client/reports.js', 'client/reports.js'],
   ['/client/staff.js', 'client/staff.js'],
   ['/client/settings.js', 'client/settings.js'],
+  ['/client/lodging.js', 'client/lodging.js'],
+  ['/client/lodging-folio.js', 'client/lodging-folio.js'],
+  ['/client/dining.js', 'client/dining.js'],
+  ['/client/wholesale.js', 'client/wholesale.js'],
+  ['/client/workflow-profile.js', 'client/workflow-profile.js'],
   ['/client/actions.js', 'client/actions.js'],
   ['/register-sw.js', 'register-sw.js'],
   ['/guides.js', 'guides.js'],
@@ -396,7 +409,7 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
         scriptSrc: ["'self'", 'https://www.gstatic.com', 'https://apis.google.com'],
         connectSrc: ["'self'", 'https://identitytoolkit.googleapis.com', 'https://securetoken.googleapis.com', 'https://www.googleapis.com'],
         frameSrc: ["'self'", firebaseAuthOrigin, 'https://accounts.google.com'],
-        imgSrc: ["'self'", 'data:', 'blob:', 'https://lh3.googleusercontent.com', 'https://www.gstatic.com'],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https://lh3.googleusercontent.com', 'https://www.gstatic.com', 'https://img.vietqr.io'],
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
       },
@@ -452,8 +465,28 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
   app.addHook('onSend', async (request, reply, payload) => {
     const pathName = request.url.split('?')[0];
     reply.header('permissions-policy', 'camera=(self), microphone=(self), geolocation=(), payment=()');
-    if (pathName.startsWith('/api/') || pathName === '/verify' || pathName === '/invite' || pathName.startsWith('/download/')) {
+    if (
+      pathName.startsWith('/api/')
+      || pathName === '/verify'
+      || pathName === '/invite'
+      || pathName.startsWith('/download/')
+      || pathName === '/quan-tri-noi-bo'
+      || pathName.startsWith('/quan-tri-noi-bo/')
+      || pathName === '/goi-slink'
+      || pathName === '/yeu-cau-du-lieu'
+      || pathName === '/mau-cai-thien-ai'
+    ) {
       reply.header('x-robots-tag', 'noindex, nofollow');
+    }
+    if (
+      pathName === '/quan-tri-noi-bo'
+      || pathName.startsWith('/quan-tri-noi-bo/')
+      || pathName === '/goi-slink'
+      || pathName === '/yeu-cau-du-lieu'
+      || pathName === '/mau-cai-thien-ai'
+    ) {
+      reply.header('cache-control', 'no-store');
+      reply.header('pragma', 'no-cache');
     }
     if (pathName.startsWith('/api/') && !reply.getHeader('cache-control')) {
       reply.header('cache-control', 'no-store');
@@ -493,26 +526,51 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
     return reply
       .header('cache-control', 'public, max-age=3600')
       .type('text/plain; charset=utf-8')
-      .send(`User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /verify\nDisallow: /invite\nDisallow: /download/\nSitemap: ${origin}/sitemap.xml\n`);
+      .send([
+        'User-agent: *',
+        'Allow: /',
+        'Allow: /huong-dan',
+        'Allow: /lien-he',
+        'Allow: /legal/',
+        'Allow: /assets/',
+        'Disallow: /api/',
+        'Disallow: /verify',
+        'Disallow: /invite',
+        'Disallow: /download/',
+        'Disallow: /quan-tri-noi-bo',
+        'Disallow: /goi-slink',
+        'Disallow: /yeu-cau-du-lieu',
+        'Disallow: /mau-cai-thien-ai',
+        `Sitemap: ${origin}/sitemap.xml`,
+        '',
+      ].join('\n'));
   });
   app.get('/sitemap.xml', async (request, reply) => {
     const origin = resolvePublicOrigin(request, env);
     const legalLastMod = legalContent.LAST_UPDATED_ISO || SITEMAP_HOME_LASTMOD;
+    const escapeXml = (str) => String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
     const homeImages = [
       { loc: `${origin}/assets/slink-og-cover.png`, title: 'Slink — Phần mềm quản lý bán hàng POS và đa kho' },
       { loc: `${origin}/assets/slink-showcase-web-pos.webp`, title: 'Màn hình bán hàng tại quầy (POS) Slink trên máy tính' },
       { loc: `${origin}/assets/slink-showcase-web-dashboard.webp`, title: 'Tổng quan doanh thu, lãi gộp và tồn kho Slink' },
       { loc: `${origin}/assets/slink-showcase-mobile-pos.webp`, title: 'Ứng dụng bán hàng Slink trên điện thoại Android' },
     ]
-      .map((img) => `\n    <image:image><image:loc>${img.loc}</image:loc><image:title>${img.title}</image:title></image:image>`)
+      .map((img) => `\n    <image:image><image:loc>${escapeXml(img.loc)}</image:loc><image:title>${escapeXml(img.title)}</image:title></image:image>`)
       .join('');
     const entries = [
-      `  <url>\n    <loc>${origin}/</loc>\n    <lastmod>${SITEMAP_HOME_LASTMOD}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>1.0</priority>${homeImages}\n  </url>`,
-      `  <url>\n    <loc>${origin}/legal/privacy</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.5</priority>\n  </url>`,
-      `  <url>\n    <loc>${origin}/legal/terms</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.5</priority>\n  </url>`,
-      `  <url>\n    <loc>${origin}/legal/dpa</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.4</priority>\n  </url>`,
-      `  <url>\n    <loc>${origin}/huong-dan</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.7</priority>\n  </url>`,
-      `  <url>\n    <loc>${origin}/lien-he</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.6</priority>\n  </url>`,
+      `  <url>\n    <loc>${escapeXml(origin)}/</loc>\n    <lastmod>${SITEMAP_HOME_LASTMOD}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>1.0</priority>${homeImages}\n  </url>`,
+      `  <url>\n    <loc>${escapeXml(origin)}/huong-dan</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.8</priority>\n  </url>`,
+      `  <url>\n    <loc>${escapeXml(origin)}/lien-he</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.6</priority>\n  </url>`,
+      `  <url>\n    <loc>${escapeXml(origin)}/legal/terms</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.5</priority>\n  </url>`,
+      `  <url>\n    <loc>${escapeXml(origin)}/legal/privacy</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.5</priority>\n  </url>`,
+      `  <url>\n    <loc>${escapeXml(origin)}/legal/payment-policy</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.5</priority>\n  </url>`,
+      `  <url>\n    <loc>${escapeXml(origin)}/legal/service-policy</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.5</priority>\n  </url>`,
+      `  <url>\n    <loc>${escapeXml(origin)}/legal/dpa</loc>\n    <lastmod>${legalLastMod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.4</priority>\n  </url>`,
     ].join('\n');
     return reply
       .header('cache-control', 'public, max-age=3600')
@@ -630,7 +688,15 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
     registerIntegrationRoutes(app, { pool, env });
     registerHrCrmRoutes(app, { pool, env });
     registerBatchRoutes(app, { pool, env });
+    registerLodgingRoutes(app, { pool, env });
+    registerLodgingFolioRoutes(app, { pool, env });
+    registerHousekeepingRoutes(app, { pool, env });
+    registerDiningRoutes(app, { pool, env });
+    registerWorkflowProfileRoutes(app, { pool, env });
+    registerWholesaleRoutes(app, { pool, env });
     registerShiftRoutes(app, { pool, env });
+    registerOpsExtensionsRoutes(app, { pool, env });
+    registerOpsWave22Routes(app, { pool, env });
   }
 
   for (const [route, fileName] of ASSETS) {

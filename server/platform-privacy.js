@@ -26,8 +26,7 @@ function registerPrivacyRoutes(app, { pool, env }) {
     }
   }
   const staticFolder = path.join(__dirname,'..','admin');
-  app.get(PAGE,async (request,reply) => {
-    await authenticate(pool,request);
+  app.get(PAGE,async (_request,reply) => {
     return reply.header('Cache-Control','no-store').header('X-Robots-Tag','noindex, nofollow').sendFile('privacy-requests.html',staticFolder);
   });
   app.get(PAGE + '/page.js',(_request,reply) => reply.sendFile('privacy-requests.js',staticFolder));

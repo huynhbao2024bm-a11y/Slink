@@ -1,5 +1,42 @@
 # Slink — Delivery roadmap and evidence ledger
 
+## 2026-12-09 (Cập nhật) — Hoàn thiện trang gói & thanh toán `/goi-slink` (`Free` / `Pro 99k & 990k` / `Business 179k & 1.779k`)
+
+- **Scope:**
+  - Migration `server/migrations/20261209140000_subscription_plan_tiers.sql` & `server/runtime-schema.js`: bổ sung `plan_tier` (`pro` | `business`) và `plan_code` xuyên suốt `platform_store_access`, `platform_subscription_checkouts`, `platform_subscription_payments`, `platform_vietqr_orders`, cùng các RPC payOS/VietQR/status.
+  - Backend (`server/platform-config.js`, `server/security-validation.js`, `server/platform-subscriptions.js`, `server/control-plane.js`): mở bảng giá mặc định 4 gói trả phí (`pro_monthly` 99.000đ, `pro_yearly` 990.000đ, `business_monthly` 179.000đ, `business_yearly` 1.779.000đ) song song với gói `Free` (0đ).
+  - Giao diện `/goi-slink` (`admin/subscription.html`, `admin/subscription.js`, `admin/admin.css`) & `client/settings.js`: nút gạt Theo tháng / Theo năm (mặc định Tháng + nhãn tiết kiệm 20%), thẻ gói Miễn phí / Pro / Business, khung tóm tắt thanh toán chi tiết từng dòng ưu đãi, nhập mã giảm giá, sao chép nhanh STK/nội dung VietQR, dải ưu đãi, bảng so sánh quyền lợi "Nhận được gì", FAQ thanh toán, tự nhận diện cửa hàng chủ shop khi đã đăng nhập (không phát 401 console khi chưa đăng nhập) và đồng bộ nhãn `Gói Business` trong Cài đặt.
+- **Evidence passed:**
+  - `node --test server/test/*.test.js` -> 191/191 PASS (`0 fail`, `0 cancelled`, `0 skipped`, `0 todo`), bao gồm `server/test/pricing-tiers-checkout.test.js`, `platform-subscriptions.test.js`, `platform-admin-completion.test.js`, `runtime-schema.test.js`.
+  - Chrome Playwright E2E: `e2e/subscription-pricing-browser.js` + `e2e/commercial-responsive.js` -> PASS (Desktop `1440×900` + Mobile `390×844`, 0 lỗi console/`pageerror`/5xx, 0 tràn ngang).
+  - `node scripts/production-preflight.js` -> `ALL PRODUCTION PREFLIGHT CHECKS PASSED.`
+
+## 2026-12-09 — Diễn tập vận hành thực tế 7 mô hình × 5 vai trò nhân viên & RBAC
+
+- **Scope & Bug fixes:**
+  - Khắc phục thiếu phân quyền RBAC trên `server/ops-extensions.js` (thay tập vai trò cứng bằng `assertOpsPolicy` dùng `hasPermission` từ `server/rbac.js` cho `accountant` và `stockkeeper`, đồng thời giữ `/finance/periods/lock` chỉ dành cho `owner`) và `server/ops-wave22.js` (cho phép `accountant` phát hành/truyền hóa đơn điện tử tại `POST /ops/einvoices/:id/transmit`).
+  - Cập nhật selector upload hóa đơn OCR hiện đại trên `e2e/purchase-photo.js` (`#receive-ai-invoice-input`, `[data-apply-photo-draft]`).
+  - Bổ sung bộ kiểm thử vận hành thực tế toàn diện `server/test/realworld-operations.test.js` (API/DB/RLS) và `e2e/realworld-all-models-roles-browser.js` (Chrome Desktop `1440×900` + Mobile `390×844`).
+- **Evidence passed:**
+  - `node --test server/test/realworld-operations.test.js` -> `9/9 pass` (`cafe`, `restaurant`, `hotel`, `fashion`, `wholesale`, `warehouse`, `general`, 5 vai trò `owner`/`manager`/`cashier`/`stockkeeper`/`accountant`, lời mời `/staff/invitations` & `/staff/direct-create`, giới hạn giảm giá thu ngân, phạm vi kho A/B, khóa ca/tạm ứng/chốt lương, TT152, hóa đơn điện tử, RLS đa cửa hàng, `idempotency-key`, đồng bộ offline).
+  - `node --test server/test/*.test.js` -> `190 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo`.
+  - Chrome Playwright E2E hiện đại (`8/8 PASS`): `realworld-all-models-roles-browser.js` (cả 7 mô hình + 5 vai trò trong cùng cửa hàng, luồng `/invite#invite=...`, bán hàng POS live, 0 lỗi console/pageerror/5xx, 0 tràn ngang), `onboarding-and-settings-browser.js`, `commercial-responsive.js`, `dining-remedy-browser.js`, `lodging-rates-browser.js`, `wholesale-pricing-browser.js`, `client-cache-performance.js`, `purchase-photo.js`. *(Ghi chú: 10 script E2E cũ viết trước đợt Calm Redesign phụ thuộc selector accordion `<details>` cũ không còn dùng trong UI mới.)*
+  - `node scripts/production-preflight.js` -> `ALL PRODUCTION PREFLIGHT CHECKS PASSED.`
+
+## 2026-12-08 — Chuẩn hóa mức Production, Bảo mật/SEO & Diễn tập PostgreSQL 18
+
+- **Scope:** Khắc phục lỗ hổng dependency production, đồng bộ `assertRuntimeSchema` tới migration `20261206180000_onboarding_wizard_lock_and_modules.sql`, sửa quyền execute `slink_app` trên PGlite cho control-plane RPC, cho phép `https://img.vietqr.io` trong Helmet CSP, chuẩn hóa portal `/yeu-cau-du-lieu` (`noindex, nofollow`, `Cache-Control: no-store`, luồng đăng nhập sạch giữ 401/403 trên `/api/privacy/requests*`), đồng bộ hợp đồng biến môi trường (`render.yaml`, `.env.example`) và thêm cổng kiểm tra `scripts/production-preflight.js` (`pnpm prod:preflight`).
+- **Evidence passed:**
+  - `corepack pnpm audit --prod --audit-level=low` -> `No known vulnerabilities found` (0 lỗ hổng nhờ overrides `websocket-driver >= 0.8.3` và `unzipper >= 0.12.4`).
+  - `node scripts/android-assets.js` -> `Prepared Android app assets 649c49ba1a2ac900de2d`.
+  - `node scripts/production-preflight.js` -> PASS (67 runtime `ASSETS` trong `Dockerfile`, `node --check` 216 tệp JS, 3 CSS bundles cân ngoặc, 81 migration SQL UTF-8 + RLS, `/api/health`, `/api/ready`, CSP `imgSrc` chứa `https://img.vietqr.io`, 8 URL công khai hợp lệ JSON-LD/canonical, `/robots.txt`, `/sitemap.xml`, `X-Robots-Tag: noindex, nofollow`, `/api/privacy/requests` -> 401, `/api/stores/:id/subscription-status` -> 200).
+  - `node --test server/test/*.test.js` -> 181 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo.
+  - Chrome Playwright E2E (`onboarding-and-settings-browser.js`, `commercial-responsive.js`, `dining-remedy-browser.js`, `lodging-rates-browser.js`, `wholesale-pricing-browser.js`) + `SLINK_ADMIN_BROWSER_TEST=true` (`platform-privacy.test.js`, `platform-subscriptions.test.js`) -> PASS.
+  - Native PostgreSQL 18 Acceptance + Encrypted Backup/Restore (`scripts/postgres-native-acceptance.ps1 -IncludeBackupRestore -LocalStateRoot D:\Slink`) -> PASS: chạy sạch 81 migration, xác minh quyền `slink_migrator`/`slink_app` & RLS đa cửa hàng/Control Plane, tạo bản sao lưu mã hóa (`852283 bytes`), phục hồi vào DB trống và khớp từng dòng trên `129/129` bảng `public`.
+- **Cổng go-live cloud/thiết bị bên ngoài còn lại (chủ dự án thực hiện trước cutover):**
+  - Điền đủ secrets trong GitHub Environment `production` và Render (`sync: false`: `PUBLIC_ORIGIN`, `APP_DATABASE_URL`, `SLINK_SUPER_ADMIN_EMAILS`, `SLINK_ADMIN_OTP_SECRET`, `INTEGRATION_ENCRYPTION_KEY`, `RESEND_API_KEY`/`EMAIL_*`, Firebase, `SLINK_PAYOS_*`, `GEMINI_*`, `TELEGRAM_*`, `SLINK_ORIGIN_SECRET`).
+  - Chạy workflow `production-migrate.yml` trên nhánh trước khi merge vào `main`, chạy `node scripts/production-preflight.js --check-env` trên môi trường đích, diễn tập backup/restore trên Supabase thật, xác minh sandbox Resend/Google Sign-In/payOS/Gemini OCR và kiểm thử thiết bị Android 10+ / iOS thật.
+
 ## 2026-12-04 — Phát hành đường nâng cấp khóa ký Android
 
 - **Đã phát hành:** PR #116 gộp vào `main` `20baa27`; GitHub run `47327851580` công bố bản chuyển tiếp [0.10.1](https://github.com/huynhbao2024bm-a11y/Slink/releases/tag/android-v0.10.1) có `versionCode 3046`, chứng chỉ cũ và SHA-256 khớp manifest. GitHub run `47328425179` công bố [0.10.2](https://github.com/huynhbao2024bm-a11y/Slink/releases/tag/android-v0.10.2) có `versionCode 3047`, chứng chỉ mới và SHA-256 khớp manifest. `latest` vẫn là 0.10.1, còn `android-current` có manifest 0.10.2 và APK cho người cài mới.

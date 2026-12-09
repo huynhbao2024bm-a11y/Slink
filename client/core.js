@@ -4,6 +4,7 @@
 
   S.dom.root = document.getElementById('view');
   S.dom.authRoot = document.getElementById('auth-screen');
+  S.dom.onboardingRoot = document.getElementById('onboarding-screen');
   S.dom.appShell = document.querySelector('.app-shell');
   S.dom.modal = document.getElementById('modal');
   S.dom.backdrop = document.getElementById('modal-backdrop');
@@ -136,6 +137,7 @@
   };
 
   S.state.page = 'pos';
+  S.state.verticalSubtab = '';
   S.state.taskFocusRoute = '';
   S.state.authSession = null;
   S.state.authMode = 'login';
@@ -681,7 +683,7 @@
       effectivePermissions: S.fn.resolveEffectivePermissions('cashier', null, null),
       businessProfile: '',
       onboardingCompletedAt: null,
-      settings: { storeName: 'Slink', ownerName: '', phone: '', address: '', receiptFooter: '', version: 1, loyaltyEarnUnitVnd: '100000', loyaltyRedeemValueVnd: '1000', protectCostMargin: true },
+      settings: { storeName: 'Slink', ownerName: '', phone: '', address: '', receiptFooter: '', businessScale: '', taxCode: '', version: 1, loyaltyEarnUnitVnd: '100000', loyaltyRedeemValueVnd: '1000', protectCostMargin: true, allowDuplicateBarcodes: false, autoGenerateBarcode: false },
       products: [], customers: [], orders: [], cashbook: [], movements: [], suppliers: [], sequence: 1001,
     };
   }
@@ -1942,7 +1944,51 @@
 
 
   S.fn.staffRoleName = function staffRoleName(role) {
-    return ({ owner: 'Chủ cửa hàng', manager: 'Quản lý', cashier: 'Thu ngân', stockkeeper: 'Nhân viên kho', accountant: 'Kế toán' })[role] || 'Nhân viên';
+    return ({ owner: 'Chủ cửa hàng', manager: 'Quản lý', cashier: 'Thu ngân', stockkeeper: 'Nhân viên kho', accountant: 'Kế toán', affiliate: 'Cộng tác viên' })[role] || 'Nhân viên';
+  }
+
+  S.fn.roleVisualMeta = function roleVisualMeta(role, modelInput) {
+    const model = modelInput || S.state.store?.workspaceWorkflow?.model || '';
+    if (role === 'owner') return { label: 'Chủ cửa hàng', toneClass: 'is-role-owner' };
+    if (role === 'manager') return { label: 'Quản lý', toneClass: 'is-role-manager' };
+    if (role === 'cashier') {
+      const label = (model === 'cafe' || model === 'restaurant') ? 'Phục vụ · Thu ngân' : model === 'hotel' ? 'Lễ tân · Buồng phòng' : 'Thu ngân';
+      return { label, toneClass: 'is-role-cashier' };
+    }
+    if (role === 'accountant') return { label: 'Kế toán', toneClass: 'is-role-accountant' };
+    if (role === 'stockkeeper') return { label: 'Thủ kho', toneClass: 'is-role-stockkeeper' };
+    if (role === 'invited') return { label: 'Tài khoản được mời', toneClass: 'is-role-invited' };
+    if (role === 'affiliate') return { label: 'Cộng tác viên', toneClass: 'is-role-affiliate' };
+    return { label: S.fn.staffRoleName(role), toneClass: 'is-role-staff' };
+  }
+
+  S.fn.renderRolePill = function renderRolePill(role, opts = {}) {
+    const meta = S.fn.roleVisualMeta(role, opts.model);
+    const extra = opts.className ? ` ${S.fn.esc(opts.className)}` : '';
+    return `<span class='role-pill ${meta.toneClass}${extra}'><i class='role-pill-dot' aria-hidden='true'></i>${S.fn.esc(meta.label)}</span>`;
+  }
+
+  S.fn.renderMiniBarcodeSvg = function renderMiniBarcodeSvg(code) {
+    const raw = String(code || '').trim();
+    if (!raw) return '';
+    if (window.SlinkBarcodeTools?.renderBarcodeSvg) {
+      const svg = window.SlinkBarcodeTools.renderBarcodeSvg(raw, { barHeight: 16, showText: false });
+      if (svg && svg.includes('<svg')) return `<span class='mini-barcode-svg' aria-hidden='true'>${svg}</span>`;
+    }
+    const bars = [];
+    let x = 2;
+    for (let i = 0; i < raw.length && x < 86; i++) {
+      const ch = raw.charCodeAt(i);
+      const w1 = (ch % 3) + 1;
+      const g1 = ((ch >> 2) % 2) + 1;
+      const w2 = ((ch >> 3) % 2) + 1;
+      bars.push(`<rect x='${x}' y='1' width='${w1}' height='14' fill='currentColor'/>`);
+      x += w1 + g1;
+      bars.push(`<rect x='${x}' y='1' width='${w2}' height='14' fill='currentColor'/>`);
+      x += w2 + 1.5;
+    }
+    const totalW = Math.max(48, Math.ceil(x + 2));
+    return `<span class='mini-barcode-svg' aria-hidden='true'><svg viewBox='0 0 ${totalW} 16' width='${totalW}' height='16'>${bars.join('')}</svg></span>`;
   }
 
 
@@ -1960,6 +2006,10 @@
     if (route === 'workspace') return Boolean(S.state.authSession);
     if (route === 'affiliate') return S.state.store.role === 'affiliate';
     if (S.state.store.role === 'affiliate') return ['affiliate', 'settings'].includes(route);
+    if (typeof S.fn.isModelRouteAllowed === 'function' && !S.fn.isModelRouteAllowed(route)) return false;
+    if (route === 'wholesale') return S.state.store.workspaceWorkflow?.model === 'wholesale' && ['owner','manager'].includes(S.state.store.role);
+    if (route === 'dining') return S.state.store.workspaceWorkflow?.dining === true && ['owner','manager','cashier'].includes(S.state.store.role) && S.fn.hasPerm('posSell');
+    if (route === 'lodging') return S.state.store.workspaceWorkflow?.lodging === true && ['owner','manager','cashier','stockkeeper'].includes(S.state.store.role);
     if (route === 'staff') return S.state.store.role === 'owner';
     if (route === 'settings') return true;
     if (route === 'pos') return S.fn.hasPerm('posSell');
@@ -1982,10 +2032,14 @@
 
   S.fn.defaultHomeRouteForRole = function defaultHomeRouteForRole() {
     if (S.state.store.role === 'affiliate') return 'workspace';
-    if (S.state.store.role === 'cashier') return 'pos';
-    if (S.state.store.role === 'stockkeeper') return 'inventory';
+    if (typeof S.fn.modelDefaultRoute === 'function' && S.state.store.workspaceWorkflow?.locked) {
+      const modelHome = S.fn.modelDefaultRoute();
+      if (modelHome && S.fn.canAccessRoute(modelHome)) return modelHome;
+    }
+    if (S.state.store.role === 'cashier') return S.fn.canAccessRoute('pos') ? 'pos' : S.fn.canAccessRoute('lodging') ? 'lodging' : 'settings';
+    if (S.state.store.role === 'stockkeeper') return S.fn.canAccessRoute('inventory') ? 'inventory' : S.fn.canAccessRoute('lodging') ? 'lodging' : 'settings';
     if (S.state.store.role === 'accountant') return 'finance';
-    return S.state.taskFocusRoute || 'dashboard';
+    return (S.state.taskFocusRoute && S.fn.canAccessRoute(S.state.taskFocusRoute)) ? S.state.taskFocusRoute : (typeof S.fn.modelDefaultRoute === 'function' ? S.fn.modelDefaultRoute() : 'dashboard');
   }
 
 
