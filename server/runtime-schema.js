@@ -55,9 +55,9 @@ async function assertRuntimeSchema(pool) {
       AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='stores' AND column_name='workflow_locked')
       AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='stores' AND column_name='workflow_features')
       AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='stores' AND column_name='onboarding_completed_at')
-      AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='platform_store_access' AND column_name='plan_tier')
-      AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='platform_subscription_checkouts' AND column_name='plan_tier')
-      AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='platform_vietqr_orders' AND column_name='plan_tier') AS compatible
+      AND EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid = to_regclass('public.platform_store_access') AND attname = 'plan_tier' AND NOT attisdropped)
+      AND EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid = to_regclass('public.platform_subscription_checkouts') AND attname = 'plan_tier' AND NOT attisdropped)
+      AND EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid = to_regclass('public.platform_vietqr_orders') AND attname = 'plan_tier' AND NOT attisdropped) AS compatible
   `);
   if (result.rows[0]?.compatible !== true) {
     throw new Error('Database schema is behind this application. Apply migrations through 20261209140000_subscription_plan_tiers.sql before deploying.');
