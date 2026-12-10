@@ -1,5 +1,12 @@
 # Slink — Delivery roadmap and evidence ledger
 
+## 2026-12-10 — GHN staging configuration follows official API guidance
+
+- **Scope:** expose per-store GHN Token, Shop ID, and staging/production selection in Settings; persist credentials through the existing encrypted store integration mechanism. New configurations default to staging.
+- **Connection check:** when Shop ID is configured, verify credentials with the official read-only `GET /shiip/public-api/v3/master-data/province/all?offset=0&limit=200`, including both `Token` and `ShopId` headers. Without an explicit Shop ID, retain the existing shop-discovery fallback.
+- **Safety and compatibility:** `.env.example` no longer hardcodes a production create-order URL; existing v2 fee-preview/create endpoints remain available. No shipment was created and no Render/GitHub credentials were changed.
+- **Evidence / remaining gate:** implementation and documentation are local on `codex/ghn-test-integration`; no production or staging credential was exercised from this checkout. Before real use, enter staging credentials in the target store, save, then run the read-only connection check. Address-format update for the post-2025 two-level model remains to be completed before relying on automatic address submission for new-format addresses.
+
 ## 2026-12-09 — Phân biệt lỗi quyền DB và health check schema khi dùng `slink_app`
 
 - **Bằng chứng production:** Các lần deploy từ `775bded` thất bại nhưng bản cũ (`bc2c064`) tiếp tục phục vụ với `/api/ready` `200`. Sau khi sửa, PR #119 được gộp thành `670798c345ee6237a81e46abbe80d181757c943e`; Render deploy `dep-dccmi1u8bjmc73845aog` thành `live` lúc 14:44 UTC. Instance mới mở cổng, `/api/ready` trả `200`; kiểm tra công khai cho `/`, `/api/health`, `/api/ready` đều trả `200`, không thấy 5xx trong log instance mới sau khi khởi động.

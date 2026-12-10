@@ -510,7 +510,8 @@ test('UI renders offline NAPAS VietQR and hides all third-party provider integra
 
   assert.match(settingsHtml, /name='taxCode'/);
   assert.match(settingsHtml, /id='int-vietqr-preview'/);
-  assert.doesNotMatch(settingsHtml, /Kết nối đối tác|MoMo|VNPAY|Giao Hàng Nhanh|Giao Hàng Tiết Kiệm|Viettel Post|Shopee|TikTok|Hóa đơn điện tử|Casso|SePay/);
+  assert.match(settingsHtml, /Giao Hàng Nhanh \(GHN\)/);
+  assert.doesNotMatch(settingsHtml, /Kết nối đối tác|MoMo|VNPAY|Giao Hàng Tiết Kiệm|Viettel Post|Shopee|TikTok|Hóa đơn điện tử|Casso|SePay/);
 
   const orderHtml = uiModule.renderOrderIntegrationSection({
     order: { id: 'ord-1', number: 'HD001', due: 50000, rawStatus: 'completed' },

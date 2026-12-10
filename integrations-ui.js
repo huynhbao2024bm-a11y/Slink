@@ -134,6 +134,7 @@
 
   function renderIntegrationSettingsSection({ data, loading, error, canEdit } = {}) {
     const settings = data?.settings || {};
+    const credentials = data?.credentials || {};
     const banks = getBanksApi()?.VN_BANKS || [];
     const formReady = !loading && Boolean(data);
     const disabled = (canEdit && formReady) ? '' : 'disabled';
@@ -152,6 +153,12 @@
         note: 'SLINK THU CHUYEN KHOAN',
       })
       : `<div class='empty-state'><strong>Chưa có tài khoản nhận VietQR</strong><span>Điền ngân hàng và số tài khoản để xem trước mã VietQR.</span></div>`;
+    const ghnTokenStatus = credentials.GHN_TOKEN?.set
+      ? `<span class='partner-status-pill is-ok'>Đã lưu ${esc(credentials.GHN_TOKEN.masked || '')}</span>`
+      : `<span class='partner-status-pill'>Chưa kết nối</span>`;
+    const ghnEnvironment = credentials.GHN_SANDBOX?.set
+      ? (credentials.GHN_SANDBOX.masked?.endsWith('true') ? 'true' : 'false')
+      : 'true';
 
     return `<section class='panel settings-panel settings-card integrations-panel' id='integrations-panel'>
       <div class='settings-card-head'>
@@ -183,7 +190,37 @@
           </div>
         </div>
         <div id='int-vietqr-preview' class='settings-vietqr-preview'>${previewHtml}</div>
-        ${canEdit ? `<div class='modal-footer settings-form-footer'><button class='btn btn-primary' type='submit' ${formReady ? '' : 'disabled'}>Lưu tài khoản</button></div>` : ''}
+        <div class='settings-partner-group' style='margin-top:20px'>
+          <h3>Giao Hàng Nhanh (GHN)</h3>
+          <p class='muted'>Khóa được mã hóa và lưu riêng cho cửa hàng. Dùng staging để thử; chỉ chọn môi trường thật khi đã sẵn sàng gửi vận đơn thật.</p>
+          <div class='settings-bank-grid'>
+            <div class='form-field'>
+              <label class='input-label' for='int-ghn-token'>Token GHN</label>
+              <input class='input' id='int-ghn-token' name='cred:GHN_TOKEN' type='password' autocomplete='new-password' maxlength='512' placeholder='${esc(credentials.GHN_TOKEN?.masked || 'Dán Token GHN tại đây')}' ${disabled}/>
+              <small>${ghnTokenStatus}</small>
+            </div>
+            <div class='form-field'>
+              <label class='input-label' for='int-ghn-shop-id'>Shop ID</label>
+              <input class='input' id='int-ghn-shop-id' name='cred:GHN_SHOP_ID' inputmode='numeric' pattern='[0-9]+' maxlength='12' value='${esc(data?.ghnShopId || '')}' placeholder='Mã cửa hàng GHN' ${disabled}/>
+            </div>
+            <div class='form-field'>
+              <label class='input-label' for='int-ghn-environment'>Môi trường GHN</label>
+              <div class='select-wrap'><select class='input' id='int-ghn-environment' name='cred:GHN_SANDBOX' ${disabled}>
+                <option value='true' ${ghnEnvironment === 'true' ? 'selected' : ''}>Thử nghiệm (staging)</option>
+                <option value='false' ${ghnEnvironment === 'false' ? 'selected' : ''}>Thật (production)</option>
+              </select></div>
+            </div>
+            <div class='form-field'>
+              <label class='input-label' for='int-shipping-provider'>Đơn vị giao hàng mặc định</label>
+              <div class='select-wrap'><select class='input' id='int-shipping-provider' name='shippingProvider' ${disabled}>
+                <option value='none' ${(settings.shippingProvider || 'none') === 'none' ? 'selected' : ''}>Chưa chọn</option>
+                <option value='ghn' ${settings.shippingProvider === 'ghn' ? 'selected' : ''}>Giao Hàng Nhanh (GHN)</option>
+              </select></div>
+            </div>
+          </div>
+          ${canEdit && credentials.GHN_TOKEN?.set ? `<div class='integration-hardware-actions'><button class='btn btn-secondary btn-sm' type='button' data-action='verify-ghn-token'>Kiểm tra kết nối</button><button class='btn btn-secondary btn-sm' type='button' data-action='clear-integration-cred' data-cred-key='GHN_TOKEN'>Xóa Token GHN</button></div>` : ''}
+        </div>
+        ${canEdit ? `<div class='modal-footer settings-form-footer'><button class='btn btn-primary' type='submit' ${formReady ? '' : 'disabled'}>Lưu cấu hình kết nối</button></div>` : ''}
       </form>
     </section>`;
   }

@@ -172,7 +172,7 @@
         ghnShopId: result.ghnShopId,
       };
       await S.fn.loadIntegrationStatus(true);
-      S.fn.toast('Đã lưu tài khoản ngân hàng', result.settings.bankAccountNumber ? `${result.settings.bankName || result.settings.bankBin} · ${result.settings.bankAccountNumber}` : 'Đã cập nhật');
+      S.fn.toast('Đã lưu cấu hình kết nối', result.ghnShopId ? `GHN Shop ID ${result.ghnShopId} · Cập nhật thành công` : 'Cập nhật thành công');
     } catch (error) {
       if (error.status === 401) S.fn.showSignedOut('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.', 'error');
       else S.fn.toast('Chưa lưu được tài khoản', error.message, 'error');
