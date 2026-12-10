@@ -6,6 +6,7 @@ const { providerUrl } = require('./safe-url');
 const ALLOWED_CREDENTIAL_KEYS = [
   'GHN_TOKEN',
   'GHN_SHOP_ID',
+  'GHN_SANDBOX',
   'GHN_WEBHOOK_SECRET',
   'GHTK_TOKEN',
   'VTP_TOKEN',
@@ -129,6 +130,12 @@ function mergeCredentialUpdates(existingCreds, incomingCreds, clearKeys = []) {
       if (!trimmed) continue;
       if (trimmed.length > 512) {
         throw new Error(`Giá trị cấu hình ${key} quá dài (tối đa 512 ký tự).`);
+      }
+      if (key === 'GHN_SHOP_ID' && !/^\d{1,12}$/.test(trimmed)) {
+        throw new Error('Shop ID GHN phải là số nguyên do GHN cấp.');
+      }
+      if (key === 'GHN_SANDBOX' && !/^(true|false)$/.test(trimmed)) {
+        throw new Error('Môi trường GHN chỉ nhận true (staging) hoặc false (production).');
       }
       if (/_URL$|_ENDPOINT$/.test(key)) {
         providerUrl(trimmed, key);

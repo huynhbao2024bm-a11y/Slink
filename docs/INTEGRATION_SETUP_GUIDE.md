@@ -48,12 +48,14 @@ Hệ thống đã dựng sẵn adapter xác thực chữ ký, route Webhook an t
 - **Viettel S-Invoice:** điền `VIETTEL_EINVOICE_URL`, `VIETTEL_EINVOICE_USER`, `VIETTEL_EINVOICE_PASS`.
 - Nhập thêm **Mã số thuế**, **Mẫu số**, **Ký hiệu** trong **Cài đặt → Tích hợp thương mại**, sau đó bấm **Xuất hóa đơn điện tử** ngay trong chi tiết đơn hàng.
 
-### D. Vận chuyển (GHN đã kích hoạt · GHTK / Viettel Post sẵn sàng)
+### D. Vận chuyển (GHN staging / production · GHTK / Viettel Post sẵn sàng)
 - **GHN (`https://khachhang.ghn.vn`):**
-  - Đã tích hợp `GHN_TOKEN` vào `.env` cục bộ và tự động nhận diện **`GHN_SHOP_ID=6790898`** qua API `/shiip/public-api/v2/shop/all` (kể cả khi chỉ khai báo `GHN_TOKEN`).
-  - Trong **Cài đặt → Tích hợp thương mại**, bấm **Kiểm tra kết nối GHN** để xác minh trạng thái Shop GHN trực tiếp.
-  - Trong **Chi tiết đơn hàng → Tạo vận đơn (GHN/GHTK)**, bấm **Tính thử phí GHN** để xem trước cước phí (`total_fee`) và thời gian giao dự kiến trước khi bấm **Đẩy vận đơn**.
-  - **Callback Webhook cập nhật trạng thái giao hàng GHN:** copy đường dẫn `https://ten-mien-cua-ban/api/webhooks/shipping/ghn/<storeId>` trong **Cài đặt → Tích hợp thương mại** dán vào cấu hình Webhook của GHN để tự động đồng bộ trạng thái vận đơn (`ready_to_pick`, `delivering`, `delivered`...).
+  - Trong **Cài đặt → Tích hợp thương mại → Giao Hàng Nhanh (GHN)**, nhập Token và Shop ID; chọn **Thử nghiệm (staging)** trước. Khóa được mã hóa và lưu riêng theo cửa hàng, không đưa vào mã nguồn hay trình duyệt.
+  - Nút **Kiểm tra kết nối** gọi API GET danh mục tỉnh/thành mới chính thức của GHN với cả `Token` và `ShopId`. Staging dùng `https://dev-online-gateway.ghn.vn/shiip/public-api/v3/master-data/province/all`; production chỉ dùng khi chủ cửa hàng chủ động đổi môi trường. Danh mục mới theo mô hình địa chỉ hai cấp sau 01/07/2025.
+  - API tạo/xem trước vận đơn vẫn dùng endpoint GHN v2 chính thức. Với địa chỉ mới, luồng tạo đơn phải gửi `is_new_to_address: true`, tên phường/xã và tỉnh/thành theo danh mục mới; không gửi quận/huyện. Không tạo vận đơn thật để kiểm tra thông tin đăng nhập.
+  - Trong **Chi tiết đơn hàng → Tạo vận đơn**, tính thử cước rồi kiểm tra thông tin trước khi xác nhận tạo vận đơn.
+  - **Callback Webhook cập nhật trạng thái giao hàng GHN:** chỉ cấu hình sau khi có tên miền HTTPS và khóa `GHN_WEBHOOK_SECRET`; lấy URL `/api/webhooks/shipping/ghn/<storeId>` tại phần tích hợp.
+  - Tài liệu chính thức: [API Overview](https://developer.ghn.dev/en/docs/getting-started/overview), [Get Province (New)](https://developer.ghn.vn/en/docs/master-data/get-province-new), [Tạo đơn](https://developer.ghn.vn/vi/docs/order/create).
 - **GHTK (`https://khachhang.giaohangtietkiem.vn`):** điền `GHTK_TOKEN`.
 - **Viettel Post:** điền `VTP_TOKEN`.
 

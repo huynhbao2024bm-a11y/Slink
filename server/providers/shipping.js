@@ -46,6 +46,7 @@ function resolveGhnEndpoints(env = process.env) {
       createUrl,
       previewUrl: `${origin}/shiip/public-api/v2/shipping-order/preview`,
       shopListUrl: `${origin}/shiip/public-api/v2/shop/all`,
+      provincesUrl: `${origin}/shiip/public-api/v3/master-data/province/all?offset=0&limit=200`,
     };
   }
   const origin = env.GHN_SANDBOX === 'true'
@@ -56,6 +57,7 @@ function resolveGhnEndpoints(env = process.env) {
     createUrl: `${origin}/shiip/public-api/v2/shipping-order/create`,
     previewUrl: `${origin}/shiip/public-api/v2/shipping-order/preview`,
     shopListUrl: `${origin}/shiip/public-api/v2/shop/all`,
+    provincesUrl: `${origin}/shiip/public-api/v3/master-data/province/all?offset=0&limit=200`,
   };
 }
 
@@ -66,6 +68,37 @@ async function verifyGhnConnection(env = process.env) {
   }
   const endpoints = resolveGhnEndpoints(env);
   if (endpoints.error) return endpoints.error;
+
+  const configuredShopId = String(env.GHN_SHOP_ID || '').trim();
+  if (configuredShopId) {
+    if (!/^\d{1,12}$/.test(configuredShopId) || !Number.isSafeInteger(Number(configuredShopId))) {
+      return { ok: false, statusCode: 400, code: 'ghn_shop_invalid', message: 'Shop ID GHN phải là số nguyên do GHN cấp.' };
+    }
+    let provinceRes;
+    try {
+      provinceRes = await requestProvider(endpoints.provincesUrl, {
+        method: 'GET',
+        redirect: 'error',
+        headers: { Token: token, ShopId: configuredShopId },
+        signal: AbortSignal.timeout(10000),
+      }, 'GHN_ENDPOINT', env);
+    } catch {
+      return { ok: false, statusCode: 502, code: 'provider_unreachable', message: 'Không kết nối được tới cổng Giao Hàng Nhanh.' };
+    }
+    const provinceJson = await provinceRes.json().catch(() => ({}));
+    if (!provinceRes.ok || provinceJson.code !== 200 || !Array.isArray(provinceJson.data)) {
+      return { ok: false, statusCode: 502, code: 'ghn_auth_failed', message: provinceJson?.message || 'GHN không chấp nhận Token hoặc Shop ID trong môi trường đã chọn.' };
+    }
+    const resolved = {
+      shopId: configuredShopId,
+      shopName: 'Shop GHN',
+      phone: '',
+      address: '',
+      provinceCount: provinceJson.data.length,
+    };
+    shopCache.set(`${endpoints.origin}:${token}`, resolved);
+    return { ok: true, ...resolved };
+  }
 
   let res;
   try {
@@ -84,8 +117,7 @@ async function verifyGhnConnection(env = process.env) {
   if (!res.ok || json.code !== 200) {
     return { ok: false, statusCode: 502, code: 'ghn_auth_failed', message: json?.message || 'GHN_TOKEN không hợp lệ hoặc đã hết hạn.' };
   }
-  const configuredShopId = String(env.GHN_SHOP_ID || '').trim();
-  const matched = (configuredShopId && shops.find((s) => String(s._id) === configuredShopId)) || shops[0] || null;
+  const matched = shops[0] || null;
   if (!matched && !configuredShopId) {
     return { ok: false, statusCode: 502, code: 'ghn_shop_missing', message: 'Tài khoản GHN chưa có cửa hàng (ShopId) nào được tạo.' };
   }
