@@ -35,6 +35,7 @@ const { registerStoreSettingsRoutes } = require('./settings');
 const { registerExportRoutes } = require('./exports');
 const { registerAccountingTt152Routes } = require('./accounting-tt152');
 const { registerAiAssistantRoutes } = require('./ai-assistant');
+const { registerSikRoutes } = require('./sik-agent');
 const { registerStaffRoutes } = require('./staff');
 const { registerCashRegisterRoutes } = require('./cash-register');
 const { registerAuditRoutes } = require('./audit');
@@ -117,6 +118,8 @@ const ASSETS = new Map([
   ['/client/products.js', 'client/products.js'],
   ['/client/orders.js', 'client/orders.js'],
   ['/client/inventory.js', 'client/inventory.js'],
+  ['/client/image-compress.js', 'client/image-compress.js'],
+  ['/client/sik-chat.js', 'client/sik-chat.js'],
   ['/client/customers.js', 'client/customers.js'],
   ['/client/finance.js', 'client/finance.js'],
   ['/client/reports.js', 'client/reports.js'],
@@ -584,8 +587,17 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
       .type('text/html; charset=utf-8')
       .send(`google-site-verification: ${fileName}\n`));
   }
-  app.get('/health', async () => ({ status: 'ok' }));
-  app.get('/api/health', async () => ({ status: 'ok' }));
+  const healthCheck = async (_request, reply) => {
+    if (!pool) return { status: 'ok' };
+    try {
+      await pool.query('SELECT 1');
+      return { status: 'ok' };
+    } catch {
+      return reply.code(503).send({ status: 'unavailable', database: 'error' });
+    }
+  };
+  app.get('/health', healthCheck);
+  app.get('/api/health', healthCheck);
   app.get('/api/platform-public', async () => {
     const config = await readPublicConfig(pool);
     return { identity: config.identity?.value || {}, banner: publicBanner(config),
@@ -677,7 +689,8 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
     registerStoreSettingsRoutes(app, { pool, env });
     registerExportRoutes(app, { pool, env });
     registerAccountingTt152Routes(app, { pool, env });
-    registerAiAssistantRoutes(app, { pool, env, aiClient, securityAlertFetch });
+    registerAiAssistantRoutes(app, { pool, env, aiClient, securityAlertFetch, anomalyTracker });
+    registerSikRoutes(app, { pool, env, aiClient, securityAlertFetch, anomalyTracker });
     registerStaffRoutes(app, { pool, env });
     registerCashRegisterRoutes(app, { pool, env });
     registerAuditRoutes(app, { pool, env });
@@ -736,6 +749,17 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
       ? 429
       : (safeApiErrorStatus ? error.statusCode : (safeClientStatus ? error.statusCode : 500));
     const internalFailure = statusCode >= 500 && !safeApiErrorStatus;
+    if (statusCode >= 500) {
+      const routeLabel = request.routeOptions?.url || request.url?.split('?')[0] || '/api/:unmatched';
+      anomalyTracker.recordHttp5xx({ route: routeLabel, statusCode });
+      anomalyTracker.recordCriticalError({
+        category: internalFailure ? 'http_500' : 'upstream_error',
+        storeId: request.params?.storeId || null,
+        route: routeLabel,
+        code: error?.code || `http_${statusCode}`,
+        message: error?.message || '',
+      });
+    }
     return reply.code(statusCode).send({
       error: {
         code: internalFailure ? 'internal_error' : (error.code || 'request_error'),

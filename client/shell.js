@@ -88,6 +88,7 @@
       S.dom.authRoot.innerHTML = S.fn.renderWebAuthLanding();
       S.dom.appShell.hidden = true;
       S.dom.authRoot.hidden = false;
+      S.fn.syncSikWidget?.();
       S.fn.setupLandingInteractions();
       return;
     }
@@ -141,6 +142,7 @@
       S.dom.authRoot.innerHTML = cardHtml;
       S.dom.appShell.hidden = true;
       S.dom.authRoot.hidden = false;
+      S.fn.syncSikWidget?.();
       S.fn.syncTabGliders?.(S.dom.authRoot);
       return;
     }
@@ -166,6 +168,7 @@
     document.title = `${title} — Slink`;
     S.dom.appShell.hidden = true;
     S.dom.authRoot.hidden = false;
+    S.fn.syncSikWidget?.();
     S.dom.authRoot.className = 'auth-screen is-web-auth';
 
     const existingPortal = S.dom.authRoot.querySelector('.auth-portal-wrap');
@@ -1543,6 +1546,7 @@
     });
     window.SlinkMoneyFields.enhance(S.dom.root);
     if (S.state.page === 'pos') S.fn.updateProductSelections();
+    S.fn.syncSikWidget?.();
     if (preservePos) {
       const picker = S.dom.root.querySelector('.pos-warehouse-picker details:not([hidden])');
       if (warehousePickerOpen && picker) picker.open = true;

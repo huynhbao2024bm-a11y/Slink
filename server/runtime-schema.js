@@ -62,6 +62,7 @@ const REQUIRED_TABLES = [
   'finance_period_locks',
   'einvoice_documents',
   'retail_holds_alterations',
+  'sik_pending_actions',
 ];
 
 async function assertRuntimeSchema(pool) {
@@ -94,7 +95,7 @@ async function assertRuntimeSchema(pool) {
   ]);
 
   if (result.rows[0]?.compatible !== true) {
-    throw new Error('Database schema is behind this application. Apply migrations through 20261209140000_subscription_plan_tiers.sql before deploying.');
+    throw new Error('Database schema is behind this application. Apply migrations through 20261213190000_sik_pending_actions_and_circuit.sql before deploying.');
   }
 }
 

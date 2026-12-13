@@ -86,6 +86,27 @@ function createAnomalyTracker({ env = {}, fetchImpl = globalThis.fetch, nowFn = 
         }, { fetchImpl }),
       });
     },
+    recordCriticalError({ category = 'server_error', storeId = null, route = 'unknown', code = 'error', message = '' } = {}) {
+      const now = nowFn();
+      const dedupKey = `critical:${category}:${route || 'unknown'}`;
+      const cooldownMs = Number(env.SLINK_CRITICAL_ALERT_COOLDOWN_MS || 60_000);
+      const lastSent = cooldowns.get(dedupKey) || 0;
+      if (now - lastSent < cooldownMs) return false;
+      cooldowns.set(dedupKey, now);
+      const safeMsg = String(message || '').replace(/\s+/g, ' ').trim().slice(0, 220);
+      Promise.resolve(sendSecurityAlert(env, {
+        kind: category,
+        severity: 'CRITICAL',
+        title: `Lỗi nghiêm trọng (${category}) tại ${route || 'unknown'}`,
+        details: [
+          `store_id: ${storeId || 'global'}`,
+          `route: ${route || 'unknown'}`,
+          `code: ${code || 'error'}`,
+          safeMsg ? `chi tiết: ${safeMsg}` : '',
+        ].filter(Boolean).join(' | '),
+      }, { fetchImpl })).catch(() => {});
+      return true;
+    },
   };
 }
 

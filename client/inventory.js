@@ -2009,6 +2009,9 @@
   }
 
   S.fn.resizeInvoiceImageToBase64 = function resizeInvoiceImageToBase64(file) {
+    if (window.SlinkImageCompress && typeof window.SlinkImageCompress.compressInvoiceImage === 'function') {
+      return window.SlinkImageCompress.compressInvoiceImage(file);
+    }
     return new Promise(function (resolve, reject) {
       const reader = new FileReader();
       reader.onerror = function () { reject(new Error('Không đọc được tệp ảnh đã chọn.')); };

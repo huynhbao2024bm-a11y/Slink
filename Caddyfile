@@ -1,0 +1,14 @@
+{$PUBLIC_HOST:slink.com.vn} {
+	encode zstd gzip
+
+	@sw path /sw.js
+	header @sw Cache-Control "no-store"
+
+	reverse_proxy slink:3000 {
+		header_up Host {host}
+		header_up X-Real-IP {http.request.header.CF-Connecting-IP}
+		health_uri /health
+		health_interval 15s
+		health_timeout 4s
+	}
+}

@@ -189,6 +189,21 @@ const DEFAULT_CONFIG_ENTRIES = {
     loginMaxAttempts: 5,
     pwaVersionNote: 'Bản ổn định Production',
   },
+  'ai-sik': {
+    enabled: true,
+    provider: 'gemini',
+    model: 'gemini-3-flash-preview',
+    fallbackModel: 'gemini-2.5-flash',
+    openaiBaseUrl: '',
+    openaiModel: '',
+    prompt: '',
+    maxTokens: 1536,
+    temperature: 0.2,
+    circuitBreakerDailyLimit: 1500,
+    circuitBreakerSpikeFactor: 3,
+    circuitBreakerMinBaseline: 20,
+    circuitBreakerManualOpen: false,
+  },
 };
 
 function validateConfig(key, revision, input) {
@@ -381,6 +396,30 @@ function validateConfig(key, revision, input) {
       temperature: input.temperature == null ? null : typeof input.temperature === 'number' && input.temperature >= 0 && input.temperature <= 2 ? input.temperature : invalid(),
       inputPerMillionVnd: input.inputPerMillionVnd == null ? null : integer(input.inputPerMillionVnd,0,1000000000),
       outputPerMillionVnd: input.outputPerMillionVnd == null ? null : integer(input.outputPerMillionVnd,0,1000000000) };
+  }
+  if (key === 'ai-sik') {
+    const provider = string(input.provider || 'gemini', 40).toLowerCase();
+    if (!['gemini', 'openai_compatible'].includes(provider)) return invalid();
+    const modelId = value => {
+      const name = string(value || '', 120);
+      if (name && !/^[a-zA-Z0-9._:/-]+$/.test(name)) return invalid();
+      return name;
+    };
+    return {
+      enabled: boolean(input.enabled ?? true),
+      provider,
+      model: modelId(input.model || 'gemini-3-flash-preview'),
+      fallbackModel: modelId(input.fallbackModel ?? input.fallback ?? ''),
+      openaiBaseUrl: url(input.openaiBaseUrl || ''),
+      openaiModel: modelId(input.openaiModel || ''),
+      prompt: string(input.prompt || '', 8000),
+      maxTokens: integer(input.maxTokens ?? 1536, 256, 8192),
+      temperature: input.temperature == null ? 0.2 : typeof input.temperature === 'number' && input.temperature >= 0 && input.temperature <= 2 ? input.temperature : invalid(),
+      circuitBreakerDailyLimit: integer(input.circuitBreakerDailyLimit ?? 1500, 10, 1000000),
+      circuitBreakerSpikeFactor: integer(input.circuitBreakerSpikeFactor ?? 3, 2, 20),
+      circuitBreakerMinBaseline: integer(input.circuitBreakerMinBaseline ?? 20, 5, 10000),
+      circuitBreakerManualOpen: boolean(input.circuitBreakerManualOpen ?? false),
+    };
   }
   return invalid();
 }

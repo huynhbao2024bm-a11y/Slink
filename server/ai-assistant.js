@@ -722,7 +722,19 @@ async function readPurchaseImage(env, mimeType, imageBase64) {
   return result;
 }
 
-function registerAiAssistantRoutes(app, { pool, env, aiClient = null, securityAlertFetch = globalThis.fetch }) {
+function registerAiAssistantRoutes(app, { pool, env, aiClient = null, securityAlertFetch = globalThis.fetch, anomalyTracker = null }) {
+  function reportAiFailure(request, storeId, error) {
+    if (!anomalyTracker?.recordCriticalError) return;
+    if (['ai_upstream_error', 'ai_rate_limited', 'ai_bad_response', 'ai_timeout', 'ai_quota'].includes(error?.code) || (Number(error?.statusCode) >= 500)) {
+      anomalyTracker.recordCriticalError({
+        category: 'ai_error',
+        storeId: storeId || null,
+        route: request.routeOptions?.url || '/api/ai',
+        code: error?.code || 'ai_error',
+        message: error?.message || '',
+      });
+    }
+  }
   async function taskSettings(request, userId, storeId, task, reserve = true) {
     const settings = await withUser(pool, userId, async client => {
       const result = await client.query('SELECT public.platform_ai_access($1,$2,$3) AS value', [storeId, task, reserve]);
@@ -895,6 +907,7 @@ function registerAiAssistantRoutes(app, { pool, env, aiClient = null, securityAl
       if (['ai_upstream_error', 'ai_rate_limited', 'ai_bad_response'].includes(error?.code)) {
         await taskEnv.platformAi.release();
       }
+      reportAiFailure(request, storeId, error);
       throw error;
     }
 
@@ -942,6 +955,7 @@ function registerAiAssistantRoutes(app, { pool, env, aiClient = null, securityAl
       if (['ai_upstream_error', 'ai_rate_limited', 'ai_bad_response'].includes(error?.code)) {
         await taskEnv.platformAi.release();
       }
+      reportAiFailure(request, storeId, error);
       request.log.info({ elapsedMs: Date.now() - started, rows: 0, outcome: error instanceof ApiError ? error.code : 'read_error' }, 'Purchase image read');
       throw error;
     }
@@ -1068,6 +1082,7 @@ function registerAiAssistantRoutes(app, { pool, env, aiClient = null, securityAl
         if (['ai_upstream_error', 'ai_rate_limited', 'ai_bad_response'].includes(error?.code)) {
           await taskEnv.platformAi.release();
         }
+        reportAiFailure(request, storeId, error);
         throw error;
       }
     }
