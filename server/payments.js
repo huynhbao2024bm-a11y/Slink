@@ -5,6 +5,7 @@ const { ApiError, authenticate, requireCsrf } = require('./auth');
 const { UUID_PATTERN, withStore } = require('./db');
 const { lockActiveCashSession } = require('./cash-register');
 const { insertCashMovement } = require('./cashbook-ledger');
+const { assertPeriodOpen } = require('./finance-period-lock');
 const { hasPermission, requirePermission } = require('./rbac');
 
 const PAYMENT_ROLES = new Set(['owner', 'manager', 'cashier', 'accountant']);
@@ -213,6 +214,7 @@ function registerPaymentRoutes(app, { pool, env }) {
         return { status: record.response_status, body: record.response_body, replayed: true };
       }
 
+      await assertPeriodOpen(client, storeId);
       // The customer row serializes all debt settlement for this customer.
       // Sales, returns, voids, and per-order collections take this same lock
       // before changing the customer's ledger or an order balance.
@@ -399,6 +401,7 @@ function registerPaymentRoutes(app, { pool, env }) {
         if (!record.response_body || !record.response_status) throw new ApiError(409, 'request_in_progress', 'Thanh toán đang được xử lý. Hãy thử lại sau.');
         return { status: record.response_status, body: record.response_body, replayed: true };
       }
+      await assertPeriodOpen(client, storeId);
       const linkedOrder = await client.query(
         'SELECT customer_id FROM orders WHERE store_id = $1 AND id = $2',
         [storeId, orderId]

@@ -6,6 +6,7 @@ const { UUID_PATTERN, withStore } = require('./db');
 const { findAccessibleWarehouse } = require('./warehouse-access');
 const { lockActiveCashSession } = require('./cash-register');
 const { insertCashMovement } = require('./cashbook-ledger');
+const { assertPeriodOpen } = require('./finance-period-lock');
 const { normalizeOffline, beginOffline, recordOffline } = require('./offline-operations');
 const { fromPack, unitCostFromTotal, isPackName } = require('../purchase-units');
 const { hasPermission } = require('./rbac');
@@ -149,6 +150,7 @@ function registerPurchaseRoutes(app, { pool, env }) {
       }
 
       await beginOffline(client, offline);
+      await assertPeriodOpen(client, storeId, offline?.occurredAt || null);
       const productIds = items.map((item) => item.productId);
       const selected = await client.query(
         `SELECT p.id, p.name, p.sku, p.unit, p.status, p.inventory_tracked, p.serial_tracked, p.version

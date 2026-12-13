@@ -1,10 +1,13 @@
 'use strict';
 
-const { randomBytes, randomUUID } = require('node:crypto');
+const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const { authenticate, requireCsrf, ApiError } = require('./auth');
 const { UUID_PATTERN, withStore } = require('./db');
 const { canAccessWarehouse } = require('./warehouse-access');
 const { lockLodging } = require('./lodging-night-close');
+const { insertCashMovement } = require('./cashbook-ledger');
+const { lockActiveCashSession } = require('./cash-register');
+const { assertPeriodOpen } = require('./finance-period-lock');
 
 const ROOT = '/api/stores/:storeId/ops';
 const roles = new Set(['owner', 'manager', 'cashier']);
@@ -50,6 +53,42 @@ async function audit(c, s, u, act, kind, rid, reason = '') {
   );
 }
 
+async function claimIdempotency(c, s, u, req, payload) {
+  const rawKey = req.headers?.['idempotency-key'];
+  const key = typeof rawKey === 'string' ? rawKey.trim() : '';
+  if (key.length < 8 || key.length > 200) {
+    fail(400, 'idempotency_key_required', 'Thiếu mã lưu thao tác an toàn (idempotency-key).');
+  }
+  const digest = createHash('sha256').update(JSON.stringify(payload ?? {})).digest();
+  const reserved = await c.query(
+    `INSERT INTO idempotency_records (store_id, actor_user_id, idempotency_key, request_hash)
+     VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING idempotency_key`,
+    [s, u, key, digest]
+  );
+  if (reserved.rowCount) return { key, replayed: false };
+  const prev = await c.query(
+    `SELECT request_hash, response_status, response_body FROM idempotency_records
+     WHERE store_id = $1 AND actor_user_id = $2 AND idempotency_key = $3 FOR UPDATE`,
+    [s, u, key]
+  );
+  const rec = prev.rows[0];
+  if (!rec || !Buffer.from(rec.request_hash).equals(digest)) {
+    fail(409, 'idempotency_conflict', 'Mã lưu thao tác đã được dùng cho dữ liệu khác.');
+  }
+  if (!rec.response_status || !rec.response_body) {
+    fail(409, 'request_in_progress', 'Yêu cầu đang được xử lý. Hãy thử lại sau.');
+  }
+  return { key, replayed: true, code: rec.response_status, data: rec.response_body };
+}
+
+async function saveIdempotency(c, s, u, key, status, data) {
+  await c.query(
+    `UPDATE idempotency_records SET response_status = $4, response_body = $5::jsonb, completed_at = now()
+     WHERE store_id = $1 AND actor_user_id = $2 AND idempotency_key = $3`,
+    [s, u, key, status, JSON.stringify(data)]
+  );
+}
+
 function escXml(v) {
   return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
@@ -70,6 +109,7 @@ function registerOpsWave22Routes(app, { pool, env }) {
           if (managerOnly === true && !managers.has(m.role)) fail(403, 'forbidden', 'Chỉ quản lý/chủ cửa hàng được thao tác.');
           return handle(c, s, user.userId, req, m);
         });
+        if (out.replayed) res.header('idempotent-replayed', 'true');
         return res.code(out.code || 200).send(out.data);
       }
     });
@@ -98,6 +138,24 @@ function registerOpsWave22Routes(app, { pool, env }) {
     const method = b.depositMethod === 'bank_transfer' ? 'bank_transfer' : 'cash';
     const notes = txt(b.notes || '', 0, 240, 'Ghi chú giữ/sửa đồ');
 
+    const idem = await claimIdempotency(c, s, u, req, {
+      warehouseId, productId, customerId, qty, holdKind, depositVnd, method, notes, dueAt: b.dueAt || null,
+    });
+    if (idem.replayed) return idem;
+    if (BigInt(depositVnd) > 0n) await assertPeriodOpen(c, s);
+
+    const whRes = await c.query(`SELECT id, status FROM warehouses WHERE store_id=$1 AND id=$2 FOR SHARE`, [s, warehouseId]);
+    if (!whRes.rowCount || whRes.rows[0].status !== 'active') fail(409, 'warehouse_inactive', 'Kho không tồn tại hoặc đã ngừng hoạt động.');
+    const prodRes = await c.query(
+      `SELECT id, status, inventory_tracked, serial_tracked FROM products WHERE store_id=$1 AND id=$2 FOR SHARE`,
+      [s, productId]
+    );
+    if (!prodRes.rowCount) fail(404, 'product_not_found', 'Không tìm thấy sản phẩm.');
+    if (prodRes.rows[0].status !== 'active') fail(409, 'product_inactive', 'Sản phẩm đã ngừng kinh doanh.');
+    if (!prodRes.rows[0].inventory_tracked || prodRes.rows[0].serial_tracked) {
+      fail(409, 'unsupported_product', 'Sản phẩm không theo dõi tồn kho hoặc quản lý bằng serial.');
+    }
+
     const resv = await c.query(
       `UPDATE inventory_balances SET reserved=reserved+$4::numeric, version=version+1, updated_at=now()
        WHERE store_id=$1 AND warehouse_id=$2 AND product_id=$3 AND on_hand - reserved >= $4::numeric
@@ -106,41 +164,83 @@ function registerOpsWave22Routes(app, { pool, env }) {
     );
     if (!resv.rowCount) fail(409, 'insufficient_stock', 'Tồn kho khả dụng không đủ để giữ hàng.');
 
+    const holdId = randomUUID();
     let cmId = null;
     if (BigInt(depositVnd) > 0n) {
-      const shift = method === 'cash' ? await c.query("SELECT id FROM cash_register_sessions WHERE store_id=$1 AND status='open' FOR UPDATE", [s]) : { rows: [] };
-      cmId = (await c.query(
-        `INSERT INTO cash_movements(store_id, direction, category, amount_vnd, method, source_type, source_id, note, actor_user_id, cash_session_id)
-         VALUES($1,'in','Cọc giữ hàng / sửa đồ',$2::bigint,$3,'retail_hold',$4,$5,$6,$7) RETURNING id`,
-        [s, depositVnd, method, productId, notes || holdKind, u, shift.rows[0]?.id || null]
-      )).rows[0].id;
+      const cashSessionId = method === 'cash' ? await lockActiveCashSession(c, s) : null;
+      const inserted = await insertCashMovement(c, {
+        storeId: s,
+        direction: 'in',
+        category: 'Cọc giữ hàng / sửa đồ',
+        amountVnd: depositVnd,
+        method,
+        sourceType: 'retail_hold',
+        sourceId: holdId,
+        note: notes || holdKind,
+        actorUserId: u,
+        cashSessionId,
+        counterpartyKind: customerId ? 'customer' : null,
+        counterpartyId: customerId || null,
+      });
+      cmId = inserted.id;
     }
 
     const q = await c.query(
-      `INSERT INTO retail_holds_alterations(store_id, customer_id, warehouse_id, product_id, quantity, hold_kind, deposit_vnd, deposit_method, cash_movement_id, due_at, notes)
-       VALUES($1,$2,$3,$4,$5,$6,$7::bigint,$8,$9,$10::timestamptz,$11)
+      `INSERT INTO retail_holds_alterations(id, store_id, customer_id, warehouse_id, product_id, quantity, hold_kind, deposit_vnd, deposit_method, cash_movement_id, due_at, notes)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8::bigint,$9,$10,$11::timestamptz,$12)
        RETURNING id, hold_kind, quantity, deposit_vnd::text, status, notes`,
-      [s, customerId, warehouseId, productId, qty, holdKind, depositVnd, method, cmId, b.dueAt || null, notes]
+      [holdId, s, customerId, warehouseId, productId, qty, holdKind, depositVnd, method, cmId, b.dueAt || null, notes]
     );
     await audit(c, s, u, 'hold_created', 'retail_hold', q.rows[0].id, holdKind);
-    return { code: 201, data: { hold: q.rows[0] } };
+    const data = { hold: q.rows[0] };
+    await saveIdempotency(c, s, u, idem.key, 201, data);
+    return { code: 201, data };
   });
 
-  add('POST', '/holds/:id/status', async (c, s, u, req) => {
+  add('POST', '/holds/:id/status', async (c, s, u, req, m) => {
     const hid = id(req.params.id), next = req.body?.status;
     if (!['completed', 'cancelled'].includes(next)) bad('Trạng thái giữ/sửa đồ không hợp lệ.');
+    const idem = await claimIdempotency(c, s, u, req, { hid, next });
+    if (idem.replayed) return idem;
+
     const cur = await c.query('SELECT * FROM retail_holds_alterations WHERE store_id=$1 AND id=$2 FOR UPDATE', [s, hid]);
     if (!cur.rowCount) fail(404, 'hold_not_found', 'Không tìm thấy phiếu giữ hàng.');
     const row = cur.rows[0];
+    if (!canAccessWarehouse(m, row.warehouse_id)) fail(403, 'warehouse_forbidden', 'Bạn không có quyền thao tác trên kho này.');
     if (row.status !== 'open') fail(409, 'hold_closed', 'Phiếu giữ hàng đã kết thúc.');
     await c.query(
       `UPDATE inventory_balances SET reserved=GREATEST(0, reserved-$4::numeric), version=version+1, updated_at=now()
        WHERE store_id=$1 AND warehouse_id=$2 AND product_id=$3`,
       [s, row.warehouse_id, row.product_id, row.quantity]
     );
+    if (next === 'cancelled' && BigInt(row.deposit_vnd || 0) > 0n) {
+      await assertPeriodOpen(c, s);
+      const depMethod = row.deposit_method === 'bank_transfer' ? 'bank_transfer' : 'cash';
+      const cashSessionId = depMethod === 'cash'
+        ? await lockActiveCashSession(c, s, { cashOutVnd: BigInt(row.deposit_vnd) })
+        : null;
+      await insertCashMovement(c, {
+        storeId: s,
+        direction: 'out',
+        category: 'Hoàn cọc giữ hàng / sửa đồ',
+        amountVnd: row.deposit_vnd,
+        method: depMethod,
+        sourceType: 'retail_hold_cancel',
+        sourceId: row.id,
+        movementKind: 'reversal',
+        reversesMovementId: row.cash_movement_id || null,
+        note: `Hoàn cọc hủy phiếu giữ hàng`,
+        actorUserId: u,
+        cashSessionId,
+        counterpartyKind: row.customer_id ? 'customer' : null,
+        counterpartyId: row.customer_id || null,
+      });
+    }
     const upd = await c.query('UPDATE retail_holds_alterations SET status=$3 WHERE store_id=$1 AND id=$2 RETURNING id, status', [s, hid, next]);
     await audit(c, s, u, 'hold_' + next, 'retail_hold', hid);
-    return { data: { hold: upd.rows[0] } };
+    const data = { hold: upd.rows[0] };
+    await saveIdempotency(c, s, u, idem.key, 200, data);
+    return { data };
   });
 
   // Cụm 66 (HH-19, HH-22): Duplicate detection, rename SKU, and merge products atomically
@@ -155,11 +255,12 @@ function registerOpsWave22Routes(app, { pool, env }) {
 
   add('POST', '/products/:id/rename-sku', async (c, s, u, req) => {
     const pid = id(req.params.id), newSku = txt(req.body?.sku, 1, 64, 'Mã SKU mới').toUpperCase();
-    const dup = await c.query('SELECT 1 FROM products WHERE store_id=$1 AND upper(sku)=$2 AND id<>$3', [s, newSku, pid]);
+    const newSkuNorm = newSku.toLocaleLowerCase('vi');
+    const dup = await c.query('SELECT 1 FROM products WHERE store_id=$1 AND (sku_normalized=$2 OR upper(sku)=$3) AND id<>$4', [s, newSkuNorm, newSku, pid]);
     if (dup.rowCount) fail(409, 'sku_exists', 'Mã SKU mới đã tồn tại.');
     const q = await c.query(
-      `UPDATE products SET sku=$3, version=version+1, updated_at=now() WHERE store_id=$1 AND id=$2 RETURNING id, sku, name, version`,
-      [s, pid, newSku]
+      `UPDATE products SET sku=$3, sku_normalized=$4, version=version+1, updated_at=now() WHERE store_id=$1 AND id=$2 RETURNING id, sku, name, version`,
+      [s, pid, newSku, newSkuNorm]
     );
     if (!q.rowCount) fail(404, 'product_not_found', 'Không tìm thấy sản phẩm.');
     await audit(c, s, u, 'sku_renamed', 'product', pid, newSku);
@@ -171,10 +272,14 @@ function registerOpsWave22Routes(app, { pool, env }) {
     const sourceId = id(req.body?.sourceProductId), targetId = id(req.body?.targetProductId);
     if (sourceId === targetId) bad('Cần chọn 2 sản phẩm khác nhau để hợp nhất.');
     const prods = (await c.query(
-      `SELECT id, sku, name, status FROM products WHERE store_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE`,
+      `SELECT id, sku, name, status, serial_tracked, batch_tracked FROM products WHERE store_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE`,
       [s, [sourceId, targetId]]
     )).rows;
     if (prods.length !== 2) fail(404, 'product_not_found', 'Không tìm thấy đủ 2 sản phẩm.');
+    if (prods.some(p => p.status !== 'active')) fail(409, 'product_inactive', 'Chỉ hợp nhất được 2 sản phẩm đang hoạt động.');
+    if (prods.some(p => p.serial_tracked || p.batch_tracked)) {
+      fail(409, 'merge_unsupported_tracking', 'Không hỗ trợ hợp nhất sản phẩm theo dõi serial hoặc lô/hạn sử dụng.');
+    }
 
     const bals = (await c.query(
       `SELECT warehouse_id, on_hand::text, reserved::text FROM inventory_balances WHERE store_id=$1 AND product_id=$2 FOR UPDATE`,
@@ -271,16 +376,23 @@ function registerOpsWave22Routes(app, { pool, env }) {
       [s, txt(b.provider || 'vietqr_bank', 1, 40, 'Ngân hàng'), bankTxId, amountVnd, content, matched?.id || null, status]
     );
     if (matched) {
+      await assertPeriodOpen(c, s);
       await c.query(
         `INSERT INTO payments(store_id, order_id, method, status, amount_vnd, provider, provider_reference, recorded_by)
          VALUES($1,$2,'bank_qr','succeeded',$3::bigint,'vietqr_bank',$4,$5) ON CONFLICT DO NOTHING`,
         [s, matched.id, amountVnd, bankTxId, u]
       );
-      await c.query(
-        `INSERT INTO cash_movements(store_id, direction, category, amount_vnd, method, source_type, source_id, note, actor_user_id)
-         VALUES($1,'in','Báo có ngân hàng tự ghép',$2::bigint,'bank_qr','bank_webhook',$3,$4,$5)`,
-        [s, amountVnd, matched.id, `${bankTxId}: ${matched.order_number}`, u]
-      );
+      await insertCashMovement(c, {
+        storeId: s,
+        direction: 'in',
+        category: 'Báo có ngân hàng tự ghép',
+        amountVnd,
+        method: 'bank_qr',
+        sourceType: 'bank_webhook',
+        sourceId: matched.id,
+        note: `${bankTxId}: ${matched.order_number}`,
+        actorUserId: u,
+      });
     }
     await audit(c, s, u, 'bank_credit_' + status, 'bank_credit_webhook', ins.rows[0].id, bankTxId);
     return { code: 201, data: { webhook: ins.rows[0], matched: Boolean(matched) } };
@@ -293,8 +405,15 @@ function registerOpsWave22Routes(app, { pool, env }) {
     const authCode = txt(b.authCode || randomBytes(3).toString('hex').toUpperCase(), 1, 40, 'Mã chuẩn chi');
     const last4 = txt(b.last4 || '4242', 4, 4, '4 số cuối thẻ');
     const cardBrand = txt(b.cardBrand || 'VISA', 1, 20, 'Loại thẻ');
+
+    const idem = await claimIdempotency(c, s, u, req, {
+      orderId, terminalId, amountVnd, authCode, last4, cardBrand,
+    });
+    if (idem.replayed) return idem;
+    await assertPeriodOpen(c, s);
+
     const ord = await c.query(
-      `SELECT o.id, o.status,
+      `SELECT o.id, o.order_number, o.status,
               GREATEST(0, o.total_vnd - COALESCE((SELECT SUM(p.amount_vnd) FROM payments p WHERE p.store_id=o.store_id AND p.order_id=o.id AND p.status='succeeded'), 0))::text AS due_vnd
        FROM orders o WHERE o.store_id=$1 AND o.id=$2 FOR UPDATE`,
       [s, orderId]
@@ -313,8 +432,21 @@ function registerOpsWave22Routes(app, { pool, env }) {
        VALUES($1,$2,'card','succeeded',$3::bigint,$4,$5,$6)`,
       [s, orderId, amountVnd, terminalId, authCode + '-' + intent.rows[0].id.slice(0, 8), u]
     );
+    await insertCashMovement(c, {
+      storeId: s,
+      direction: 'in',
+      category: 'Thu tiền bán hàng',
+      amountVnd,
+      method: 'card',
+      sourceType: 'payment',
+      sourceId: orderId,
+      note: `POS thẻ ${terminalId} (${ord.rows[0].order_number}, auth ${authCode})`,
+      actorUserId: u,
+    });
     await audit(c, s, u, 'card_terminal_approved', 'card_terminal_intent', intent.rows[0].id, authCode);
-    return { code: 201, data: { intent: intent.rows[0] } };
+    const data = { intent: intent.rows[0] };
+    await saveIdempotency(c, s, u, idem.key, 201, data);
+    return { code: 201, data };
   });
 
   // Cụm 17 (BH-31, BH-32): E-invoice TT78 XML build & transmission transition

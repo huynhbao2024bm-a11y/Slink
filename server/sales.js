@@ -5,6 +5,7 @@ const { ApiError, authenticate, requireCsrf } = require('./auth');
 const { UUID_PATTERN, withStore } = require('./db');
 const { lockActiveCashSession } = require('./cash-register');
 const { insertCashMovement } = require('./cashbook-ledger');
+const { assertPeriodOpen } = require('./finance-period-lock');
 const { normalizeOffline, beginOffline, recordOffline, expectedPrices } = require('./offline-operations');
 const { calculatePromotion, consumePromotion, promotionCode } = require('./promotions');
 const { normalizeSerialCodeList } = require('./serials');
@@ -270,6 +271,7 @@ function registerSalesRoutes(app, { pool, env }) {
       const diningQuote=diningId?await checkDiningSale(client,storeId,diningId,sale,diningAllocation):null;
       const wholesale = shipment ? await prepareWholesaleSale(client, storeId, membership, shipment, sale) : null;
       await beginOffline(client, offline);
+      await assertPeriodOpen(client, storeId, offline?.occurredAt || null);
       if (offline) {
         await client.query(`SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, [storeId, idempotencyKey]);
         const priorOffline = await client.query(
@@ -599,9 +601,10 @@ function registerSalesRoutes(app, { pool, env }) {
 
       if (appliedPromotion) await consumePromotion(client, { storeId, promotionId: appliedPromotion.id });
 
-      const pointsEarned = (effectiveCustomerId && loyaltyEarnUnitVnd > 0n)
-        ? Number((paid + creditUsed) / loyaltyEarnUnitVnd)
-        : 0;
+      const rawPointsEarned = (effectiveCustomerId && loyaltyEarnUnitVnd > 0n)
+        ? (paid + creditUsed) / loyaltyEarnUnitVnd
+        : 0n;
+      const pointsEarned = rawPointsEarned > 2147483647n ? 2147483647 : Number(rawPointsEarned);
 
       if (diningId && (diningQuote.subtotal!==total || paid!==total || lines.some(l=>diningQuote.prices.get(l.product.id)!==l.price))) throw new ApiError(409,'dining_total_mismatch','Giá món đã thay đổi hoặc chưa thu đủ. Phiên bàn vẫn mở, không lưu đơn.');
       const sequenceResult = await client.query(

@@ -2,6 +2,7 @@
 
 const { ApiError } = require('./auth');
 const { DEFAULT_CONFIG_ENTRIES } = require('./platform-config');
+const { assertSafeOutboundUrl, publicRecords } = require('./providers/safe-url');
 
 const DEFAULT_TIMEOUT_MS = 15000;
 const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
@@ -38,8 +39,8 @@ function resolveSikConfig(platformConfig = {}, env = {}) {
 function createAiCircuitBreaker({ nowFn = () => Date.now(), onTrip = null } = {}) {
   const dailyCounts = new Map();
   let manualOpen = false;
+  let manualReason = '';
   let trippedDay = '';
-  let trippedReason = '';
 
   function pruneOldDays(todayKey) {
     for (const key of dailyCounts.keys()) {
@@ -50,13 +51,13 @@ function createAiCircuitBreaker({ nowFn = () => Date.now(), onTrip = null } = {}
   }
 
   function baselineAverage(todayKey) {
-    const prior = [];
-    for (const [day, count] of dailyCounts.entries()) {
-      if (day < todayKey && count > 0) prior.push(count);
-    }
+    const prior = Array.from(dailyCounts.entries())
+      .filter(([day, count]) => day < todayKey && count > 0)
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([, count]) => count)
+      .slice(-7);
     if (!prior.length) return 0;
-    const recent = prior.slice(-7);
-    return Math.round(recent.reduce((sum, n) => sum + n, 0) / recent.length);
+    return Math.round(prior.reduce((sum, n) => sum + n, 0) / prior.length);
   }
 
   return {
@@ -69,12 +70,7 @@ function createAiCircuitBreaker({ nowFn = () => Date.now(), onTrip = null } = {}
     },
     setManualOpen(open, reason = 'Mở cầu dao thủ công') {
       manualOpen = Boolean(open);
-      if (manualOpen) {
-        trippedReason = reason;
-      } else if (trippedDay === vnDayKey(nowFn())) {
-        trippedDay = '';
-        trippedReason = '';
-      }
+      manualReason = manualOpen ? String(reason || 'Mở cầu dao thủ công') : '';
     },
     seedDayCount(dayKey, count) {
       if (typeof dayKey === 'string' && Number.isFinite(count) && count >= 0) {
@@ -91,14 +87,20 @@ function createAiCircuitBreaker({ nowFn = () => Date.now(), onTrip = null } = {}
       const spikeLimit = baseline >= minBaseline ? baseline * spikeFactor : limit;
 
       let reason = '';
+      let autoTripped = false;
       if (aiConfig.enabled === false) reason = 'Trợ lý SIK đang tắt trong cấu hình hệ thống.';
-      else if (aiConfig.circuitBreakerManualOpen || manualOpen) reason = trippedReason || 'Cầu dao AI đang bật thủ công.';
-      else if (todayCalls >= limit) reason = `Vượt hạn mức ngày (${todayCalls}/${limit} lượt).`;
-      else if (todayCalls >= spikeLimit) reason = `Tăng đột biến (${todayCalls} lượt vs ngưỡng ${spikeLimit}).`;
-      else if (trippedDay === today && trippedReason) reason = trippedReason;
+      else if (aiConfig.circuitBreakerManualOpen || manualOpen) reason = manualReason || 'Cầu dao AI đang bật thủ công.';
+      else if (todayCalls >= limit) {
+        reason = `Vượt hạn mức ngày (${todayCalls}/${limit} lượt).`;
+        autoTripped = true;
+      } else if (todayCalls >= spikeLimit) {
+        reason = `Tăng đột biến (${todayCalls} lượt vs ngưỡng ${spikeLimit}).`;
+        autoTripped = true;
+      }
 
       return {
         open: Boolean(reason),
+        autoTripped,
         reason,
         today,
         todayCalls,
@@ -110,9 +112,8 @@ function createAiCircuitBreaker({ nowFn = () => Date.now(), onTrip = null } = {}
     checkAndTrip(aiConfig = {}, context = {}) {
       const current = this.status(aiConfig, context);
       if (!current.open) return current;
-      if (trippedDay !== current.today) {
+      if (current.autoTripped && trippedDay !== current.today) {
         trippedDay = current.today;
-        trippedReason = current.reason;
         if (typeof onTrip === 'function') {
           Promise.resolve(onTrip({ ...current, ...context })).catch(() => {});
         }
@@ -220,12 +221,16 @@ async function callGeminiProvider({ apiKey, model, systemPrompt, messages, tools
     },
     ...(tools?.length ? { tools: toGeminiToolDeclarations(tools) } : {}),
   };
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   let response;
   try {
     response = await fetchImpl(endpoint, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      redirect: 'error',
+      headers: {
+        'content-type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -239,7 +244,11 @@ async function callGeminiProvider({ apiKey, model, systemPrompt, messages, tools
     throw new ApiError(429, 'ai_quota', 'Hạn mức API AI tạm thời đạt giới hạn.');
   }
   if (!response.ok) {
-    throw new ApiError(502, 'ai_bad_response', `Máy chủ AI lỗi HTTP ${response.status}.`);
+    const err = new ApiError(502, 'ai_bad_response', `Máy chủ AI lỗi HTTP ${response.status}.`);
+    if (response.status >= 400 && response.status < 500 && response.status !== 408) {
+      err.nonTransient = true;
+    }
+    throw err;
   }
   let payload;
   try {
@@ -270,11 +279,29 @@ async function callGeminiProvider({ apiKey, model, systemPrompt, messages, tools
   };
 }
 
-async function callOpenAiProvider({ baseUrl, apiKey, model, systemPrompt, messages, tools, temperature, maxTokens, fetchImpl, timeoutMs }) {
+async function callOpenAiProvider({ baseUrl, apiKey, model, systemPrompt, messages, tools, temperature, maxTokens, fetchImpl, timeoutMs, verifyDns = false }) {
   if (!baseUrl || !apiKey || !model) {
-    throw new ApiError(503, 'ai_unavailable', 'Chưa cấu hình đầy đủ OpenAI-compatible adapter.');
+    const err = new ApiError(503, 'ai_unavailable', 'Chưa cấu hình đầy đủ OpenAI-compatible adapter.');
+    err.nonTransient = true;
+    throw err;
   }
-  const endpoint = `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
+  const rawBase = String(baseUrl).trim();
+  if (rawBase.startsWith('/')) {
+    const err = new ApiError(400, 'invalid_ai_endpoint', 'Địa chỉ OpenAI-compatible không hợp lệ.');
+    err.nonTransient = true;
+    throw err;
+  }
+  let parsedBase;
+  try {
+    parsedBase = assertSafeOutboundUrl(rawBase, { allowLocalInTest: false, label: 'openaiBaseUrl' });
+    if (verifyDns) await publicRecords(parsedBase.hostname);
+  } catch (validationErr) {
+    const err = new ApiError(400, 'invalid_ai_endpoint', validationErr?.message || 'Địa chỉ AI không hợp lệ.');
+    err.nonTransient = true;
+    throw err;
+  }
+  const normalizedBase = `${parsedBase.origin}${parsedBase.pathname}`.replace(/\/+$/, '');
+  const endpoint = `${normalizedBase}/chat/completions`;
   const body = {
     model,
     messages: buildOpenAiMessages(systemPrompt, messages),
@@ -286,6 +313,7 @@ async function callOpenAiProvider({ baseUrl, apiKey, model, systemPrompt, messag
   try {
     response = await fetchImpl(endpoint, {
       method: 'POST',
+      redirect: 'error',
       headers: {
         'content-type': 'application/json',
         authorization: `Bearer ${apiKey}`,
@@ -303,7 +331,11 @@ async function callOpenAiProvider({ baseUrl, apiKey, model, systemPrompt, messag
     throw new ApiError(429, 'ai_quota', 'Nhà cung cấp AI tạm thời đạt giới hạn.');
   }
   if (!response.ok) {
-    throw new ApiError(502, 'ai_bad_response', `Nhà cung cấp AI lỗi HTTP ${response.status}.`);
+    const err = new ApiError(502, 'ai_bad_response', `Nhà cung cấp AI lỗi HTTP ${response.status}.`);
+    if (response.status >= 400 && response.status < 500 && response.status !== 408) {
+      err.nonTransient = true;
+    }
+    throw err;
   }
   let payload;
   try {
@@ -370,6 +402,7 @@ async function invokeSikModelTurn({
   const geminiKey = String(env.GEMINI_API_KEY || '').trim();
   const openaiKey = String(env.SIK_OPENAI_API_KEY || env.OPENAI_API_KEY || '').trim();
 
+  const verifyDns = fetchImpl === globalThis.fetch || (Boolean(env?.NODE_ENV) && env.NODE_ENV !== 'test');
   const runAttempt = (targetProvider, targetModel) => {
     if (targetProvider === 'openai_compatible') {
       return callOpenAiProvider({
@@ -383,6 +416,7 @@ async function invokeSikModelTurn({
         maxTokens: aiConfig.maxTokens,
         fetchImpl,
         timeoutMs,
+        verifyDns,
       });
     }
     return callGeminiProvider({
@@ -401,9 +435,14 @@ async function invokeSikModelTurn({
   try {
     return await runAttempt(provider, primaryModel);
   } catch (primaryError) {
+    if (primaryError?.nonTransient) throw primaryError;
     const fallbackModel = String(aiConfig?.fallbackModel || '').trim();
-    if (fallbackModel && fallbackModel !== primaryModel && provider === 'gemini' && geminiKey) {
+    if (provider === 'gemini' && fallbackModel && fallbackModel !== primaryModel && geminiKey) {
       return await runAttempt('gemini', fallbackModel);
+    }
+    if (provider === 'openai_compatible' && geminiKey) {
+      const geminiFallback = fallbackModel || aiConfig?.model || env.GEMINI_MODEL || 'gemini-2.5-flash';
+      return await runAttempt('gemini', geminiFallback);
     }
     throw primaryError;
   }

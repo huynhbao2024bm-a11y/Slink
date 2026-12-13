@@ -668,6 +668,56 @@
         `);
       }
 
+      const sikCfg = entry('ai-sik', {
+        enabled: true,
+        provider: 'gemini',
+        model: 'gemini-3-flash-preview',
+        fallbackModel: 'gemini-2.5-flash',
+        openaiBaseUrl: '',
+        openaiModel: '',
+        prompt: '',
+        maxTokens: 1536,
+        temperature: 0.2,
+        circuitBreakerDailyLimit: 1500,
+        circuitBreakerSpikeFactor: 3,
+        circuitBreakerMinBaseline: 20,
+        circuitBreakerManualOpen: false,
+      });
+      const sv = sikCfg.value || {};
+      cards.push(`
+        <form class="row config-card" data-config-key="ai-sik" data-revision="${escapeHtml(sikCfg.revision)}">
+          <div class="config-head">
+            <div>
+              <strong>Cấu hình Trợ lý điều hành SIK &amp; Cầu dao AI (ai-sik)</strong>
+              <span class="muted-small">rev ${escapeHtml(sikCfg.revision)}</span>
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm">Lưu ai-sik</button>
+          </div>
+          <label class="check-inline"><input type="checkbox" name="enabled" ${sv.enabled !== false ? 'checked' : ''}> Bật Trợ lý SIK</label>
+          <label class="check-inline"><input type="checkbox" name="circuitBreakerManualOpen" ${sv.circuitBreakerManualOpen ? 'checked' : ''}> Mở cầu dao AI thủ công (tạm dừng SIK)</label>
+          <div class="form-grid-3">
+            <label>Nhà cung cấp
+              <select name="provider">
+                <option value="gemini" ${sv.provider !== 'openai_compatible' ? 'selected' : ''}>Gemini</option>
+                <option value="openai_compatible" ${sv.provider === 'openai_compatible' ? 'selected' : ''}>OpenAI-compatible</option>
+              </select>
+            </label>
+            <label>Model Gemini chính <input type="text" name="model" value="${escapeHtml(sv.model || 'gemini-3-flash-preview')}" placeholder="gemini-3-flash-preview"></label>
+            <label>Model dự phòng (Fallback) <input type="text" name="fallbackModel" value="${escapeHtml(sv.fallbackModel || '')}" placeholder="gemini-2.5-flash"></label>
+            <label>OpenAI Base URL (HTTPS) <input type="text" name="openaiBaseUrl" value="${escapeHtml(sv.openaiBaseUrl || '')}" placeholder="https://api.openai.com/v1"></label>
+            <label>OpenAI Model <input type="text" name="openaiModel" value="${escapeHtml(sv.openaiModel || '')}" placeholder="gpt-4o-mini"></label>
+            <label>Max Tokens <input type="number" name="maxTokens" min="256" max="8192" value="${escapeHtml(sv.maxTokens ?? 1536)}"></label>
+            <label>Temperature (0–2) <input type="text" name="temperature" value="${escapeHtml(sv.temperature ?? 0.2)}" placeholder="0.2"></label>
+            <label>Giới hạn lượt/ngày <input type="number" name="circuitBreakerDailyLimit" min="10" max="1000000" value="${escapeHtml(sv.circuitBreakerDailyLimit ?? 1500)}"></label>
+            <label>Hệ số tăng đột biến <input type="number" name="circuitBreakerSpikeFactor" min="2" max="20" value="${escapeHtml(sv.circuitBreakerSpikeFactor ?? 3)}"></label>
+            <label>Ngưỡng nền tối thiểu <input type="number" name="circuitBreakerMinBaseline" min="5" max="10000" value="${escapeHtml(sv.circuitBreakerMinBaseline ?? 20)}"></label>
+          </div>
+          <label class="field">System Prompt bổ sung
+            <textarea name="prompt" rows="2" placeholder="Hướng dẫn bổ sung cho SIK...">${escapeHtml(sv.prompt || '')}</textarea>
+          </label>
+        </form>
+      `);
+
       cards.push(`
         <form class="row config-card" data-config-key="maintenance" data-revision="${escapeHtml(maintenance.revision)}">
           <div class="config-head">

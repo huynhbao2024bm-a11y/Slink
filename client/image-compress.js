@@ -47,11 +47,17 @@
     canvas.width = width;
     canvas.height = height;
     var ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Không khởi tạo được bộ xử lý ảnh trên thiết bị.');
+    }
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, width, height);
     source.drawTo(ctx, width, height);
     var dataUrl = canvas.toDataURL('image/jpeg', quality);
-    var b64 = (dataUrl.split(',')[1] || '').trim();
+    var b64 = (dataUrl && dataUrl !== 'data:,' ? (dataUrl.split(',')[1] || '') : '').trim();
+    if (!b64) {
+      throw new Error('Thiết bị không nén được ảnh (bộ nhớ tạm đầy). Vui lòng chọn ảnh nhỏ hơn.');
+    }
     return {
       mimeType: 'image/jpeg',
       imageBase64: b64,
@@ -78,8 +84,9 @@
       }
 
       // Second pass downscale if high-detail invoice photo still exceeds 300 KB
-      if (width > 1120) {
-        var shrink = 1120 / width;
+      var currentLongest = Math.max(width, height);
+      if (currentLongest > 1120) {
+        var shrink = 1120 / currentLongest;
         width = Math.max(1, Math.round(width * shrink));
         height = Math.max(1, Math.round(height * shrink));
         for (var j = 1; j < QUALITY_STEPS.length; j += 1) {

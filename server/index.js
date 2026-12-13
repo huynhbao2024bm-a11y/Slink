@@ -750,14 +750,14 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
       : (safeApiErrorStatus ? error.statusCode : (safeClientStatus ? error.statusCode : 500));
     const internalFailure = statusCode >= 500 && !safeApiErrorStatus;
     if (statusCode >= 500) {
-      const routeLabel = request.routeOptions?.url || request.url?.split('?')[0] || '/api/:unmatched';
+      const routeLabel = request.routeOptions?.url || '/api/:unmatched';
       anomalyTracker.recordHttp5xx({ route: routeLabel, statusCode });
       anomalyTracker.recordCriticalError({
         category: internalFailure ? 'http_500' : 'upstream_error',
         storeId: request.params?.storeId || null,
         route: routeLabel,
-        code: error?.code || `http_${statusCode}`,
-        message: error?.message || '',
+        code: internalFailure ? 'internal_error' : (error?.code || `http_${statusCode}`),
+        message: internalFailure ? '' : (error?.message || ''),
       });
     }
     return reply.code(statusCode).send({

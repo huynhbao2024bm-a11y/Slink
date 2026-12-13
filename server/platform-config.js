@@ -1,6 +1,7 @@
 'use strict';
 const MarkdownIt = require('markdown-it');
 const { ApiError } = require('./auth');
+const { assertSafeOutboundUrl } = require('./providers/safe-url');
 
 const DOCUMENTS = new Map([
   ['terms','Điều khoản sử dụng'], ['privacy','Chính sách bảo vệ dữ liệu cá nhân'],
@@ -228,6 +229,16 @@ function validateConfig(key, revision, input) {
     return invalid();
   };
   const urlHasCreds = parsed => Boolean(parsed.username || parsed.password);
+  const strictOutboundUrl = (value, label) => {
+    const raw = string(value, 1000);
+    if (!raw) return '';
+    if (raw.startsWith('/')) return invalid();
+    try {
+      return assertSafeOutboundUrl(raw, { allowLocalInTest: false, label }).href;
+    } catch {
+      return invalid();
+    }
+  };
   integer(revision, 0, 2147483646);
   if (!input || typeof input !== 'object' || Array.isArray(input)) return invalid();
   if (DOCUMENTS.has(key)) {
@@ -323,7 +334,7 @@ function validateConfig(key, revision, input) {
     const eInvoiceHub = Array.isArray(input.eInvoiceHub) ? input.eInvoiceHub.slice(0, 20).map(h => ({
       provider: string(h?.provider || '', 64),
       label: string(h?.label || '', 120),
-      endpoint: url(h?.endpoint || ''),
+      endpoint: strictOutboundUrl(h?.endpoint || '', 'eInvoiceHub'),
       enabled: boolean(Boolean(h?.enabled)),
     })).filter(h => h.provider) : [];
     return { rules, reportHeaderNote: string(input.reportHeaderNote || '', 400), eInvoiceHub };
@@ -410,7 +421,7 @@ function validateConfig(key, revision, input) {
       provider,
       model: modelId(input.model || 'gemini-3-flash-preview'),
       fallbackModel: modelId(input.fallbackModel ?? input.fallback ?? ''),
-      openaiBaseUrl: url(input.openaiBaseUrl || ''),
+      openaiBaseUrl: strictOutboundUrl(input.openaiBaseUrl || '', 'openaiBaseUrl'),
       openaiModel: modelId(input.openaiModel || ''),
       prompt: string(input.prompt || '', 8000),
       maxTokens: integer(input.maxTokens ?? 1536, 256, 8192),

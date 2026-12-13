@@ -148,4 +148,4 @@ async function requestProvider(raw, init, key, env) {
   });
 }
 
-module.exports = { assertSafeOutboundUrl, providerUrl, requestProvider };
+module.exports = { assertSafeOutboundUrl, providerUrl, publicRecords, requestProvider };

@@ -5,6 +5,7 @@ const { ApiError, authenticate, requireCsrf } = require('./auth');
 const { UUID_PATTERN, withStore } = require('./db');
 const { lockActiveCashSession } = require('./cash-register');
 const { allocateVoucherNumber, ensureDefaultCategories, insertCashMovement } = require('./cashbook-ledger');
+const { assertPeriodOpen } = require('./finance-period-lock');
 const { hasPermission, requirePermission } = require('./rbac');
 
 const BANK_METHODS = new Set(['bank_transfer', 'bank_qr', 'card', 'other']);
@@ -308,6 +309,7 @@ function registerFinanceVoucherRoutes(app, { pool, env }) {
         return { status: rec.response_status, body: rec.response_body, replayed: true };
       }
 
+      await assertPeriodOpen(client, storeId);
       const cashSessionId = await lockActiveCashSession(client, storeId, { cashOutVnd: fromFund === 'cash' ? amount : 0n });
       const transferGroupId = randomUUID();
       const voucherNumber = await allocateVoucherNumber(client, storeId, 'transfer');
@@ -409,6 +411,7 @@ function registerFinanceVoucherRoutes(app, { pool, env }) {
         return { status: rec.response_status, body: rec.response_body, replayed: true };
       }
 
+      await assertPeriodOpen(client, storeId);
       const targetRes = await client.query(
         `SELECT id, voucher_number, direction, category, amount_vnd::text AS amount_vnd, method,
                 source_type, source_id, transfer_group_id, movement_kind, include_in_pnl,

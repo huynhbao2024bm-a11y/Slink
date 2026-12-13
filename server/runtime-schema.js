@@ -30,6 +30,7 @@ const REQUIRED_COLUMNS = [
   ['platform_store_access', 'plan_tier'],
   ['platform_subscription_checkouts', 'plan_tier'],
   ['platform_vietqr_orders', 'plan_tier'],
+  ['sik_pending_actions', 'updated_at'],
 ];
 
 const REQUIRED_TABLES = [
@@ -95,7 +96,7 @@ async function assertRuntimeSchema(pool) {
   ]);
 
   if (result.rows[0]?.compatible !== true) {
-    throw new Error('Database schema is behind this application. Apply migrations through 20261213190000_sik_pending_actions_and_circuit.sql before deploying.');
+    throw new Error('Database schema is behind this application. Apply migrations through 20261213200000_sik_security_hardening_fixes.sql before deploying.');
   }
 }
 

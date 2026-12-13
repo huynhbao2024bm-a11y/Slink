@@ -2,6 +2,27 @@
 
 const { deliverEmail } = require('./auth');
 
+const MAX_TRACKER_KEYS = 500;
+
+function sanitizeAlertMessage(raw) {
+  return String(raw || '')
+    .replace(/postgres(?:ql)?:\/\/\S+/gi, '[redacted-dsn]')
+    .replace(/https?:\/\/\S+/gi, '[redacted-url]')
+    .replace(/(Bearer\s+)\S+/gi, '$1[redacted]')
+    .replace(/((?:key|token|secret|password|apikey|api_key)=)[^\s&"']+/gi, '$1[redacted]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 220);
+}
+
+function setBounded(map, key, value) {
+  if (!map.has(key) && map.size >= MAX_TRACKER_KEYS) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== undefined) map.delete(oldestKey);
+  }
+  map.set(key, value);
+}
+
 async function sendSecurityAlert(env = {}, { kind = 'security', severity = 'HIGH', title, details = '' }, { fetchImpl = globalThis.fetch } = {}) {
   const botToken = String(env.TELEGRAM_BOT_TOKEN || '').trim();
   const chatId = String(env.TELEGRAM_CHAT_ID || '').trim();
@@ -46,12 +67,12 @@ function createAnomalyTracker({ env = {}, fetchImpl = globalThis.fetch, nowFn = 
     const now = nowFn();
     const list = (events.get(key) || []).filter((ts) => now - ts <= windowMs);
     list.push(now);
-    events.set(key, list);
+    setBounded(events, key, list);
 
     if (list.length >= threshold) {
       const lastSent = cooldowns.get(key) || 0;
       if (now - lastSent >= cooldownMs) {
-        cooldowns.set(key, now);
+        setBounded(cooldowns, key, now);
         Promise.resolve(onTrigger(list.length)).catch(() => {});
         return true;
       }
@@ -88,19 +109,21 @@ function createAnomalyTracker({ env = {}, fetchImpl = globalThis.fetch, nowFn = 
     },
     recordCriticalError({ category = 'server_error', storeId = null, route = 'unknown', code = 'error', message = '' } = {}) {
       const now = nowFn();
-      const dedupKey = `critical:${category}:${route || 'unknown'}`;
+      const storeScope = storeId || 'global';
+      const routeScope = route || 'unknown';
+      const dedupKey = `critical:${category}:${storeScope}:${routeScope}`;
       const cooldownMs = Number(env.SLINK_CRITICAL_ALERT_COOLDOWN_MS || 60_000);
       const lastSent = cooldowns.get(dedupKey) || 0;
       if (now - lastSent < cooldownMs) return false;
-      cooldowns.set(dedupKey, now);
-      const safeMsg = String(message || '').replace(/\s+/g, ' ').trim().slice(0, 220);
+      setBounded(cooldowns, dedupKey, now);
+      const safeMsg = sanitizeAlertMessage(message);
       Promise.resolve(sendSecurityAlert(env, {
         kind: category,
         severity: 'CRITICAL',
-        title: `Lỗi nghiêm trọng (${category}) tại ${route || 'unknown'}`,
+        title: `Lỗi nghiêm trọng (${category}) tại ${routeScope}`,
         details: [
-          `store_id: ${storeId || 'global'}`,
-          `route: ${route || 'unknown'}`,
+          `store_id: ${storeScope}`,
+          `route: ${routeScope}`,
           `code: ${code || 'error'}`,
           safeMsg ? `chi tiết: ${safeMsg}` : '',
         ].filter(Boolean).join(' | '),
@@ -110,4 +133,4 @@ function createAnomalyTracker({ env = {}, fetchImpl = globalThis.fetch, nowFn = 
   };
 }
 
-module.exports = { sendSecurityAlert, createAnomalyTracker };
+module.exports = { sendSecurityAlert, createAnomalyTracker, sanitizeAlertMessage };

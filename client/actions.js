@@ -2026,7 +2026,7 @@
       if (!file || !form || !S.state.store?.id) return;
       if (status) { status.hidden = false; status.textContent = 'AI đang đọc ảnh đơn hàng…'; }
       S.fn.resizeInvoiceImageToBase64(file).then(img => S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/ai/parse-channel-order`, {
-        method: 'POST', body: img,
+        method: 'POST', body: { mimeType: img.mimeType, imageBase64: img.imageBase64 },
       })).then(res => {
         if (!form.isConnected || S.dom.modal.hidden) return;
         if (res.externalOrderRef) form.elements.externalOrderRef.value = res.externalOrderRef;

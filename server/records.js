@@ -5,6 +5,7 @@ const { ApiError, authenticate, requireCsrf } = require('./auth');
 const { UUID_PATTERN, withStore } = require('./db');
 const { hasPermission, requirePermission } = require('./rbac');
 const { getCustomerPointsState } = require('./hr-crm');
+const { assertPeriodOpen } = require('./finance-period-lock');
 
 const EDIT_CUSTOMER_ROLES = new Set(['owner', 'manager', 'cashier']);
 const CREATE_CUSTOMER_ROLES = new Set(['owner', 'manager', 'cashier', 'accountant']);
@@ -1364,6 +1365,7 @@ function registerRecordRoutes(app, { pool, env }) {
 
     return withStore(pool, auth.userId, storeId, async (client, membership) => {
       requirePermission(membership, 'void_or_return_order', 'Tài khoản này không có quyền hủy đơn hàng.');
+      await assertPeriodOpen(client, storeId);
       const linkedOrder = await client.query(
         'SELECT customer_id FROM orders WHERE store_id = $1 AND id = $2',
         [storeId, orderId]

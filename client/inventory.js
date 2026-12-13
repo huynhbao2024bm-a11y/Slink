@@ -2027,10 +2027,13 @@
           canvas.width = w;
           canvas.height = h;
           const ctx = canvas.getContext('2d');
+          if (!ctx) return reject(new Error('Không khởi tạo được bộ xử lý ảnh trên thiết bị.'));
           ctx.drawImage(img, 0, 0, w, h);
           const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
-          const parts = dataUrl.split(',');
-          resolve({ mimeType: 'image/jpeg', imageBase64: parts[1] || '' });
+          const parts = dataUrl && dataUrl !== 'data:,' ? dataUrl.split(',') : [];
+          const b64 = (parts[1] || '').trim();
+          if (!b64) return reject(new Error('Không nén được ảnh đã chọn.'));
+          resolve({ mimeType: 'image/jpeg', imageBase64: b64 });
         };
         img.src = reader.result;
       };
@@ -2323,7 +2326,7 @@
       const image = await S.fn.resizeInvoiceImageToBase64(file);
       if (!current()) return;
       const draft = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(storeId)}/ai/parse-invoice`, {
-        method: 'POST', body: { ...image, draftVersion: 2 },
+        method: 'POST', body: { mimeType: image.mimeType, imageBase64: image.imageBase64, draftVersion: 2 },
       });
       if (!current() || S.fn.loadPendingPurchase()) return;
       if (!Array.isArray(draft.rows) || !draft.rows.length) throw new Error('Chưa đọc được mặt hàng. Hãy chụp lại hoặc nhập tay.');

@@ -37,9 +37,10 @@ async function main() {
         to_regclass('public.channel_product_mappings') AS channel_product_mappings_table,
         to_regclass('public.channel_orders') AS channel_orders_table,
         to_regclass('public.channel_order_lines') AS channel_order_lines_table,
-        to_regclass('public.channel_order_events') AS channel_order_events_table
+        to_regclass('public.channel_order_events') AS channel_order_events_table,
+        to_regclass('public.sik_pending_actions') AS sik_pending_actions_table
     `);
-    if (!tables.rows[0].migration_table || !tables.rows[0].security_table || !tables.rows[0].customer_tag_table || !tables.rows[0].customer_saved_segments_table || !tables.rows[0].promotions_table || !tables.rows[0].promotion_redemptions_table || !tables.rows[0].product_sale_price_history_table || !tables.rows[0].sales_channel_profiles_table || !tables.rows[0].channel_product_mappings_table || !tables.rows[0].channel_orders_table || !tables.rows[0].channel_order_lines_table || !tables.rows[0].channel_order_events_table) {
+    if (!tables.rows[0].migration_table || !tables.rows[0].security_table || !tables.rows[0].customer_tag_table || !tables.rows[0].customer_saved_segments_table || !tables.rows[0].promotions_table || !tables.rows[0].promotion_redemptions_table || !tables.rows[0].product_sale_price_history_table || !tables.rows[0].sales_channel_profiles_table || !tables.rows[0].channel_product_mappings_table || !tables.rows[0].channel_orders_table || !tables.rows[0].channel_order_lines_table || !tables.rows[0].channel_order_events_table || !tables.rows[0].sik_pending_actions_table) {
       throw new Error('Expected migration or account-security table is missing. Apply database migrations first.');
     }
 
@@ -249,13 +250,23 @@ async function main() {
           AND NOT has_function_privilege('slink_app','public.platform_control_plane_save_config_unchecked(text,integer,jsonb,text)','EXECUTE')
           AND has_function_privilege('slink_app','public.platform_control_plane_admin(text,jsonb)','EXECUTE') AS control_functions,
         EXISTS (SELECT 1 FROM pg_policies WHERE schemaname='public' AND tablename='product_batches'
-          AND policyname='batch_member_warehouse_scope' AND permissive='RESTRICTIVE') AS batch_scope
+          AND policyname='batch_member_warehouse_scope' AND permissive='RESTRICTIVE') AS batch_scope,
+        has_table_privilege('slink_app', 'public.sik_pending_actions', 'SELECT') AS sik_select,
+        has_table_privilege('slink_app', 'public.sik_pending_actions', 'INSERT') AS sik_insert,
+        has_table_privilege('slink_app', 'public.sik_pending_actions', 'UPDATE') AS sik_update,
+        has_table_privilege('slink_app', 'public.sik_pending_actions', 'DELETE') AS sik_delete,
+        has_table_privilege('slink_app', 'public.sik_pending_actions', 'TRUNCATE') AS sik_truncate,
+        (SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = 'public.sik_pending_actions'::regclass) AS sik_forced_rls,
+        (SELECT relowner <> 'slink_app'::regrole FROM pg_class WHERE oid = 'public.sik_pending_actions'::regclass) AS sik_not_owned,
+        has_function_privilege('slink_app', 'public.platform_sik_runtime_config()', 'EXECUTE') AS sik_cfg_exec
     `)).rows[0];
     const checks = [
       ['Control Plane tables require restricted functions', control.control_tables],
       ['Control Plane tables are not available to Data API roles', control.data_api_tables && control.data_api_functions],
       ['Control Plane exposes only guarded admin entry points', control.control_functions],
       ['batch policy checks assigned warehouses', control.batch_scope],
+      ['sik_pending_actions allows SELECT/INSERT/UPDATE and blocks DELETE/TRUNCATE for slink_app', control.sik_select && control.sik_insert && control.sik_update && !control.sik_delete && !control.sik_truncate && control.sik_forced_rls && control.sik_not_owned],
+      ['slink_app can execute platform_sik_runtime_config()', control.sik_cfg_exec],
       ['connected as slink_migrator', migration.role_name === 'slink_migrator'],
       ['migration role is not a superuser', !migration.rolsuper],
       ['migration role can bypass forced tenant RLS for backfills', migration.rolbypassrls],

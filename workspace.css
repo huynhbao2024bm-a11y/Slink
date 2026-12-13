@@ -7838,6 +7838,13 @@ body.pos-fullscreen .view {
   background: #FFFFFF;
 }
 .sik-input-bar .input { flex: 1; min-width: 0; }
+@media (min-width: 768px) {
+  body.pos-fullscreen .sik-fab-root {
+    left: 18px;
+    right: auto;
+    bottom: 18px;
+  }
+}
 @media (max-width: 767px) {
   .sik-fab-root {
     right: 12px;
@@ -7845,6 +7852,15 @@ body.pos-fullscreen .view {
   }
   body.pos-fullscreen .sik-fab-root {
     bottom: calc(var(--pos-cart-bar-h, 4.5rem) + 12px + env(safe-area-inset-bottom));
+  }
+  .pwa-update-banner {
+    left: 12px;
+    right: 12px;
+    max-width: none;
+    bottom: calc(var(--mobile-nav-h, 4.25rem) + 64px + env(safe-area-inset-bottom));
+  }
+  body.pos-fullscreen .pwa-update-banner {
+    bottom: calc(var(--pos-cart-bar-h, 4.5rem) + 64px + env(safe-area-inset-bottom));
   }
 }
 

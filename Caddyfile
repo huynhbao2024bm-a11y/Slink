@@ -6,8 +6,9 @@
 
 	reverse_proxy slink:3000 {
 		header_up Host {host}
-		header_up X-Real-IP {http.request.header.CF-Connecting-IP}
-		health_uri /health
+		header_up X-Real-IP {remote_host}
+		header_up X-Slink-Origin-Secret {$SLINK_ORIGIN_SECRET:}
+		health_uri /api/ready
 		health_interval 15s
 		health_timeout 4s
 	}

@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  var S = window.SlinkApp;
+  var S = window.Slink;
   if (!S) return;
 
   var state = {
@@ -12,7 +12,45 @@
     circuitReason: '',
     messages: [],
     pendingActions: [],
+    inFlightActions: new Set(),
   };
+
+  function handleRootClick(event) {
+    var target = event.target && event.target.closest ? event.target.closest('button') : null;
+    if (!target) return;
+    if (target.hasAttribute('data-sik-toggle')) {
+      state.open = !state.open;
+      renderWidget();
+      if (state.open && state.storeId) refreshPending(state.storeId);
+      return;
+    }
+    if (target.hasAttribute('data-sik-prompt')) {
+      sendChatMessage(target.dataset.sikPrompt);
+      return;
+    }
+    if (target.hasAttribute('data-sik-confirm')) {
+      handleActionDecision(target.dataset.sikConfirm, 'confirm', target);
+      return;
+    }
+    if (target.hasAttribute('data-sik-undo')) {
+      handleActionDecision(target.dataset.sikUndo, 'undo', target);
+      return;
+    }
+    if (target.hasAttribute('data-sik-cancel')) {
+      handleActionDecision(target.dataset.sikCancel, 'cancel', target);
+    }
+  }
+
+  function handleRootSubmit(event) {
+    var form = event.target;
+    if (!form || !form.hasAttribute('data-sik-form')) return;
+    event.preventDefault();
+    var input = form.elements.sikInput;
+    var val = input ? input.value : '';
+    if (!String(val || '').trim() || state.loading) return;
+    if (input) input.value = '';
+    sendChatMessage(val);
+  }
 
   function ensureRoot() {
     var root = document.getElementById('sik-fab-root');
@@ -22,6 +60,11 @@
       root.className = 'sik-fab-root';
       root.hidden = true;
       document.body.appendChild(root);
+    }
+    if (!root.dataset.sikBound) {
+      root.dataset.sikBound = '1';
+      root.addEventListener('click', handleRootClick);
+      root.addEventListener('submit', handleRootSubmit);
     }
     return root;
   }
@@ -35,7 +78,8 @@
   function canUseSik() {
     if (!S.dom.appShell || S.dom.appShell.hidden) return false;
     if (!S.state.authSession?.user || !S.state.store?.id) return false;
-    var role = S.state.membership?.role || S.state.store?.role;
+    if (S.state.authSession.user.impersonateStoreId) return false;
+    var role = S.state.store?.role || S.state.membership?.role;
     if (role === 'affiliate') return false;
     return true;
   }
@@ -76,11 +120,15 @@
   }
 
   async function handleActionDecision(actionId, verb, button) {
-    if (!state.storeId || !actionId) return;
+    var reqStoreId = state.storeId;
+    if (!reqStoreId || !actionId || state.inFlightActions.has(actionId)) return;
+    state.inFlightActions.add(actionId);
     if (button) button.disabled = true;
+    renderWidget();
     try {
-      var endpoint = '/api/stores/' + encodeURIComponent(state.storeId) + '/sik/actions/' + encodeURIComponent(actionId) + '/' + verb;
+      var endpoint = '/api/stores/' + encodeURIComponent(reqStoreId) + '/sik/actions/' + encodeURIComponent(actionId) + '/' + verb;
       var result = await S.fn.apiRequest(endpoint, { method: 'POST', body: {} });
+      if (state.storeId !== reqStoreId) return;
       if (verb === 'cancel') {
         state.pendingActions = state.pendingActions.filter(function (a) { return a.id !== actionId; });
         S.fn.toast?.('Đã hủy đề xuất', 'Chưa có thay đổi nào được ghi nhận.', 'info');
@@ -88,30 +136,35 @@
         mergePendingAction(result.action);
         var title = verb === 'confirm' ? 'Đã xác nhận thao tác SIK' : 'Đã hoàn tác thao tác';
         S.fn.toast?.(title, result.action.resultSummary || '', 'success');
-        if (typeof S.fn.loadStore === 'function') S.fn.loadStore().catch(function () {});
+        if (typeof S.fn.emitSyncDomains === 'function') {
+          S.fn.emitSyncDomains(['products', 'stock', 'cashbook', 'dashboard', 'reports'], { source: 'sik-action' });
+        }
       }
-      renderWidget();
     } catch (err) {
-      if (button) button.disabled = false;
-      S.fn.toast?.('Không thực hiện được', err?.message || 'Vui lòng thử lại.', 'error');
+      if (state.storeId === reqStoreId) {
+        S.fn.toast?.('Không thực hiện được', err?.message || 'Vui lòng thử lại.', 'error');
+      }
+    } finally {
+      state.inFlightActions.delete(actionId);
+      if (state.storeId === reqStoreId) renderWidget();
     }
   }
 
   async function sendChatMessage(rawText) {
     var text = String(rawText || '').trim();
-    if (!text || state.loading || !state.storeId) return;
+    var reqStoreId = state.storeId;
+    if (!text || state.loading || !reqStoreId) return;
     state.messages.push({ role: 'user', text: text });
     state.loading = true;
     renderWidget();
     try {
-      var res = await S.fn.apiRequest('/api/stores/' + encodeURIComponent(state.storeId) + '/sik/chat', {
+      var res = await S.fn.apiRequest('/api/stores/' + encodeURIComponent(reqStoreId) + '/sik/chat', {
         method: 'POST',
         body: { message: text },
       });
-      if (res?.circuitOpen) {
-        state.circuitOpen = true;
-        state.circuitReason = '';
-      }
+      if (state.storeId !== reqStoreId) return;
+      state.circuitOpen = Boolean(res?.circuitOpen);
+      if (!state.circuitOpen) state.circuitReason = '';
       if (Array.isArray(res?.pendingActions)) {
         res.pendingActions.forEach(mergePendingAction);
       }
@@ -121,29 +174,33 @@
         meta: res?.preFiltered ? '0đ · phản hồi nhanh' : (res?.modelUsed || ''),
       });
     } catch (err) {
+      if (state.storeId !== reqStoreId) return;
       state.messages.push({
         role: 'assistant',
         text: err?.message || 'Trợ lý SIK đang bận. Các chức năng POS, Kho và Sổ quỹ vẫn hoạt động bình thường.',
         error: true,
       });
     } finally {
-      state.loading = false;
-      renderWidget();
-      var bodyEl = document.querySelector('#sik-fab-root .sik-messages');
-      if (bodyEl) bodyEl.scrollTop = bodyEl.scrollHeight;
+      if (state.storeId === reqStoreId) {
+        state.loading = false;
+        renderWidget();
+        var bodyEl = document.querySelector('#sik-fab-root .sik-messages');
+        if (bodyEl) bodyEl.scrollTop = bodyEl.scrollHeight;
+      }
     }
   }
 
   function renderActionCard(action) {
     var status = action.status;
+    var disabledAttr = state.inFlightActions.has(action.id) ? ' disabled' : '';
     if (status === 'pending') {
       return [
         "<article class='sik-action-card' data-sik-action-id='" + esc(action.id) + "'>",
         "<div class='sik-action-head'><span class='badge badge-warning'>Chờ xác nhận</span><small>" + esc(formatRemaining(action.expires_at)) + '</small></div>',
         "<p class='sik-action-summary'>" + esc(action.summary_text) + '</p>',
         "<div class='sik-action-btns'>",
-        "<button type='button' class='btn btn-primary btn-sm' data-sik-confirm='" + esc(action.id) + "'>Xác nhận</button>",
-        "<button type='button' class='btn btn-secondary btn-sm' data-sik-cancel='" + esc(action.id) + "'>Hủy</button>",
+        "<button type='button' class='btn btn-primary btn-sm' data-sik-confirm='" + esc(action.id) + "'" + disabledAttr + '>Xác nhận</button>',
+        "<button type='button' class='btn btn-secondary btn-sm' data-sik-cancel='" + esc(action.id) + "'" + disabledAttr + '>Hủy</button>',
         '</div></article>',
       ].join('');
     }
@@ -153,7 +210,7 @@
         "<div class='sik-action-head'><span class='badge badge-success'>Đã áp dụng</span><small>" + esc(formatRemaining(action.undo_deadline_at || action.undoDeadlineAt)) + '</small></div>',
         "<p class='sik-action-summary'>" + esc(action.resultSummary || action.result_summary || action.summary_text) + '</p>',
         "<div class='sik-action-btns'>",
-        "<button type='button' class='btn btn-secondary btn-sm' data-sik-undo='" + esc(action.id) + "'>Hoàn tác (1 chạm)</button>",
+        "<button type='button' class='btn btn-secondary btn-sm' data-sik-undo='" + esc(action.id) + "'" + disabledAttr + '>Hoàn tác (1 chạm)</button>',
         '</div></article>',
       ].join('');
     }
@@ -163,6 +220,25 @@
       "<p class='sik-action-summary'>" + esc(action.resultSummary || action.result_summary || action.summary_text) + '</p>',
       '</article>',
     ].join('');
+  }
+
+  function buildDrawerContent() {
+    var msgsHtml = state.messages.length
+      ? state.messages.map(function (m) {
+        return "<div class='sik-msg " + (m.role === 'user' ? 'is-user' : 'is-bot') + (m.error ? ' is-error' : '') + "'><p>" + esc(m.text).replace(/\n/g, '<br>') + '</p>' + (m.meta ? "<small class='sik-msg-meta'>" + esc(m.meta) + '</small>' : '') + '</div>';
+      }).join('')
+      : "<div class='sik-empty'><p>Hỏi SIK doanh thu hôm nay, hàng sắp hết hoặc ra lệnh nhập kho / ghi chi an toàn 2 pha.</p><div class='sik-chips'><button type='button' class='sik-chip' data-sik-prompt='Hàng sắp hết'>Hàng sắp hết</button><button type='button' class='sik-chip' data-sik-prompt='Doanh thu hôm nay'>Doanh thu hôm nay</button></div></div>";
+
+    var cardsHtml = state.pendingActions.slice(0, 5).map(renderActionCard).join('');
+    var circuitBanner = state.circuitOpen
+      ? "<div class='sik-circuit-banner'>Trợ lý SIK đang tạm bảo trì. 6 phân hệ POS, Kho &amp; Sổ quỹ vẫn hoạt động bình thường 100%.</div>"
+      : '';
+
+    return {
+      circuitBanner: circuitBanner,
+      messagesInner: msgsHtml + (state.loading ? "<div class='sik-msg is-bot'><em>Đang kiểm tra dữ liệu cửa hàng…</em></div>" : ''),
+      pendingWrap: cardsHtml ? "<div class='sik-pending-list'>" + cardsHtml + '</div>' : '',
+    };
   }
 
   function renderWidget() {
@@ -182,20 +258,26 @@
         activePendingCount ? "<span class='sik-fab-count'>" + activePendingCount + '</span>' : '',
         '</button>',
       ].join('');
-      bindEvents(root);
       return;
     }
 
-    var msgsHtml = state.messages.length
-      ? state.messages.map(function (m) {
-        return "<div class='sik-msg " + (m.role === 'user' ? 'is-user' : 'is-bot') + (m.error ? ' is-error' : '') + "'><p>" + esc(m.text).replace(/\n/g, '<br>') + '</p>' + (m.meta ? "<small class='sik-msg-meta'>" + esc(m.meta) + '</small>' : '') + '</div>';
-      }).join('')
-      : "<div class='sik-empty'><p>Hỏi SIK doanh thu hôm nay, hàng sắp hết hoặc ra lệnh nhập kho / ghi chi an toàn 2 pha.</p><div class='sik-chips'><button type='button' class='sik-chip' data-sik-prompt='Hàng sắp hết'>Hàng sắp hết</button><button type='button' class='sik-chip' data-sik-prompt='Doanh thu hôm nay'>Doanh thu hôm nay</button></div></div>";
-
-    var cardsHtml = state.pendingActions.slice(0, 5).map(renderActionCard).join('');
-    var circuitBanner = state.circuitOpen
-      ? "<div class='sik-circuit-banner'>Trợ lý SIK đang tạm bảo trì. 6 phân hệ POS, Kho &amp; Sổ quỹ vẫn hoạt động bình thường 100%.</div>"
-      : '';
+    var content = buildDrawerContent();
+    var existingDrawer = root.querySelector('.sik-drawer');
+    if (existingDrawer) {
+      var circuitSlot = existingDrawer.querySelector('.sik-circuit-slot');
+      var messagesEl = existingDrawer.querySelector('.sik-messages');
+      var pendingSlot = existingDrawer.querySelector('.sik-pending-slot');
+      var form = existingDrawer.querySelector('[data-sik-form]');
+      if (circuitSlot && messagesEl && pendingSlot && form) {
+        circuitSlot.innerHTML = content.circuitBanner;
+        messagesEl.innerHTML = content.messagesInner;
+        pendingSlot.innerHTML = content.pendingWrap;
+        if (form.elements.sikInput) form.elements.sikInput.disabled = state.loading;
+        var submitBtn = form.querySelector('button[type="submit"]');
+        if (submitBtn) submitBtn.disabled = state.loading;
+        return;
+      }
+    }
 
     root.innerHTML = [
       "<section class='sik-drawer' aria-label='Trợ lý điều hành SIK'>",
@@ -203,56 +285,26 @@
       "<div><strong>Trợ lý SIK</strong><small>Xác nhận 2 pha · Hoàn tác 10 phút</small></div>",
       "<button type='button' class='btn btn-ghost btn-sm' data-sik-toggle aria-label='Đóng trợ lý SIK'>✕</button>",
       '</header>',
-      circuitBanner,
-      "<div class='sik-messages'>" + msgsHtml + (state.loading ? "<div class='sik-msg is-bot'><em>Đang kiểm tra dữ liệu cửa hàng…</em></div>" : '') + '</div>',
-      cardsHtml ? "<div class='sik-pending-list'>" + cardsHtml + '</div>' : '',
+      "<div class='sik-circuit-slot'>" + content.circuitBanner + '</div>',
+      "<div class='sik-messages'>" + content.messagesInner + '</div>',
+      "<div class='sik-pending-slot'>" + content.pendingWrap + '</div>',
       "<form class='sik-input-bar' data-sik-form>",
       "<input type='text' class='input' name='sikInput' maxlength='600' placeholder='VD: nhập 5 thùng sữa ông thọ...' autocomplete='off'" + (state.loading ? ' disabled' : '') + ' />',
       "<button type='submit' class='btn btn-primary btn-sm'" + (state.loading ? ' disabled' : '') + '>Gửi</button>',
       '</form></section>',
     ].join('');
-    bindEvents(root);
-  }
-
-  function bindEvents(root) {
-    root.querySelectorAll('[data-sik-toggle]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        state.open = !state.open;
-        renderWidget();
-        if (state.open && state.storeId) refreshPending(state.storeId);
-      });
-    });
-    root.querySelectorAll('[data-sik-prompt]').forEach(function (btn) {
-      btn.addEventListener('click', function () { sendChatMessage(btn.dataset.sikPrompt); });
-    });
-    root.querySelectorAll('[data-sik-confirm]').forEach(function (btn) {
-      btn.addEventListener('click', function () { handleActionDecision(btn.dataset.sikConfirm, 'confirm', btn); });
-    });
-    root.querySelectorAll('[data-sik-undo]').forEach(function (btn) {
-      btn.addEventListener('click', function () { handleActionDecision(btn.dataset.sikUndo, 'undo', btn); });
-    });
-    root.querySelectorAll('[data-sik-cancel]').forEach(function (btn) {
-      btn.addEventListener('click', function () { handleActionDecision(btn.dataset.sikCancel, 'cancel', btn); });
-    });
-    var form = root.querySelector('[data-sik-form]');
-    if (form) {
-      form.addEventListener('submit', function (event) {
-        event.preventDefault();
-        var input = form.elements.sikInput;
-        var val = input?.value || '';
-        if (input) input.value = '';
-        sendChatMessage(val);
-      });
-    }
   }
 
   S.fn.syncSikWidget = function syncSikWidget() {
     var nextStoreId = S.state.store?.id || '';
     if (nextStoreId !== state.storeId) {
       state.storeId = nextStoreId;
+      state.loading = false;
       state.messages = [];
       state.pendingActions = [];
+      state.inFlightActions.clear();
       state.circuitOpen = false;
+      state.circuitReason = '';
       state.open = false;
       if (nextStoreId && canUseSik()) {
         refreshStatus(nextStoreId);

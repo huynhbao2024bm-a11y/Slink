@@ -730,6 +730,23 @@
           inputPerMillionVnd: rawIn === '' ? null : Number(rawIn),
           outputPerMillionVnd: rawOut === '' ? null : Number(rawOut),
         };
+      } else if (key === 'ai-sik') {
+        const rawTemp = String(fd.get('temperature') || '').trim();
+        value = {
+          enabled: Boolean(form.querySelector('[name="enabled"]')?.checked),
+          circuitBreakerManualOpen: Boolean(form.querySelector('[name="circuitBreakerManualOpen"]')?.checked),
+          provider: String(fd.get('provider') || 'gemini').trim(),
+          model: String(fd.get('model') || 'gemini-3-flash-preview').trim(),
+          fallbackModel: String(fd.get('fallbackModel') || '').trim(),
+          openaiBaseUrl: String(fd.get('openaiBaseUrl') || '').trim(),
+          openaiModel: String(fd.get('openaiModel') || '').trim(),
+          maxTokens: Number(fd.get('maxTokens') || 1536),
+          temperature: rawTemp === '' ? 0.2 : Number(rawTemp),
+          circuitBreakerDailyLimit: Number(fd.get('circuitBreakerDailyLimit') || 1500),
+          circuitBreakerSpikeFactor: Number(fd.get('circuitBreakerSpikeFactor') || 3),
+          circuitBreakerMinBaseline: Number(fd.get('circuitBreakerMinBaseline') || 20),
+          prompt: String(fd.get('prompt') || '').trim(),
+        };
       } else if (key === 'maintenance') {
         value = {
           enabled: Boolean(form.querySelector('[name="enabled"]')?.checked),

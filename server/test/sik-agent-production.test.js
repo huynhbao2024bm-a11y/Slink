@@ -7,9 +7,10 @@ const { test } = require('node:test');
 const { randomUUID } = require('node:crypto');
 const { buildServer } = require('../index');
 const { createPGlitePool } = require('../pglite-test-pool');
-const { createAnomalyTracker } = require('../security-alerts');
-const { createAiCircuitBreaker, resolveSikConfig } = require('../ai-adapter');
-const { MAX_TOOL_ROUNDS, SIK_TOOL_DEFINITIONS } = require('../sik-agent');
+const { createAnomalyTracker, sanitizeAlertMessage } = require('../security-alerts');
+const { createAiCircuitBreaker, invokeSikModelTurn, resolveSikConfig } = require('../ai-adapter');
+const { validateConfig } = require('../platform-config');
+const { MAX_TOOL_ROUNDS, MAX_TOOL_CALLS_PER_ROUND, SIK_TOOL_DEFINITIONS } = require('../sik-agent');
 
 const migrationsDirectory = path.join(__dirname, '..', 'migrations');
 const origin = 'http://slink.test';
@@ -25,6 +26,7 @@ async function setupApp(t, { aiClient = null, telegramAlerts = [], envOverrides 
     CREATE ROLE slink_app NOLOGIN;
     GRANT USAGE ON SCHEMA public TO slink_app;
     GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO slink_app;
+    REVOKE DELETE, TRUNCATE ON public.sik_pending_actions FROM slink_app;
     GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO slink_app;
     GRANT EXECUTE ON FUNCTION public.platform_sik_runtime_config() TO slink_app;
   `);
@@ -285,27 +287,49 @@ test('SIK 2-phase Confirm (idempotent double-click safe) + 1-tap Undo across sto
     async () => assert.equal(Number((await getProductQtyAndPrice()).on_hand), 10)
   );
 
-  // 2. record_expense (150000 VND -> double confirm still 1 out; undo -> counter in)
+  // Open cash register shift with sufficient float for cash expense confirm + undo
+  const openShift = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/cash-register/open`,
+    headers: authHeaders(owner.cookies, { 'idempotency-key': `shift-${randomUUID()}` }),
+    payload: { openingFloatVnd: 500000 },
+  });
+  assert.equal(openShift.statusCode, 201, openShift.body);
+
+  // 2. record_expense (150000 VND -> double confirm still 1 out with cash_session_id; undo -> counter in)
   await runProposalConfirmUndo(
     { id: 'c2', name: 'propose_record_expense', args: { amountVnd: 150000, category: 'Điện, nước & Internet', method: 'cash', note: 'Tiền điện T12' } },
     async () => {
-      const mvs = await app.testDb.query(`SELECT direction, amount_vnd::text FROM cash_movements WHERE store_id = $1 AND source_type = 'sik_expense'`, [storeId]);
+      const mvs = await app.testDb.query(`SELECT direction, amount_vnd::text, cash_session_id FROM cash_movements WHERE store_id = $1 AND source_type = 'sik_expense'`, [storeId]);
       assert.equal(mvs.rows.length, 1);
       assert.equal(mvs.rows[0].amount_vnd, '150000');
+      assert.ok(mvs.rows[0].cash_session_id, 'cash expense must attach active cash_session_id');
     },
     async () => {
-      const rev = await app.testDb.query(`SELECT direction, amount_vnd::text FROM cash_movements WHERE store_id = $1 AND source_type = 'sik_undo'`, [storeId]);
+      const rev = await app.testDb.query(`SELECT direction, amount_vnd::text, movement_kind, cash_session_id FROM cash_movements WHERE store_id = $1 AND source_type = 'sik_undo'`, [storeId]);
       assert.equal(rev.rows.length, 1);
       assert.equal(rev.rows[0].direction, 'in');
       assert.equal(rev.rows[0].amount_vnd, '150000');
+      assert.equal(rev.rows[0].movement_kind, 'reversal');
+      assert.ok(rev.rows[0].cash_session_id, 'cash undo must attach active cash_session_id');
     }
   );
 
-  // 3. update_price (50000 -> 62000; undo -> 50000)
+  // 3. update_price (50000 -> 62000; undo -> 50000) + product_sale_price_history recorded
   await runProposalConfirmUndo(
     { id: 'c3', name: 'propose_update_price', args: { productId, newSalePriceVnd: 62000, note: 'Điều chỉnh giá' } },
-    async () => assert.equal((await getProductQtyAndPrice()).sale_price_vnd, '62000'),
-    async () => assert.equal((await getProductQtyAndPrice()).sale_price_vnd, '50000')
+    async () => {
+      assert.equal((await getProductQtyAndPrice()).sale_price_vnd, '62000');
+      const hist = await app.testDb.query(`SELECT previous_price_vnd::text, new_price_vnd::text FROM product_sale_price_history WHERE store_id = $1 AND product_id = $2 ORDER BY id DESC LIMIT 1`, [storeId, productId]);
+      assert.equal(hist.rows[0].previous_price_vnd, '50000');
+      assert.equal(hist.rows[0].new_price_vnd, '62000');
+    },
+    async () => {
+      assert.equal((await getProductQtyAndPrice()).sale_price_vnd, '50000');
+      const hist = await app.testDb.query(`SELECT previous_price_vnd::text, new_price_vnd::text FROM product_sale_price_history WHERE store_id = $1 AND product_id = $2 ORDER BY id DESC LIMIT 1`, [storeId, productId]);
+      assert.equal(hist.rows[0].previous_price_vnd, '62000');
+      assert.equal(hist.rows[0].new_price_vnd, '50000');
+    }
   );
 
   // 4. transfer_stock (4 from main -> Kho Phụ; undo -> returns 4 to main)
@@ -354,6 +378,7 @@ test('Hot-swap AI adapter via platform_config, Circuit Breaker keeps POS 100% on
     CREATE ROLE slink_app NOLOGIN;
     GRANT USAGE ON SCHEMA public TO slink_app;
     GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO slink_app;
+    REVOKE DELETE, TRUNCATE ON public.sik_pending_actions FROM slink_app;
     GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO slink_app;
     GRANT EXECUTE ON FUNCTION public.platform_sik_runtime_config() TO slink_app;
   `);
@@ -464,4 +489,447 @@ test('Hot-swap AI adapter via platform_config, Circuit Breaker keeps POS 100% on
   assert.equal(telegramAlerts.length, 2);
   assert.match(telegramAlerts[0].text, /store_id: /);
   assert.match(telegramAlerts[0].text, /route: \/api\/orders/);
+});
+
+test('SSRF defense, header-based Gemini key, redirect:error, non-transient retry guard, and non-sticky circuit breaker', async () => {
+  for (const badUrl of ['/internal/v1', 'http://127.0.0.1:8080/v1', 'https://169.254.169.254/latest', 'https://localhost/v1', 'https://192.168.1.10/v1']) {
+    assert.throws(
+      () => validateConfig('ai-sik', 0, { provider: 'openai_compatible', openaiBaseUrl: badUrl }),
+      (err) => err.statusCode === 400 && err.code === 'invalid_config'
+    );
+  }
+  assert.throws(
+    () => validateConfig('tax-rules', 0, { rules: [], eInvoiceHub: [{ provider: 'misa', label: 'MISA', endpoint: '/internal-hook', enabled: true }] }),
+    (err) => err.statusCode === 400
+  );
+
+  // Env SIK_OPENAI_BASE_URL SSRF rejection at runtime
+  await assert.rejects(
+    () => invokeSikModelTurn({
+      aiConfig: { provider: 'openai_compatible', openaiBaseUrl: '', openaiModel: 'gpt-4o-mini', model: 'gemini-3-flash-preview' },
+      env: { SIK_OPENAI_BASE_URL: 'http://127.0.0.1:1234/v1', SIK_OPENAI_API_KEY: 'sk-test' },
+      fetchImpl: async () => { throw new Error('should not fetch'); },
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+    }),
+    (err) => err.code === 'invalid_ai_endpoint'
+  );
+
+  // Gemini uses x-goog-api-key header + redirect:error and does NOT retry fallbackModel on 401
+  const seenCalls = [];
+  await assert.rejects(
+    () => invokeSikModelTurn({
+      aiConfig: { provider: 'gemini', model: 'gemini-3-flash-preview', fallbackModel: 'gemini-2.5-flash' },
+      env: { GEMINI_API_KEY: 'gem-secret-key' },
+      fetchImpl: async (url, init) => {
+        seenCalls.push({ url, init });
+        return new Response('Unauthorized', { status: 401 });
+      },
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+    }),
+    (err) => err.code === 'ai_bad_response'
+  );
+  assert.equal(seenCalls.length, 1);
+  assert.ok(!seenCalls[0].url.includes('gem-secret-key'), 'Gemini API key must not appear in URL query');
+  assert.equal(seenCalls[0].init.headers['x-goog-api-key'], 'gem-secret-key');
+  assert.equal(seenCalls[0].init.redirect, 'error');
+
+  // OpenAI-compatible 500 falls back to Gemini cleanly
+  const fallbackUrls = [];
+  const fbRes = await invokeSikModelTurn({
+    aiConfig: { provider: 'openai_compatible', openaiBaseUrl: 'https://api.example-llm.test/v1', openaiModel: 'gpt-4o-mini', model: 'gemini-2.5-flash' },
+    env: { SIK_OPENAI_API_KEY: 'sk-1', GEMINI_API_KEY: 'gem-1' },
+    fetchImpl: async (url) => {
+      fallbackUrls.push(url);
+      if (url.includes('api.example-llm.test')) return new Response('Server error', { status: 500 });
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Fallback Gemini OK' }] } }] }), { status: 200 });
+    },
+    systemPrompt: 'sys',
+    messages: [{ role: 'user', content: 'hi' }],
+  });
+  assert.equal(fallbackUrls.length, 2);
+  assert.equal(fbRes.providerUsed, 'gemini');
+  assert.equal(fbRes.text, 'Fallback Gemini OK');
+
+  // Circuit breaker recovers immediately when config recovers and does NOT fire onTrip on manual toggle
+  const trips = [];
+  const br = createAiCircuitBreaker({ onTrip: (s) => trips.push(s) });
+  br.checkAndTrip({ enabled: true, circuitBreakerManualOpen: true });
+  assert.equal(trips.length, 0);
+  assert.equal(br.status({ enabled: true, circuitBreakerManualOpen: false, circuitBreakerDailyLimit: 1500 }).open, false);
+
+  br.seedDayCount(br.status().today, 10);
+  assert.equal(br.checkAndTrip({ enabled: true, circuitBreakerDailyLimit: 10 }).open, true);
+  assert.equal(trips.length, 1);
+  assert.equal(br.status({ enabled: true, circuitBreakerDailyLimit: 50 }).open, false);
+
+  // Alert sanitization + store-scoped dedup
+  const safe = sanitizeAlertMessage('Failed postgresql://user:pass@10.0.0.5:5432/db at https://internal.local/?token=abc123');
+  assert.ok(!safe.includes('pass') && !safe.includes('abc123'));
+  const alertPayloads = [];
+  const tracker = createAnomalyTracker({
+    env: { TELEGRAM_BOT_TOKEN: 't', TELEGRAM_CHAT_ID: '1', SLINK_CRITICAL_ALERT_COOLDOWN_MS: '60000' },
+    fetchImpl: async (_u, init) => { alertPayloads.push(JSON.parse(init.body)); return new Response('{}', { status: 200 }); },
+  });
+  assert.equal(tracker.recordCriticalError({ category: 'http_500', storeId: 'store-a', route: '/api/x', code: 'e1', message: 'm1' }), true);
+  assert.equal(tracker.recordCriticalError({ category: 'http_500', storeId: 'store-b', route: '/api/x', code: 'e1', message: 'm2' }), true);
+  assert.equal(tracker.recordCriticalError({ category: 'http_500', storeId: 'store-a', route: '/api/x', code: 'e1', message: 'm3' }), false);
+});
+
+test('SIK security hardening: quota/kill-switch, cross-warehouse scope, 0-stock, cash session, expired commit, affiliate & DB grants', async (t) => {
+  let scriptedToolCalls = [];
+  const aiClient = {
+    async generateChatTurn({ messages }) {
+      const last = messages[messages.length - 1];
+      if (last.role === 'user' && scriptedToolCalls.length) {
+        const calls = scriptedToolCalls;
+        scriptedToolCalls = [];
+        return { text: '', toolCalls: calls, usage: { promptTokenCount: 25, candidatesTokenCount: 15 }, modelUsed: 'mock-gemini', providerUsed: 'gemini' };
+      }
+      return { text: 'Hoàn tất.', toolCalls: [], usage: { promptTokenCount: 10, candidatesTokenCount: 5 }, modelUsed: 'mock-gemini', providerUsed: 'gemini' };
+    },
+  };
+  const app = await setupApp(t, { aiClient });
+  const owner = await registerOwner(app, { email: 'hardening@sik.test', displayName: 'Owner Hard', storeName: 'Hardening Store' });
+  const storeId = owner.store.id;
+
+  // Verify slink_app cannot DELETE from sik_pending_actions
+  await assert.rejects(
+    async () => {
+      const c = await app.testDb.connect ? null : null;
+      await app.testDb.transaction(async (tx) => {
+        await tx.query('SET ROLE slink_app');
+        await tx.query('DELETE FROM public.sik_pending_actions');
+      });
+    },
+    /permission denied/i
+  );
+
+  // Create second warehouse (Warehouse B) & tracked product with 0 stock
+  const whList = await app.inject({ method: 'GET', url: `/api/stores/${storeId}/warehouses`, headers: authHeaders(owner.cookies) });
+  const whA = whList.json().warehouses[0].id;
+  const whBRes = await app.inject({
+    method: 'POST',
+    url: `/api/stores/${storeId}/warehouses`,
+    headers: authHeaders(owner.cookies, { 'idempotency-key': `whb-${randomUUID()}` }),
+    payload: { name: 'Kho B', code: 'KHOB' },
+  });
+  const whB = whBRes.json().warehouse.id;
+  const prod = await createStockedProduct(app, owner.cookies, storeId, {
+    sku: 'ZERO-01', name: 'Sản phẩm Zero', unit: 'cái', salePriceVnd: '30000', costVnd: '20000', count: '0',
+  });
+
+  // 1. 0-stock transfer_stock confirm returns 409 insufficient_stock (never 400 validation_error)
+  scriptedToolCalls = [{ id: 't_zero', name: 'propose_transfer_stock', args: { productId: prod.id, quantity: 2, destinationWarehouseName: 'Kho B' } }];
+  const chatZero = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/sik/chat`, headers: authHeaders(owner.cookies), payload: { message: 'chuyển 2 cái sang Kho B' },
+  });
+  assert.equal(chatZero.statusCode, 200);
+  const zeroAction = chatZero.json().pendingActions[0];
+  const zeroConfirm = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/sik/actions/${zeroAction.id}/confirm`, headers: authHeaders(owner.cookies), payload: {},
+  });
+  assert.equal(zeroConfirm.statusCode, 409);
+  assert.equal(zeroConfirm.json().error.code, 'insufficient_stock');
+
+  // 2. Expired action updates status='expired' persistently in DB before returning 409
+  await app.testDb.query(`UPDATE sik_pending_actions SET expires_at = now() - interval '1 minute' WHERE id = $1`, [zeroAction.id]);
+  const expConfirm = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/sik/actions/${zeroAction.id}/confirm`, headers: authHeaders(owner.cookies), payload: {},
+  });
+  assert.equal(expConfirm.statusCode, 409);
+  assert.equal(expConfirm.json().error.code, 'action_expired');
+  const expRow = await app.testDb.query(`SELECT status FROM sik_pending_actions WHERE id = $1`, [zeroAction.id]);
+  assert.equal(expRow.rows[0].status, 'expired');
+
+  // 3. Cross-warehouse scope enforcement on confirm & cancel permission check
+  const staffUser = await registerOwner(app, { email: 'stockkeeper-a@sik.test', displayName: 'Thủ kho A', storeName: 'Temp' });
+  await app.testDb.query(
+    `INSERT INTO memberships (store_id, user_id, role, status, warehouse_scope_mode)
+     VALUES ($1, $2, 'stockkeeper', 'active', 'selected')`,
+    [storeId, staffUser.user.id]
+  );
+  await app.testDb.query(
+    `INSERT INTO membership_warehouse_scopes (store_id, user_id, warehouse_id) VALUES ($1, $2, $3)`,
+    [storeId, staffUser.user.id, whA]
+  );
+
+  scriptedToolCalls = [{ id: 't_whb', name: 'propose_receive_stock', args: { productId: prod.id, quantity: 3, warehouseId: whB } }];
+  const chatWhB = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/sik/chat`, headers: authHeaders(owner.cookies), payload: { message: 'nhập 3 vào Kho B' },
+  });
+  const whBAction = chatWhB.json().pendingActions[0];
+  const forbiddenConfirm = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/sik/actions/${whBAction.id}/confirm`, headers: authHeaders(staffUser.cookies), payload: {},
+  });
+  assert.equal(forbiddenConfirm.statusCode, 404);
+  assert.equal(forbiddenConfirm.json().error.code, 'warehouse_not_found');
+
+  // Non-proposer without manager role cannot cancel owner's proposal
+  const forbiddenCancel = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/sik/actions/${whBAction.id}/cancel`, headers: authHeaders(staffUser.cookies), payload: {},
+  });
+  assert.equal(forbiddenCancel.statusCode, 403);
+
+  // 4. record_expense cash requires open cash session
+  scriptedToolCalls = [{ id: 't_cash', name: 'propose_record_expense', args: { amountVnd: 50000, method: 'cash', category: 'Góp vốn / Rút vốn', note: 'Rút tiền mặt' } }];
+  const chatCash = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/sik/chat`, headers: authHeaders(owner.cookies), payload: { message: 'rút 50000 tiền mặt' },
+  });
+  const cashAction = chatCash.json().pendingActions[0];
+  const noShift = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/sik/actions/${cashAction.id}/confirm`, headers: authHeaders(owner.cookies), payload: {},
+  });
+  assert.equal(noShift.statusCode, 409);
+  assert.equal(noShift.json().error.code, 'cash_session_required');
+
+  // 5. toolCalls per round capped at MAX_TOOL_CALLS_PER_ROUND (5)
+  scriptedToolCalls = Array.from({ length: 8 }, (_, idx) => ({
+    id: `cap_${idx}`, name: 'propose_update_price', args: { productId: prod.id, newSalePriceVnd: 31000 + idx * 100 },
+  }));
+  const capped = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/sik/chat`, headers: authHeaders(owner.cookies), payload: { message: 'đổi giá nhiều lần' },
+  });
+  assert.equal(capped.statusCode, 200);
+  assert.equal(capped.json().pendingActions.length, MAX_TOOL_CALLS_PER_ROUND);
+
+  // 6. Quota & Global Kill-Switch enforcement for 'ai-sik'
+  await app.testDb.query(
+    `INSERT INTO platform_config (key, value) VALUES ('pricing', $1::jsonb)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, revision = platform_config.revision + 1`,
+    [JSON.stringify({
+      plans: [{ code: 'pro_monthly', tier: 'pro', billingCycle: 'monthly', months: 1, name: 'Pro', priceVnd: 99000 }],
+      trialDays: 0, enforceAiQuota: true, enforceGlobalAiKillSwitch: true,
+      trialAi: 0, proAi: 100, freeAi: 0, globalAiDailyLimit: 100,
+    })]
+  );
+  await app.testDb.query(`UPDATE platform_store_access SET trial_until = now() - interval '1 day', pro_until = NULL WHERE store_id = $1`, [storeId]);
+  const quotaBlocked = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/sik/chat`, headers: authHeaders(owner.cookies), payload: { message: 'tìm sản phẩm zero' },
+  });
+  assert.equal(quotaBlocked.statusCode, 200);
+  assert.equal(quotaBlocked.json().modelUsed, 'quota-guard-0d');
+
+  // 7. Affiliate / unauthorized cashier blocked on /sik/* routes
+  const affReg = await app.inject({
+    method: 'POST', url: '/api/auth/register', headers: { origin },
+    payload: { email: 'aff@sik.test', displayName: 'CTV', workspaceMode: 'affiliate', password: 'correct horse battery staple 47' },
+  });
+  assert.equal(affReg.statusCode, 201, affReg.body);
+  const affToken = new URLSearchParams(new URL(affReg.json().developmentVerificationUrl).hash.slice(1)).get('token');
+  await app.inject({ method: 'POST', url: '/api/auth/verify-email', headers: { origin }, payload: { token: affToken } });
+  const affLogin = await app.inject({
+    method: 'POST', url: '/api/auth/login', headers: { origin },
+    payload: { email: 'aff@sik.test', password: 'correct horse battery staple 47' },
+  });
+  const affCookies = cookiesFrom(affLogin);
+  assert.ok([403, 404].includes((await app.inject({ method: 'GET', url: `/api/stores/${storeId}/sik/status`, headers: authHeaders(affCookies) })).statusCode));
+  assert.ok([403, 404].includes((await app.inject({ method: 'GET', url: `/api/stores/${storeId}/sik/pending`, headers: authHeaders(affCookies) })).statusCode));
+  assert.ok([403, 404].includes((await app.inject({ method: 'POST', url: `/api/stores/${storeId}/sik/actions/${whBAction.id}/confirm`, headers: authHeaders(affCookies), payload: {} })).statusCode));
+
+  // Cashier without edit_products/record_cashbook gets 403 on confirm/cancel
+  const cashierUser = await registerOwner(app, { email: 'cashier@sik.test', displayName: 'Thu ngân', storeName: 'Cashier Temp' });
+  await app.testDb.query(`INSERT INTO memberships (store_id, user_id, role, status) VALUES ($1, $2, 'cashier', 'active')`, [storeId, cashierUser.user.id]);
+  assert.equal((await app.inject({ method: 'POST', url: `/api/stores/${storeId}/sik/actions/${whBAction.id}/confirm`, headers: authHeaders(cashierUser.cookies), payload: {} })).statusCode, 403);
+  assert.equal((await app.inject({ method: 'POST', url: `/api/stores/${storeId}/sik/actions/${whBAction.id}/cancel`, headers: authHeaders(cashierUser.cookies), payload: {} })).statusCode, 403);
+
+  // 8. /goi-slink renders <h1>
+  const pricingPage = await app.inject({ method: 'GET', url: '/goi-slink' });
+  assert.equal(pricingPage.statusCode, 200);
+  assert.equal((pricingPage.body.match(/<h1[\s>]/gi) || []).length, 1);
+
+  // 9. Core Ops hardening: unlinked return idempotency + over-refund block + store_credit ledger + holds cancel deposit reversal + card cashbook + rename-sku + merge serial block
+  await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/cash-register/open`,
+    headers: authHeaders(owner.cookies, { 'idempotency-key': `opn-${randomUUID()}` }),
+    payload: { openingFloatVnd: 500000 },
+  });
+  const custRes = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/customers`,
+    headers: authHeaders(owner.cookies, { 'idempotency-key': `cust-${randomUUID()}` }),
+    payload: { name: 'Khách Trả Hàng', phone: '0901234567' },
+  });
+  const custId = custRes.json().customer.id;
+
+  // Over-refund > salePrice * qty blocked 409
+  const overRefund = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/ops/returns/unlinked`,
+    headers: authHeaders(owner.cookies, { 'idempotency-key': `ret-over-${randomUUID()}` }),
+    payload: { warehouseId: whA, productId: prod.id, quantity: 1, refundVnd: '999999999', method: 'bank_transfer', conditionGrade: 'good', reason: 'Hoàn lố' },
+  });
+  assert.equal(overRefund.statusCode, 409);
+  assert.equal(overRefund.json().error.code, 'over_refund_not_allowed');
+
+  // store_credit credits customer_ledger_entries & replays idempotently
+  const retKey = `ret-sc-${randomUUID()}`;
+  const sc1 = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/ops/returns/unlinked`,
+    headers: authHeaders(owner.cookies, { 'idempotency-key': retKey }),
+    payload: { warehouseId: whA, productId: prod.id, quantity: 1, refundVnd: '20000', method: 'store_credit', customerId: custId, conditionGrade: 'good', reason: 'Đổi ví' },
+  });
+  assert.equal(sc1.statusCode, 201, sc1.body);
+  const sc2 = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/ops/returns/unlinked`,
+    headers: authHeaders(owner.cookies, { 'idempotency-key': retKey }),
+    payload: { warehouseId: whA, productId: prod.id, quantity: 1, refundVnd: '20000', method: 'store_credit', customerId: custId, conditionGrade: 'good', reason: 'Đổi ví' },
+  });
+  assert.equal(sc2.statusCode, 201);
+  assert.equal(sc2.headers['idempotent-replayed'], 'true');
+  const ledgerRows = await app.testDb.query(`SELECT credit_vnd::text FROM customer_ledger_entries WHERE store_id = $1 AND customer_id = $2 AND source_type = 'retail_unlinked_return'`, [storeId, custId]);
+  assert.equal(ledgerRows.rows.length, 1);
+  assert.equal(ledgerRows.rows[0].credit_vnd, '20000');
+
+  // Hold + cancel reverses deposit
+  const holdRes = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/ops/holds`,
+    headers: authHeaders(owner.cookies, { 'idempotency-key': `hold-${randomUUID()}` }),
+    payload: { warehouseId: whA, productId: prod.id, quantity: 1, holdKind: 'hold', depositVnd: '50000', depositMethod: 'cash', notes: 'Giữ test' },
+  });
+  assert.equal(holdRes.statusCode, 201, holdRes.body);
+  const cancelHold = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/ops/holds/${holdRes.json().hold.id}/status`,
+    headers: authHeaders(owner.cookies, { 'idempotency-key': `hold-cancel-${randomUUID()}` }),
+    payload: { status: 'cancelled' },
+  });
+  assert.equal(cancelHold.statusCode, 200, cancelHold.body);
+  const revHoldMov = await app.testDb.query(`SELECT direction, amount_vnd::text, movement_kind FROM cash_movements WHERE store_id = $1 AND source_type = 'retail_hold_cancel'`, [storeId]);
+  assert.equal(revHoldMov.rows.length, 1);
+  assert.equal(revHoldMov.rows[0].direction, 'out');
+  assert.equal(revHoldMov.rows[0].amount_vnd, '50000');
+
+  // rename-sku updates sku_normalized
+  const renamed = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/ops/products/${prod.id}/rename-sku`,
+    headers: authHeaders(owner.cookies), payload: { sku: 'ZERO-RENAMED' },
+  });
+  assert.equal(renamed.statusCode, 200);
+  const normRow = await app.testDb.query(`SELECT sku_normalized FROM products WHERE id = $1`, [prod.id]);
+  assert.equal(normRow.rows[0].sku_normalized, 'zero-renamed');
+
+  // products/merge blocks serial_tracked & batch_tracked
+  const serialProd = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/products`,
+    headers: authHeaders(owner.cookies, { 'idempotency-key': `ser-${randomUUID()}` }),
+    payload: { sku: 'SER-01', name: 'Hàng Serial', unit: 'cái', salePriceVnd: 100000, costVnd: 50000, inventoryTracked: true, serialTracked: true },
+  });
+  assert.equal(serialProd.statusCode, 200, serialProd.body);
+  const mergeBlocked = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/ops/products/merge`,
+    headers: authHeaders(owner.cookies),
+    payload: { sourceProductId: serialProd.json().product.id, targetProductId: prod.id },
+  });
+  assert.equal(mergeBlocked.statusCode, 409);
+  assert.equal(mergeBlocked.json().error.code, 'merge_unsupported_tracking');
+
+  // card-terminal records cash_movements IN & is idempotent (customerId required for allowPartialPayment)
+  const cardSale = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/sales`,
+    headers: authHeaders(owner.cookies, { 'idempotency-key': `cs-${randomUUID()}` }),
+    payload: { customerId: custId, items: [{ productId: prod.id, quantity: 1 }], tenders: [{ method: 'bank_transfer', amountReceivedVnd: 0 }], allowPartialPayment: true },
+  });
+  assert.equal(cardSale.statusCode, 201, cardSale.body);
+  const dueVnd = cardSale.json().order.dueVnd;
+  assert.ok(Number(dueVnd) > 0, `expected positive dueVnd, got ${dueVnd}`);
+  const cardKey = `card-${randomUUID()}`;
+  const c1 = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/ops/payments/card-terminal`,
+    headers: authHeaders(owner.cookies, { 'idempotency-key': cardKey }),
+    payload: { orderId: cardSale.json().order.id, amountVnd: dueVnd, authCode: 'A123' },
+  });
+  assert.equal(c1.statusCode, 201, c1.body);
+  const c2 = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/ops/payments/card-terminal`,
+    headers: authHeaders(owner.cookies, { 'idempotency-key': cardKey }),
+    payload: { orderId: cardSale.json().order.id, amountVnd: dueVnd, authCode: 'A123' },
+  });
+  assert.equal(c2.statusCode, 201, c2.body);
+  assert.equal(c2.headers['idempotent-replayed'], 'true');
+  const cardMovs = await app.testDb.query(`SELECT method, amount_vnd::text FROM cash_movements WHERE store_id = $1 AND source_type = 'payment' AND source_id = $2`, [storeId, cardSale.json().order.id]);
+  assert.equal(cardMovs.rows.length, 1);
+  assert.equal(cardMovs.rows[0].method, 'card');
+
+  // ops/holds rejects serial_tracked product
+  const serialHold = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/ops/holds`,
+    headers: authHeaders(owner.cookies, { 'idempotency-key': `hold-ser-${randomUUID()}` }),
+    payload: { warehouseId: whA, productId: serialProd.json().product.id, quantity: 1, holdKind: 'hold', depositVnd: '0' },
+  });
+  assert.equal(serialHold.statusCode, 409);
+  assert.equal(serialHold.json().error.code, 'unsupported_product');
+
+  // pnl-by-warehouse excludes internal transfers and nets reversals
+  const transferGroup = randomUUID();
+  await app.testDb.query(
+    `INSERT INTO cash_movements (store_id, direction, category, amount_vnd, method, fund_type, movement_kind, transfer_group_id, source_type, source_id, actor_user_id, voucher_number)
+     VALUES ($1, 'out', 'Chuyển quỹ nội bộ', 120000, 'cash', 'cash', 'transfer', $2, 'internal_transfer', $2, $3, 'CQ-TEST-1')`,
+    [storeId, transferGroup, owner.user.id]
+  );
+  const pnlRes = await app.inject({ method: 'GET', url: `/api/stores/${storeId}/ops/finance/pnl-by-warehouse`, headers: authHeaders(owner.cookies) });
+  assert.equal(pnlRes.statusCode, 200);
+  // Total outflow should be 0 (hold deposit 50k out was a reversal of 50k in -> orig direction is 'in', and transfer 120k is excluded!)
+  assert.equal(pnlRes.json().totalCashOutflowVnd, '0');
+
+  // 10. finance_period_locks enforcement across sales, cash-movements, and SIK record_expense
+  const currentMonth = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 7);
+  const lockPeriodRes = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/ops/finance/periods/lock`,
+    headers: authHeaders(owner.cookies), payload: { periodMonth: currentMonth, locked: true },
+  });
+  assert.equal(lockPeriodRes.statusCode, 200, lockPeriodRes.body);
+  const lockedCashMv = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/cash-movements`,
+    headers: authHeaders(owner.cookies, { 'idempotency-key': `cm-lock-${randomUUID()}` }),
+    payload: { direction: 'out', category: 'Chi phí vận hành khác', amountVnd: 10000, method: 'bank_transfer', note: 'Trong kỳ khóa' },
+  });
+  assert.equal(lockedCashMv.statusCode, 409);
+  assert.equal(lockedCashMv.json().error.code, 'period_locked');
+  const lockedSikConfirm = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/sik/actions/${cashAction.id}/confirm`,
+    headers: authHeaders(owner.cookies), payload: {},
+  });
+  assert.equal(lockedSikConfirm.statusCode, 409);
+  assert.equal(lockedSikConfirm.json().error.code, 'period_locked');
+  const reopenPeriodRes = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/ops/finance/periods/lock`,
+    headers: authHeaders(owner.cookies), payload: { periodMonth: currentMonth, locked: false, reason: 'Mở lại kiểm tra' },
+  });
+  assert.equal(reopenPeriodRes.statusCode, 200);
+  const unlockedSikConfirm = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/sik/actions/${cashAction.id}/confirm`,
+    headers: authHeaders(owner.cookies), payload: {},
+  });
+  assert.equal(unlockedSikConfirm.statusCode, 200, unlockedSikConfirm.body);
+
+  // 11. platform_admin_execute('settings') hides 'ai-sik' from ops role and 'config' saves 'ai-sik' as super
+  const { createHash } = require('node:crypto');
+  const superSessToken = `adm-super-${randomUUID()}`;
+  const opsSessToken = `adm-ops-${randomUUID()}`;
+  const superDigest = createHash('sha256').update(superSessToken).digest();
+  const opsDigest = createHash('sha256').update(opsSessToken).digest();
+  await app.testDb.query(`INSERT INTO platform_admins (user_id, role, enabled) VALUES ($1, 'super', true) ON CONFLICT (user_id) DO UPDATE SET role='super', enabled=true`, [owner.user.id]);
+  await app.testDb.query(`INSERT INTO platform_admins (user_id, role, enabled) VALUES ($1, 'ops', true) ON CONFLICT (user_id) DO UPDATE SET role='ops', enabled=true`, [staffUser.user.id]);
+  await app.testDb.query(
+    `INSERT INTO sessions (user_id, token_digest, csrf_digest, session_kind, expires_at, platform_verified_until)
+     VALUES ($1, $2, $2, 'admin', now() + interval '1 hour', now() + interval '1 hour'),
+            ($3, $4, $4, 'admin', now() + interval '1 hour', now() + interval '1 hour')`,
+    [owner.user.id, superDigest, staffUser.user.id, opsDigest]
+  );
+  // Save ai-sik as super
+  await app.testDb.transaction(async (tx) => {
+    await tx.query(`SELECT set_config('app.user_id', $1, true), set_config('app.platform_session', $2, true)`, [owner.user.id, superDigest.toString('hex')]);
+    const saved = await tx.query(
+      `SELECT public.platform_admin_execute('config', NULL, $1::jsonb) AS res`,
+      [JSON.stringify({ requestId: randomUUID(), reason: 'Super saves ai-sik', key: 'ai-sik', revision: 0, value: { enabled: true, provider: 'gemini', model: 'gemini-3-flash-preview' } })]
+    );
+    assert.equal(saved.rows[0].res.key, 'ai-sik');
+    const superSettings = await tx.query(`SELECT public.platform_admin_execute('settings', NULL, '{}'::jsonb) AS res`);
+    assert.ok(superSettings.rows[0].res['ai-sik'], 'super admin must see ai-sik settings');
+  });
+  // Read settings as ops -> ai-sik must be hidden
+  await app.testDb.transaction(async (tx) => {
+    await tx.query(`SELECT set_config('app.user_id', $1, true), set_config('app.platform_session', $2, true)`, [staffUser.user.id, opsDigest.toString('hex')]);
+    const opsSettings = await tx.query(`SELECT public.platform_admin_execute('settings', NULL, '{}'::jsonb) AS res`);
+    assert.equal(opsSettings.rows[0].res['ai-sik'], undefined, 'ops admin must NOT see ai-sik settings');
+  });
 });

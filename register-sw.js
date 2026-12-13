@@ -4,6 +4,20 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     var reloaded = false;
     var updating = false;
 
+    function isWorkspaceBusy() {
+      var S = window.Slink;
+      if (S) {
+        if (typeof S.fn?.hasAnyOpenPosBillItems === 'function' && S.fn.hasAnyOpenPosBillItems()) return true;
+        if (S.state?.cart && S.state.cart.length) return true;
+        if (S.state?.checkoutPendingPayload) return true;
+        if (Number(S.state?.activeWrites || 0) > 0) return true;
+        if (S.state?.offlineState?.syncing) return true;
+        if (S.dom?.modal && !S.dom.modal.hidden) return true;
+      }
+      if (document.querySelector('form[data-dirty="true"]')) return true;
+      return false;
+    }
+
     function showUpdateBanner(waitingWorker) {
       if (!waitingWorker || document.getElementById('pwa-update-banner')) return;
       var banner = document.createElement('aside');
@@ -20,6 +34,10 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       document.body.appendChild(banner);
 
       banner.querySelector('[data-pwa-apply]').addEventListener('click', function () {
+        if (isWorkspaceBusy()) {
+          window.Slink?.fn?.toast?.('Đang có thao tác dở dang', 'Hãy hoàn tất đơn hàng, đóng hộp thoại hoặc chờ lưu xong rồi bấm Cập nhật.', 'info');
+          return;
+        }
         updating = true;
         waitingWorker.postMessage({ type: 'SKIP_WAITING' });
         banner.remove();
@@ -35,8 +53,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         return;
       }
       if (!updating) return;
-      var pendingOrder = Boolean(window.SlinkApp && window.SlinkApp.state && (window.SlinkApp.state.cart && window.SlinkApp.state.cart.length));
-      if (reloaded || pendingOrder) return;
+      if (reloaded || isWorkspaceBusy()) return;
       reloaded = true;
       window.location.reload();
     });

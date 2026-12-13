@@ -7,6 +7,7 @@ const { quantityMilli, quantityText } = require('./sales');
 const { normalizeSerialCodeList } = require('./serials');
 const { lockActiveCashSession } = require('./cash-register');
 const { insertCashMovement } = require('./cashbook-ledger');
+const { assertPeriodOpen } = require('./finance-period-lock');
 const { requirePermission } = require('./rbac');
 
 const REFUND_METHODS = new Set(['cash', 'bank_transfer', 'bank_qr', 'card', 'other']);
@@ -112,6 +113,7 @@ function registerReturnRoutes(app, { pool, env }) {
         if (!record.response_body || !record.response_status) throw new ApiError(409, 'request_in_progress', 'Yêu cầu đang được xử lý. Hãy thử lại sau.');
         return { status: record.response_status, body: record.response_body, replayed: true };
       }
+      await assertPeriodOpen(client, storeId);
 
       const linkedOrder = await client.query(
         'SELECT customer_id FROM orders WHERE store_id = $1 AND id = $2',

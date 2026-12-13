@@ -19,6 +19,7 @@ const files = [
   'assets/fonts/plus-jakarta-sans-latin-153fc85b7029.woff2',
   'assets/fonts/plus-jakarta-sans-latin-ext-38e3b8fd8045.woff2',
   'assets/fonts/plus-jakarta-sans-vietnamese-b275d1258601.woff2',
+  'assets/vendor/gsap.min.js',
 
   'offline-ledger.js', 'purchase-units.js', 'money-inputs.js', 'offline-sync.js',
   'offline-conflict-ui.js', 'supplier-returns-ui.js', 'barcode-tools.js',
@@ -31,6 +32,7 @@ const files = [
   'register-sw.js', 'sw.js', 'manifest.webmanifest',
   'assets/slink-icon.svg', 'assets/slink-icon-180.png', 'assets/slink-icon-192.png',
   'assets/slink-icon-512.png', 'assets/slink-icon-maskable-512.png',
+  'assets/slink-showcase-web-pos.webp',
 ];
 const version = createHash('sha256');
 for (const file of files) version.update(fs.readFileSync(path.join(root, file)));

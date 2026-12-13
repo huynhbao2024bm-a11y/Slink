@@ -24,7 +24,7 @@ function cookieHeader(jar) {
 }
 
 async function apiJson(origin, path, { method = 'GET', body, jar, extraHeaders = {} } = {}) {
-  const headers = { ...extraHeaders };
+  const headers = { origin, ...extraHeaders };
   if (jar?.size) headers.cookie = cookieHeader(jar);
   if (jar?.get('slink_csrf') && !['GET', 'HEAD'].includes(method)) {
     headers['x-csrf-token'] = jar.get('slink_csrf');
@@ -49,12 +49,12 @@ async function main() {
   const password = requireEnv('SMOKE_PASSWORD');
   const jar = new Map();
 
-  // 1. Health + DB check
-  const health = await apiJson(origin, '/health');
-  if (!health.ok || health.json?.status !== 'ok') {
-    throw new Error(`Health check failed: HTTP ${health.status} ${JSON.stringify(health.json)}`);
+  // 1. Health + Readiness check
+  const ready = await apiJson(origin, '/api/ready');
+  if (!ready.ok || ready.json?.status !== 'ready') {
+    throw new Error(`Readiness check failed: HTTP ${ready.status} ${JSON.stringify(ready.json)}`);
   }
-  console.log('1/4 PASS /health:', JSON.stringify(health.json));
+  console.log('1/4 PASS /api/ready:', JSON.stringify(ready.json));
 
   // 2. Login as production test account
   const login = await apiJson(origin, '/api/auth/login', {
@@ -68,9 +68,9 @@ async function main() {
   const storeId = process.env.SMOKE_STORE_ID || login.json.stores[0].id;
   console.log(`2/4 PASS Login OK (store ${storeId})`);
 
-  // 3. Create 1 POS test order (or void safely afterwards if enabled)
-  const products = await apiJson(origin, `/api/stores/${encodeURIComponent(storeId)}/products?limit=5`, { jar });
-  const item = (products.json?.products || []).find((p) => Number(p.sale_price_vnd || 0) >= 1000 && !p.serial_tracked);
+  // 3. Create 1 POS test order and immediately void it cleanly so ledger & stock stay untouched
+  const products = await apiJson(origin, `/api/stores/${encodeURIComponent(storeId)}/products?limit=20`, { jar });
+  const item = (products.json?.products || []).find((p) => Number(p.sale_price_vnd || 0) >= 1000 && !p.serial_tracked && (!p.inventory_tracked || Number(p.on_hand || 0) >= 1));
   if (item) {
     const unitPrice = Number(item.sale_price_vnd);
     const order = await apiJson(origin, `/api/stores/${encodeURIComponent(storeId)}/sales`, {
@@ -85,9 +85,18 @@ async function main() {
       },
     });
     if (!order.ok) throw new Error(`POS order smoke failed: HTTP ${order.status} ${JSON.stringify(order.json)}`);
-    console.log(`3/4 PASS POS sale OK (${order.json?.order?.order_number || order.json?.order?.id})`);
+    const createdOrderId = order.json?.order?.id;
+    const voidRes = await apiJson(origin, `/api/stores/${encodeURIComponent(storeId)}/orders/${encodeURIComponent(createdOrderId)}/void`, {
+      method: 'POST',
+      jar,
+      body: { reason: 'Smoke test cleanup', stockConfirmed: true },
+    });
+    if (!voidRes.ok) {
+      throw new Error(`POS order smoke void cleanup failed: HTTP ${voidRes.status} ${JSON.stringify(voidRes.json)}`);
+    }
+    console.log(`3/4 PASS POS sale + void cleanup OK (${order.json?.order?.number || createdOrderId})`);
   } else {
-    console.log('3/4 SKIP POS sale (no active test product >= 1000 VND found on smoke account)');
+    console.log('3/4 SKIP POS sale (no stocked active test product >= 1000 VND found on smoke account)');
   }
 
   // 4. SIK Read + Status + Pre-filter check
