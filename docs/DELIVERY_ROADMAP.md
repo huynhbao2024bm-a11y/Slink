@@ -1,5 +1,18 @@
 # Slink — Delivery roadmap and evidence ledger
 
+## 2026-12-14 (Cập nhật v3) — Tinh gọn giao diện toàn diện & SIK AI dạng khung chat + lệnh `/`
+
+- **Scope (`codex/slink-sik-production-ops`):**
+  - **SIK Chat-Only + `/` Slash Commands (`server/sik-automations.js`, `client/sik-chat.js`, `workspace.css`):** Loại bỏ toàn bộ tab phụ (`Đề xuất hôm nay`, `Tự động 0đ`), câu phụ, chip thừa và thẻ rườm rà trong `#sik-pane`. Giữ đúng luồng chat sạch kèm popup gợi ý `#sik-slash-menu` khi gõ `/` (`/doanhthu`, `/tonkho`, `/canbang`, `/congno`, `/tim`, `/mo`, `/tudong`) xử lý tức thì ở tầng 0đ tại backend, vẫn giữ xác nhận 2 pha, `Duyệt tất cả` và Hoàn tác 1 chạm cho hành động thay đổi dữ liệu.
+  - **Dọn Chrome & Màn hình Tổng quan / POS (`index.html`, `client/shell.js`, `client/pos.js`, `client/dashboard.js`, `client/settings.js`):**
+    - Desktop Topbar chỉ giữ **Tiêu đề trang + Bán hàng + `✦ SIK` + Avatar**; Mobile Topbar chỉ giữ **Logo + Tên quán + Avatar** và switcher **`Làm việc | ✦ SIK`**. Bỏ `A−`/`A+`, `?`, `↻`, `#topbar-role-pill`, nút `SIK` trùng trên Sidebar, khối *Thiết lập nhanh*, 4 nút tắt trùng trên Tổng quan và nút *Xem lại hướng dẫn*. Đưa hiển thị vai trò rõ ràng vào `.profile-button` và Account Menu (`[data-account-role]`).
+- **Evidence passed:**
+  - `node --test "server/test/*.test.js"` -> **201/201 PASS** (`0 fail`, `0 skipped`), gồm kiểm thử các lệnh `/doanhthu`, `/tonkho`, `/canbang`, `/congno`, `/mo kho`, `/tim Trà Sữa`, `/tudong` ở `0` lượt gọi LLM.
+  - `node e2e/commercial-responsive.js` -> `PASS: Playwright E2E verified on 390x844 mobile and 1440x900 desktop (0 overflow, 0 console/page/5xx errors).`
+  - `node e2e/realworld-all-models-roles-browser.js` -> `PASS: All 7 Business Models & All 5 Staff Roles verified end-to-end in real Chromium!`
+  - `node scripts/production-preflight.js` -> `ALL PRODUCTION PREFLIGHT CHECKS PASSED.`
+- **Đề xuất `/learn`:** Đã lập artifact `learning_proposal.md` chờ chủ dự án duyệt trước khi cập nhật `trigger: always_on` vào `.agents/rules/slink-ui-and-verticals.md`.
+
 ## 2026-12-14 — Nâng cấp SIK AI Workspace v2 (Split/Fullscreen Desktop + Switcher Mobile, 2 tầng 0đ + AI, Quy tắc Tự động 0đ)
 
 - **Scope (`codex/slink-sik-production-ops`):**

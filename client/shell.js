@@ -1452,8 +1452,10 @@
     const activeNavItem = allRendered.find(function (item) { return S.fn.isNavItemActive(item.route || item.id, item.subtab); });
     const invNames = { stock: 'Kho', purchases: 'Nhập hàng', 'supplier-returns': 'Trả hàng NCC', 'stock-count': 'Kiểm kê', transfers: 'Điều chuyển' };
     const fallbackNames = { dashboard: 'Tổng quan', pos: 'Bán hàng', products: 'Sản phẩm', orders: 'Đơn hàng', promotions: 'Khuyến mãi', customers: 'Khách hàng', suppliers: 'Nhà cung cấp', inventory: invNames[S.state.inventoryTab || 'stock'] || 'Kho', finance: 'Sổ quỹ', reports: 'Báo cáo', workspace: 'Chức năng', affiliate: 'Link của tôi', settings: 'Cài đặt', channels: 'Kênh bán', staff: 'Nhân viên', audit: 'Nhật ký', lodging: 'Phòng', dining: 'Phục vụ', wholesale: 'Đơn sỉ', 'order-detail': 'Chi tiết đơn', 'product-detail': 'Chi tiết sản phẩm' };
-    document.getElementById('crumb').textContent = isAffiliate ? 'Affiliate' : (wfMeta?.name || 'Slink');
-    document.getElementById('crumb-current').textContent = activeNavItem ? activeNavItem.label : (fallbackNames[S.state.page] || 'Cửa hàng');
+    const crumbEl = document.getElementById('crumb');
+    if (crumbEl) crumbEl.textContent = isAffiliate ? 'Affiliate' : (wfMeta?.name || 'Slink');
+    const crumbCurrentEl = document.getElementById('crumb-current');
+    if (crumbCurrentEl) crumbCurrentEl.textContent = activeNavItem ? activeNavItem.label : (fallbackNames[S.state.page] || 'Cửa hàng');
     S.fn.updateOfflineStatus();
   }
 
@@ -1640,7 +1642,8 @@
     const email = S.fn.esc(user.email || '');
     const avatar = S.fn.esc(S.fn.initials(user.displayName || user.email || 'S'));
     const storeName = S.fn.esc(S.state.store.settings.storeName || 'Cửa hàng của bạn');
-    const body = `<div class='account-summary'><span class='account-avatar' aria-hidden='true'>${avatar}</span><div class='account-summary-copy'><strong>${displayName}</strong><span>${email}</span></div></div><div class='account-store'><span class='account-store-label'>Cửa hàng</span><strong>${storeName}</strong></div>`;
+    const roleLabel = S.fn.esc(S.fn.staffRoleName(S.state.store.role));
+    const body = `<div class='account-summary'><span class='account-avatar' aria-hidden='true'>${avatar}</span><div class='account-summary-copy'><strong>${displayName}</strong><span>${email}</span><small data-account-role>${roleLabel}</small></div></div><div class='account-store'><span class='account-store-label'>Cửa hàng</span><strong>${storeName}</strong></div>`;
     const switchButton = S.state.store.id && (S.state.authSession?.stores?.length || 0) > 1 ? `<button class='btn btn-secondary' data-action='store-picker'>Đổi cửa hàng</button>` : '';
     const footer = `${switchButton}<button class='btn btn-secondary' data-action='account-settings'>Cài đặt tài khoản</button><button class='btn btn-danger' data-action='logout'>Đăng xuất</button>`;
     S.fn.showModal('Tài khoản', '', body, footer);

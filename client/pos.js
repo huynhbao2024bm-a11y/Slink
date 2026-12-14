@@ -958,7 +958,6 @@
         ${warehouseSelectHtml}
         ${shiftChip}
         ${moreMenuHtml}
-        ${fontControls}
       </div>
     </header>`;
     if (!S.state.productLoading && !S.state.warehouseLoading && !S.state.productError && !S.state.warehouseError && !hasCatalog && !query && S.state.categoryFilter === 'Tất cả' && !S.state.cart.length && !S.state.checkoutPendingPayload && S.state.warehouses.length <= 1) {

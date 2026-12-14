@@ -184,20 +184,20 @@
     const restrictedText = isLoadingInitial ? '…' : '—';
 
     const cardRevenue = `<article class='real-num-card real-num-hero' data-tour-target='dashboard-revenue'>
-      <span class='real-num-label'>Doanh thu thuần hôm nay</span>
+      <span class='real-num-label'>Doanh thu hôm nay</span>
       <strong class='real-num-value'>${canViewRevenue ? S.fn.esc(S.fn.moneyVndText(todayRevenueVnd)) : restrictedText}</strong>
       <small class='real-num-sub'>${canViewRevenue ? `${S.fn.number(d.todayOrderCount || 0)} đơn` : restrictedText}</small>
       ${deltaHtml}
     </article>`;
 
     const cardFunds = `<article class='real-num-card'>
-      <span class='real-num-label'>Tiền thực trong quỹ</span>
+      <span class='real-num-label'>Tiền trong quỹ</span>
       <strong class='real-num-value'>${canViewFunds ? S.fn.esc(S.fn.moneyVndText(d.totalFundVnd)) : restrictedText}</strong>
       <small class='real-num-sub'>${canViewFunds ? `Tiền mặt ${S.fn.esc(S.fn.moneyVndText(cashBalanceVnd))} · Ngân hàng ${S.fn.esc(S.fn.moneyVndText(bankBalanceVnd))}` : restrictedText}</small>
     </article>`;
 
     const cardProfit = `<article class='real-num-card'>
-      <span class='real-num-label'>Lãi ròng thật hôm nay</span>
+      <span class='real-num-label'>Lãi ròng hôm nay</span>
       <strong class='real-num-value'>${canViewProfit ? S.fn.esc(S.fn.moneyVndText(d.todayNetProfitVnd)) : restrictedText}</strong>
     </article>`;
 
@@ -230,11 +230,9 @@
       : '';
 
     return S.fn.pageHeading('Tổng quan', '', '') +
-      `<section class='dashboard-real-numbers' aria-label='Chỉ số kinh doanh hôm nay'>${cardRevenue}${cardFunds}${cardProfit}</section>` +
-      S.fn.renderOnboardingChecklist(d) +
+      `<section class='dashboard-real-numbers' aria-label='Chỉ số hôm nay'>${cardRevenue}${cardFunds}${cardProfit}</section>` +
       chartPanel +
       actionPanel +
-      `<section class='daily-actions' aria-label='Việc thường làm'>${quickNav.map(item => `<button ${item.route ? `data-route='${item.route}'` : `data-action='${item.action}'`}><span>${S.fn.icon(item.image, 20)}</span><strong>${S.fn.esc(item.label)}</strong></button>`).join('')}</section>` +
       (S.fn.canAccessRoute('orders') ? `<section class='panel'><div class='panel-header'><h2>Đơn mới nhất</h2><button class='link-button' data-route='orders'>Xem tất cả →</button></div><div class='activity-list'>${(S.state.store.orders.slice(0, 3).map(order => `<button class='activity-item recent-order' data-action='order-detail' data-id='${S.fn.esc(order.id)}'><span class='activity-mark'>${S.fn.icon('receipt', 20)}</span><span class='activity-text'><strong>${S.fn.esc(order.number)}</strong><small>${S.fn.esc(order.customerName || 'Khách lẻ')} · ${S.fn.humanDate(order.createdAt, true)}</small></span><strong>${S.fn.money(order.total)}</strong></button>`).join('') || `<div class='empty-state'>Chưa có đơn hàng.</div>`)}</div></section>` : '');
   }
 

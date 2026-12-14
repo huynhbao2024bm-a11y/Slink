@@ -633,8 +633,85 @@ async function executeAutomationInTx(client, { storeId, userId, membership, auto
  * proactive warehouse rebalancing, and saved automation macros without calling LLM.
  */
 async function tryZeroCostLocalIntent(rawText, { pool, userId, storeId, handlers }) {
-  const norm = normalizeText(rawText);
+  let norm = normalizeText(rawText);
   if (!norm) return null;
+
+  // 0. Leading `/` slash commands (0 LLM calls)
+  if (norm.startsWith('/')) {
+    const spaceIdx = norm.indexOf(' ');
+    const cmd = (spaceIdx === -1 ? norm : norm.slice(0, spaceIdx)).trim();
+    const arg = (spaceIdx === -1 ? '' : norm.slice(spaceIdx + 1)).trim();
+    if (cmd === '/doanhthu') norm = 'doanh thu hom nay';
+    else if (cmd === '/tonkho') norm = 'hang sap het';
+    else if (cmd === '/canbang') norm = 'can bang kho';
+    else if (cmd === '/congno') norm = 'cong no khach';
+    else if (cmd === '/mo') {
+      if (!arg) {
+        return {
+          handled: true,
+          reply: 'Gõ `/mo <tên mục>`, ví dụ: `/mo kho`, `/mo don hang`, `/mo so quy`, `/mo bao cao`, `/mo san pham`.',
+          pendingActions: [],
+          uiActions: [],
+        };
+      }
+      norm = `mo ${arg}`;
+    } else if (cmd === '/tim') {
+      if (arg.length < 2) {
+        return {
+          handled: true,
+          reply: 'Gõ `/tim <tên hoặc mã SKU>` để tìm sản phẩm.',
+          pendingActions: [],
+          uiActions: [],
+        };
+      }
+      norm = `tim ${arg}`;
+    } else if (cmd === '/tudong') {
+      if (!arg) {
+        return withStore(pool, userId, storeId, async (client) => {
+          const autoList = await client.query(
+            `SELECT name, trigger_type, schedule_time, status FROM sik_automations WHERE store_id = $1 AND status <> 'archived' ORDER BY updated_at DESC LIMIT 20`,
+            [storeId]
+          );
+          if (!autoList.rowCount) {
+            return {
+              handled: true,
+              reply: 'Chưa có quy tắc tự động nào. Bạn có thể nhắn để tạo quy tắc mới.',
+              pendingActions: [],
+              uiActions: [],
+            };
+          }
+          const lines = autoList.rows.map((a, idx) => {
+            const sched = a.trigger_type === 'manual' ? 'thủ công' : `${a.trigger_type}${a.schedule_time ? ` ${a.schedule_time}` : ''}`;
+            const stateTag = a.status === 'paused' ? ' [Tạm dừng]' : '';
+            return `${idx + 1}. ${a.name} (${sched})${stateTag}`;
+          });
+          return {
+            handled: true,
+            reply: `Quy tắc tự động:\n${lines.join('\n')}\nGõ \`/tudong <tên>\` để chạy.`,
+            pendingActions: [],
+            uiActions: [],
+          };
+        });
+      }
+      norm = `chay ${arg}`;
+    } else if (cmd === '/help' || cmd === '/lenh') {
+      return {
+        handled: true,
+        reply: [
+          'Lệnh nhanh SIK:',
+          '• `/doanhthu` — Doanh thu hôm nay',
+          '• `/tonkho` — Hàng sắp hết',
+          '• `/canbang` — Đề xuất cân bằng kho',
+          '• `/congno` — Công nợ khách',
+          '• `/tim <từ khóa>` — Tìm sản phẩm',
+          '• `/mo <màn hình>` — Chuyển màn hình',
+          '• `/tudong` — Xem hoặc chạy quy tắc tự động',
+        ].join('\n'),
+        pendingActions: [],
+        uiActions: [],
+      };
+    }
+  }
 
   // 1. Direct screen navigation ("mở kho", "vào sổ quỹ", "xem báo cáo", ...)
   if (/^(?:mo|vao|xem|chuyen sang|toi)\s+/.test(norm)) {
@@ -678,7 +755,7 @@ async function tryZeroCostLocalIntent(rawText, { pool, userId, storeId, handlers
   if (macroCandidate) {
     return {
       handled: true,
-      reply: `Đã chạy quy tắc "${macroCandidate.automation.name}" (0đ): ${macroCandidate.exec.run.summary}`,
+      reply: `Đã chạy quy tắc "${macroCandidate.automation.name}": ${macroCandidate.exec.run.summary}`,
       pendingActions: macroCandidate.exec.actions,
       uiActions: [],
     };
@@ -694,7 +771,7 @@ async function tryZeroCostLocalIntent(rawText, { pool, userId, storeId, handlers
       return {
         handled: true,
         reply: [
-          `Tổng kết hôm nay (0đ · tức thì):`,
+          `Tổng kết hôm nay:`,
           `• Đơn hoàn tất: ${s.orders_count} đơn`,
           `• Doanh thu: ${formatVnd(s.revenue_vnd)}`,
           `• Thu vào: ${formatVnd(s.cash_in_vnd)} | Chi ra: ${formatVnd(s.cash_out_vnd)}`,
@@ -770,7 +847,7 @@ async function tryZeroCostLocalIntent(rawText, { pool, userId, storeId, handlers
       }
       return {
         handled: true,
-        reply: `Tìm thấy ${items.length} sản phẩm (0đ):\n${items.map((p) => `• ${p.name} (${p.sku}): ${formatVnd(p.sale_price_vnd)} · tồn ${p.on_hand} ${p.unit}`).join('\n')}`,
+        reply: `Tìm thấy ${items.length} sản phẩm:\n${items.map((p) => `• ${p.name} (${p.sku}): ${formatVnd(p.sale_price_vnd)} · tồn ${Number(p.on_hand || 0)} ${p.unit}`).join('\n')}`,
         pendingActions: [],
         uiActions: [],
       };
@@ -816,7 +893,7 @@ async function tryZeroCostLocalIntent(rawText, { pool, userId, storeId, handlers
       }
       return {
         handled: true,
-        reply: `Đã lập sẵn ${created.length} đề xuất cân bằng kho (0đ). Bạn có thể bấm "Duyệt tất cả" bên dưới để áp dụng.`,
+        reply: `Đã lập ${created.length} đề xuất cân bằng kho. Bấm "Duyệt tất cả" bên dưới để áp dụng.`,
         pendingActions: created,
         uiActions: [],
       };

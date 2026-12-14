@@ -263,7 +263,12 @@ async function run() {
     }, { staffPass: pass });
 
     // Owner UI verification: open Settings -> Nhân sự tab
-    assert.match(await ownerPage.locator('#topbar-role-pill').textContent() || '', /Chủ cửa hàng/);
+    assert.match(await ownerPage.locator('.profile-button small').textContent() || '', /Chủ cửa hàng/);
+    await ownerPage.locator('.topbar-avatar:visible').click();
+    await ownerPage.waitForSelector('[data-account-role]', { timeout: 5000 });
+    assert.match(await ownerPage.locator('[data-account-role]').textContent() || '', /Chủ cửa hàng/);
+    await ownerPage.locator(".modal [data-action='close-modal']").first().click();
+    await ownerPage.locator('#modal').waitFor({ state: 'hidden' });
     await ownerPage.locator(".sidebar .nav-link[data-route='settings']").first().click();
     await ownerPage.locator("[data-action='settings-area']", { hasText: 'Nhân sự' }).click();
     await ownerPage.getByText('Quản lý UI').waitFor({ state: 'visible' });
@@ -297,7 +302,7 @@ async function run() {
 
     await cashierPage.locator('.pos-shell').waitFor({ state: 'visible', timeout: 8000 });
     assert.equal(await cashierPage.evaluate(() => window.Slink.state.store.role), 'cashier');
-    assert.match(await cashierPage.locator('#topbar-role-pill').textContent() || '', /Thu ngân/);
+    assert.match(await cashierPage.locator('.profile-button small').textContent() || '', /Thu ngân/);
     assert.equal(await cashierPage.locator("[data-action='exit-pos']").count(), 0, 'cashier must stay locked to POS view');
     await cashierPage.locator("[data-action='add-cart']").first().click();
     const [posSale] = await Promise.all([
@@ -327,7 +332,7 @@ async function run() {
       try {
         await loginViaUi(sPage, appB.origin, sc.email, pass);
         await ensureSidebarVisible(sPage, `role:${sc.role}`);
-        assert.match(await sPage.locator('#topbar-role-pill').textContent() || '', sc.labelRegex);
+        assert.match(await sPage.locator('.profile-button small').textContent() || '', sc.labelRegex);
         const navLink = sPage.locator(`.sidebar .nav-link[data-route='${sc.route}']`).first();
         if (!(await navLink.isVisible().catch(() => false))) {
           const foldSummary = sPage.locator('.sidebar summary.nav-group-summary').first();

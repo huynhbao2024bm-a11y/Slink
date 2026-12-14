@@ -1059,7 +1059,25 @@ test('SIK AI Workspace v2: 0đ router, briefing & batch confirm, self-authored a
   assert.equal(rebalChat.statusCode, 200);
   assert.equal(rebalChat.json().modelUsed, 'sik-local-0d');
   assert.ok(rebalChat.json().pendingActions.length >= 2);
-  assert.equal(llmCalls, 0, 'all 0đ intent router paths must consume 0 LLM calls');
+
+  // 1b. Leading `/` slash commands (all 0đ, 0 LLM calls)
+  for (const [slashMsg, checkFn] of [
+    ['/mo kho', (j) => assert.deepEqual(j.uiActions, [{ type: 'navigate', route: 'inventory' }])],
+    ['/doanhthu', (j) => assert.ok(j.reply.includes('Tổng kết hôm nay'))],
+    ['/tonkho', (j) => assert.ok(j.reply.includes('Trà Sữa Truyền Thống'))],
+    ['/congno', (j) => assert.ok(j.reply.includes('Anh Minh Nợ'))],
+    ['/tim Trà Sữa', (j) => assert.ok(j.reply.includes('V2-TRA-SUA'))],
+    ['/canbang', (j) => assert.ok(j.pendingActions.length >= 2)],
+    ['/tudong', (j) => assert.ok(j.reply.length > 0)],
+  ]) {
+    const slashRes = await app.inject({
+      method: 'POST', url: `/api/stores/${storeA}/sik/chat`, headers: authHeaders(ownerA.cookies), payload: { message: slashMsg },
+    });
+    assert.equal(slashRes.statusCode, 200, `${slashMsg}: ${slashRes.body}`);
+    assert.equal(slashRes.json().modelUsed, 'sik-local-0d');
+    checkFn(slashRes.json());
+  }
+  assert.equal(llmCalls, 0, 'all 0đ intent & slash router paths must consume 0 LLM calls');
 
   // 2. Briefing + Batch Propose & Confirm-Batch
   const briefRes = await app.inject({
