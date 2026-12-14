@@ -125,11 +125,16 @@ function createAiCircuitBreaker({ nowFn = () => Date.now(), onTrip = null } = {}
 
 function toGeminiToolDeclarations(tools) {
   return [{
-    functionDeclarations: tools.map((tool) => ({
-      name: tool.name,
-      description: tool.description,
-      parameters: tool.parameters,
-    })),
+    functionDeclarations: tools.map((tool) => {
+      const decl = {
+        name: tool.name,
+        description: tool.description,
+      };
+      if (tool.parameters && !(tool.parameters.type === 'object' && Object.keys(tool.parameters.properties || {}).length === 0)) {
+        decl.parameters = tool.parameters;
+      }
+      return decl;
+    }),
   }];
 }
 
@@ -154,20 +159,25 @@ function buildGeminiContents(systemPrompt, messages) {
       if (msg.content) parts.push({ text: String(msg.content) });
       if (Array.isArray(msg.toolCalls)) {
         for (const call of msg.toolCalls) {
-          parts.push({ functionCall: { name: call.name, args: call.args || {} } });
+          const fcPart = { functionCall: { name: call.name, args: call.args || {} } };
+          if (call.thoughtSignature) fcPart.thoughtSignature = call.thoughtSignature;
+          parts.push(fcPart);
         }
       }
       contents.push({ role: 'model', parts: parts.length ? parts : [{ text: '' }] });
     } else if (msg.role === 'tool') {
-      contents.push({
-        role: 'user',
-        parts: [{
-          functionResponse: {
-            name: msg.name,
-            response: { result: msg.result },
-          },
-        }],
-      });
+      const fnPart = {
+        functionResponse: {
+          name: msg.name,
+          response: { result: msg.result },
+        },
+      };
+      const prev = contents[contents.length - 1];
+      if (prev && prev.role === 'user' && Array.isArray(prev.parts) && prev.parts.every((p) => p.functionResponse)) {
+        prev.parts.push(fnPart);
+      } else {
+        contents.push({ role: 'user', parts: [fnPart] });
+      }
     }
   }
   return {
@@ -267,6 +277,7 @@ async function callGeminiProvider({ apiKey, model, systemPrompt, messages, tools
         id: `gemini_${Date.now()}_${i}`,
         name: String(part.functionCall.name),
         args: part.functionCall.args && typeof part.functionCall.args === 'object' ? part.functionCall.args : {},
+        ...(part.thoughtSignature ? { thoughtSignature: part.thoughtSignature } : {}),
       });
     }
   }

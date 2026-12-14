@@ -1,5 +1,18 @@
 # Slink — Delivery roadmap and evidence ledger
 
+## 2026-12-14 — Nâng cấp SIK AI Workspace v2 (Split/Fullscreen Desktop + Switcher Mobile, 2 tầng 0đ + AI, Quy tắc Tự động 0đ)
+
+- **Scope (`codex/slink-sik-production-ops`):**
+  - **Schema & RLS parity:** `server/migrations/20261214100000_sik_automations_and_workflows.sql`, `server/runtime-schema.js`, `server/migrate.js`, `server/pglite-runtime.js`, `scripts/postgres-role-check.js`. Bổ sung `batch_group_id` + 3 loại hành động mới (`update_threshold`, `update_category`, `create_purchase_order`) trên `sik_pending_actions`; thêm 2 bảng `sik_automations` và `sik_automation_runs` với `FORCE ROW LEVEL SECURITY` và chính sách `tenant_scope`.
+  - **Bộ máy 0đ & Tự động hóa (`server/sik-automations.js`, `server/sik-agent.js`, `server/ai-adapter.js`):** Router ý định 0đ xử lý các tác vụ phổ biến (~70–80% lệnh: điều hướng màn hình, tổng kết ngày, hàng sắp hết, công nợ khách, tìm sản phẩm, cân bằng kho, chạy quy tắc lưu sẵn) tại backend SQL; tab Đề xuất hôm nay 0đ (`GET /sik/briefing`, `POST /sik/briefing/propose-rebalance`); duyệt hàng loạt `POST /sik/actions/confirm-batch`; CRUD + thực thi quy tắc 0đ (`/sik/automations`) với cơ chế `autoExecute` **chỉ dành cho Chủ cửa hàng**, giới hạn trần `max_auto_vnd`/`max_auto_qty`, fallback `SAVEPOINT` và Hoàn tác 10 phút; tương thích Gemini `/v1beta` (`thoughtSignature`, `save_sik_automation` schema, gộp `functionResponse`).
+  - **Giao diện chính thức (`index.html`, `client/shell.js`, `client/sik-chat.js`, `client/pos.js`, `workspace.css`):** Nâng cấp `#sik-pane` sang dạng chia đôi màn hình (Split) và Toàn màn hình trên Desktop; thêm `#mobile-sik-switcher` (`Làm việc | ✦ Trợ lý SIK`) trên Mobile; bỏ thanh `"🎤 Nói lên đơn AI"` thừa trên POS.
+- **Evidence passed:**
+  - `node --test "server/test/*.test.js"` -> **201/201 PASS** (`0 fail`, `0 skipped`), gồm `7/7` ca trong `server/test/sik-agent-production.test.js` và `2/2` trong `server/test/runtime-schema.test.js`.
+  - Live Gemini API (`gemini-3-flash-preview` qua key thực tế, không lộ key): xác nhận `propose_update_threshold` + xác nhận + hoàn tác, và `save_sik_automation` tạo quy tắc `Kiểm kho cuối ngày` (`daily`, `20:30`).
+  - `node scripts/production-preflight.js` -> `ALL PRODUCTION PREFLIGHT CHECKS PASSED.` (69 assets, 226 JS files, 3 CSS bundles, 85 migrations).
+  - Chrome Playwright E2E `node e2e/commercial-responsive.js` -> `PASS: Playwright E2E verified on 390x844 mobile and 1440x900 desktop (0 overflow, 0 console/page/5xx errors).`
+- **Còn cần làm / lưu ý:** Kiểm tra lại luồng staging/deploy thủ công nếu phát hành lên nhánh chính (`main`); giữ `.env` ngoại vi an toàn.
+
 ## 2026-12-10 — GHN staging configuration follows official API guidance
 
 - **Scope:** expose per-store GHN Token, Shop ID, and staging/production selection in Settings; persist credentials through the existing encrypted store integration mechanism. New configurations default to staging.

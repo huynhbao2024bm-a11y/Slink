@@ -706,7 +706,7 @@ test('SIK security hardening: quota/kill-switch, cross-warehouse scope, 0-stock,
   );
   await app.testDb.query(`UPDATE platform_store_access SET trial_until = now() - interval '1 day', pro_until = NULL WHERE store_id = $1`, [storeId]);
   const quotaBlocked = await app.inject({
-    method: 'POST', url: `/api/stores/${storeId}/sik/chat`, headers: authHeaders(owner.cookies), payload: { message: 'tìm sản phẩm zero' },
+    method: 'POST', url: `/api/stores/${storeId}/sik/chat`, headers: authHeaders(owner.cookies), payload: { message: 'phân tích xu hướng chi tiêu tháng này' },
   });
   assert.equal(quotaBlocked.statusCode, 200);
   assert.equal(quotaBlocked.json().modelUsed, 'quota-guard-0d');
@@ -932,4 +932,315 @@ test('SIK security hardening: quota/kill-switch, cross-warehouse scope, 0-stock,
     const opsSettings = await tx.query(`SELECT public.platform_admin_execute('settings', NULL, '{}'::jsonb) AS res`);
     assert.equal(opsSettings.rows[0].res['ai-sik'], undefined, 'ops admin must NOT see ai-sik settings');
   });
+});
+
+test('SIK AI Workspace v2: 0đ router, briefing & batch confirm, self-authored automations, RBAC/RLS, and new actions + undo', async (t) => {
+  let llmCalls = 0;
+  let scriptedToolCalls = [];
+  const aiClient = {
+    async generateChatTurn({ messages }) {
+      llmCalls += 1;
+      const last = messages[messages.length - 1];
+      if (last.role === 'user' && scriptedToolCalls.length) {
+        const calls = scriptedToolCalls;
+        scriptedToolCalls = [];
+        return { text: '', toolCalls: calls, modelUsed: 'mock-gemini-v2', providerUsed: 'gemini' };
+      }
+      return { text: 'Đã xử lý đề xuất v2 cho bạn.', toolCalls: [], modelUsed: 'mock-gemini-v2', providerUsed: 'gemini' };
+    },
+  };
+
+  const app = await setupApp(t, { aiClient });
+  const ownerA = await registerOwner(app, { email: 'v2-a@sik.test', displayName: 'Chủ Shop V2', storeName: 'Quán V2 A' });
+  const ownerB = await registerOwner(app, { email: 'v2-b@sik.test', displayName: 'Chủ Shop B', storeName: 'Quán V2 B' });
+  const storeA = ownerA.store.id;
+  const storeB = ownerB.store.id;
+
+  const cashier = await registerOwner(app, { email: 'cashier-v2@sik.test', displayName: 'Thu Ngân V2', storeName: 'Temp C' });
+  await app.testDb.query(`INSERT INTO memberships (store_id, user_id, role, status) VALUES ($1, $2, 'cashier', 'active')`, [storeA, cashier.user.id]);
+
+  // Create second warehouse and supplier on storeA
+  const whRes = await app.inject({
+    method: 'GET', url: `/api/stores/${storeA}/warehouses`, headers: authHeaders(ownerA.cookies),
+  });
+  assert.equal(whRes.statusCode, 200, whRes.body);
+  const whMain = whRes.json().warehouses[0].id;
+  const whSubRes = await app.inject({
+    method: 'POST', url: `/api/stores/${storeA}/warehouses`,
+    headers: authHeaders(ownerA.cookies, { 'idempotency-key': `wh-${randomUUID()}` }),
+    payload: { code: 'KHO-PHU', name: 'Kho Chi Nhánh' },
+  });
+  assert.ok([200, 201].includes(whSubRes.statusCode), whSubRes.body);
+  const whSub = whSubRes.json().warehouse.id;
+
+  const supRes = await app.inject({
+    method: 'POST', url: `/api/stores/${storeA}/suppliers`,
+    headers: authHeaders(ownerA.cookies, { 'idempotency-key': `sup-${randomUUID()}` }),
+    payload: { name: 'NCC Nguyên Liệu V2', phone: '0911222333' },
+  });
+  assert.ok([200, 201].includes(supRes.statusCode), supRes.body);
+  const supplierId = supRes.json().supplier.id;
+
+  // Two low-stock products so briefing & rebalance produce 2+ proposals
+  const prod1 = await createStockedProduct(app, ownerA.cookies, storeA, {
+    sku: 'V2-TRA-SUA', name: 'Trà Sữa Truyền Thống', unit: 'ly', salePriceVnd: 25000, costVnd: 10000, count: '2',
+  });
+  const prod2 = await createStockedProduct(app, ownerA.cookies, storeA, {
+    sku: 'V2-CAFE', name: 'Cà Phê Đá Xay', unit: 'ly', salePriceVnd: 32000, costVnd: 12000, count: '1',
+  });
+  await app.testDb.query(
+    `UPDATE products SET low_stock_threshold = 5 WHERE store_id = $1 AND id IN ($2, $3)`,
+    [storeA, prod1.id, prod2.id]
+  );
+  // Seed surplus stock in whSub for prod1 so rebalance creates a transfer_stock + a receive_stock
+  await app.testDb.query(
+    `INSERT INTO inventory_balances (store_id, product_id, warehouse_id, on_hand, reserved)
+     VALUES ($1, $2, $3, 20, 0)
+     ON CONFLICT (store_id, product_id, warehouse_id) DO UPDATE SET on_hand = 20`,
+    [storeA, prod1.id, whSub]
+  );
+
+  // Open cash register + create overdue customer balance for briefing/0d checks
+  await app.inject({
+    method: 'POST', url: `/api/stores/${storeA}/cash-register/open`,
+    headers: authHeaders(ownerA.cookies, { 'idempotency-key': `opn-${randomUUID()}` }),
+    payload: { openingFloatVnd: 500000 },
+  });
+  const custRes = await app.inject({
+    method: 'POST', url: `/api/stores/${storeA}/customers`,
+    headers: authHeaders(ownerA.cookies, { 'idempotency-key': `cust-${randomUUID()}` }),
+    payload: { name: 'Anh Minh Nợ', phone: '0909888777' },
+  });
+  const custId = custRes.json().customer.id;
+  await app.testDb.query(
+    `INSERT INTO customer_ledger_entries (store_id, customer_id, entry_type, debit_vnd, credit_vnd, source_type, source_id, note, actor_user_id)
+     VALUES ($1, $2, 'manual_debit', 450000, 0, 'manual_adjustment', $3, 'Đơn ghi nợ test', $4)`,
+    [storeA, custId, randomUUID(), ownerA.user.id]
+  );
+
+  // 1. 0đ Local Intent Router (0 LLM calls)
+  const navRes = await app.inject({
+    method: 'POST', url: `/api/stores/${storeA}/sik/chat`, headers: authHeaders(ownerA.cookies), payload: { message: 'mở kho' },
+  });
+  assert.equal(navRes.statusCode, 200, navRes.body);
+  assert.equal(navRes.json().modelUsed, 'sik-local-0d');
+  assert.deepEqual(navRes.json().uiActions, [{ type: 'navigate', route: 'inventory' }]);
+
+  const todayRes = await app.inject({
+    method: 'POST', url: `/api/stores/${storeA}/sik/chat`, headers: authHeaders(ownerA.cookies), payload: { message: 'doanh thu hôm nay' },
+  });
+  assert.equal(todayRes.statusCode, 200);
+  assert.equal(todayRes.json().modelUsed, 'sik-local-0d');
+
+  const lowRes = await app.inject({
+    method: 'POST', url: `/api/stores/${storeA}/sik/chat`, headers: authHeaders(ownerA.cookies), payload: { message: 'hàng sắp hết' },
+  });
+  assert.equal(lowRes.statusCode, 200);
+  assert.equal(lowRes.json().modelUsed, 'sik-local-0d');
+  assert.ok(lowRes.json().reply.includes('Trà Sữa Truyền Thống'));
+
+  const debtRes = await app.inject({
+    method: 'POST', url: `/api/stores/${storeA}/sik/chat`, headers: authHeaders(ownerA.cookies), payload: { message: 'công nợ khách' },
+  });
+  assert.equal(debtRes.statusCode, 200);
+  assert.equal(debtRes.json().modelUsed, 'sik-local-0d');
+  assert.ok(debtRes.json().reply.includes('Anh Minh Nợ'));
+
+  const searchRes = await app.inject({
+    method: 'POST', url: `/api/stores/${storeA}/sik/chat`, headers: authHeaders(ownerA.cookies), payload: { message: 'tìm Trà Sữa' },
+  });
+  assert.equal(searchRes.statusCode, 200);
+  assert.equal(searchRes.json().modelUsed, 'sik-local-0d');
+  assert.ok(searchRes.json().reply.includes('V2-TRA-SUA'));
+
+  const rebalChat = await app.inject({
+    method: 'POST', url: `/api/stores/${storeA}/sik/chat`, headers: authHeaders(ownerA.cookies), payload: { message: 'cân bằng kho' },
+  });
+  assert.equal(rebalChat.statusCode, 200);
+  assert.equal(rebalChat.json().modelUsed, 'sik-local-0d');
+  assert.ok(rebalChat.json().pendingActions.length >= 2);
+  assert.equal(llmCalls, 0, 'all 0đ intent router paths must consume 0 LLM calls');
+
+  // 2. Briefing + Batch Propose & Confirm-Batch
+  const briefRes = await app.inject({
+    method: 'GET', url: `/api/stores/${storeA}/sik/briefing`, headers: authHeaders(ownerA.cookies),
+  });
+  assert.equal(briefRes.statusCode, 200, briefRes.body);
+  const brief = briefRes.json();
+  assert.ok(brief.lowStock.length >= 2);
+  assert.ok(brief.overdueDebt.some((d) => d.name === 'Anh Minh Nợ'));
+  assert.equal(brief.shiftNotice.status, 'open_ok');
+  assert.ok(brief.pendingCount >= 2);
+
+  const propRebal = await app.inject({
+    method: 'POST', url: `/api/stores/${storeA}/sik/briefing/propose-rebalance`, headers: authHeaders(ownerA.cookies), payload: {},
+  });
+  assert.equal(propRebal.statusCode, 200, propRebal.body);
+  const { batchGroupId, actions: batchActions } = propRebal.json();
+  assert.ok(batchGroupId);
+  assert.ok(batchActions.length >= 2);
+
+  const batchConfirm = await app.inject({
+    method: 'POST', url: `/api/stores/${storeA}/sik/actions/confirm-batch`,
+    headers: authHeaders(ownerA.cookies),
+    payload: { batchGroupId },
+  });
+  assert.equal(batchConfirm.statusCode, 200, batchConfirm.body);
+  assert.equal(batchConfirm.json().confirmedCount, batchActions.length);
+  const batchAudit = await app.testDb.query(
+    `SELECT count(*)::int AS cnt FROM audit_events WHERE store_id = $1 AND action = 'sik_action.confirmed' AND metadata->>'batch' = 'true'`,
+    [storeA]
+  );
+  assert.equal(batchAudit.rows[0].cnt, batchActions.length);
+
+  // 3. Automations CRUD, RBAC, Safety Ceilings & RLS
+  const cashierAutoDenied = await app.inject({
+    method: 'POST', url: `/api/stores/${storeA}/sik/automations`,
+    headers: authHeaders(cashier.cookies),
+    payload: {
+      name: 'Auto Lậu Thu Ngân',
+      triggerType: 'manual',
+      autoExecute: true,
+      maxAutoVnd: 100000,
+      steps: [{ type: 'daily_summary_report', label: 'Báo cáo' }],
+    },
+  });
+  assert.equal(cashierAutoDenied.statusCode, 403);
+
+  const createAuto = await app.inject({
+    method: 'POST', url: `/api/stores/${storeA}/sik/automations`,
+    headers: authHeaders(ownerA.cookies),
+    payload: {
+      name: 'Nhập bù và chi vận hành',
+      triggerType: 'daily',
+      scheduleTime: '20:30',
+      autoExecute: true,
+      maxAutoQty: 5,
+      maxAutoVnd: 200000,
+      steps: [
+        { type: 'daily_summary_report', label: 'Tổng kết ngày' },
+        { type: 'receive_stock', label: 'Nhập nhỏ trong trần', params: { productId: prod2.id, warehouseId: whMain, quantity: 3 } },
+        { type: 'record_expense', label: 'Chi vượt trần', params: { amountVnd: 500000, method: 'cash', category: 'Chi phí vận hành khác', note: 'Chi vượt 200k' } },
+      ],
+    },
+  });
+  assert.equal(createAuto.statusCode, 200, createAuto.body);
+  const autoId = createAuto.json().automation.id;
+
+  // Non-owner cannot PATCH or DELETE owner's auto_execute automation
+  const cashierPatchAuto = await app.inject({
+    method: 'PATCH', url: `/api/stores/${storeA}/sik/automations/${autoId}`,
+    headers: authHeaders(cashier.cookies),
+    payload: { name: 'Bị sửa bởi thu ngân' },
+  });
+  assert.equal(cashierPatchAuto.statusCode, 403);
+  const cashierDelAuto = await app.inject({
+    method: 'DELETE', url: `/api/stores/${storeA}/sik/automations/${autoId}`,
+    headers: authHeaders(cashier.cookies),
+  });
+  assert.equal(cashierDelAuto.statusCode, 403);
+
+  // Run automation: qty 3 receive_stock auto-executes; 500k expense queues as pending
+  const runAuto = await app.inject({
+    method: 'POST', url: `/api/stores/${storeA}/sik/automations/${autoId}/run`,
+    headers: authHeaders(ownerA.cookies),
+    payload: {},
+  });
+  assert.equal(runAuto.statusCode, 200, runAuto.body);
+  const runOut = runAuto.json();
+  assert.equal(runOut.autoCount, 1);
+  assert.equal(runOut.queuedCount, 1);
+  const autoExecutedAction = runOut.actions.find((a) => a.status === 'confirmed');
+  const queuedOverCeiling = runOut.actions.find((a) => a.status === 'pending');
+  assert.ok(autoExecutedAction && queuedOverCeiling);
+
+  const autoAudit = await app.testDb.query(
+    `SELECT count(*)::int AS cnt FROM audit_events WHERE store_id = $1 AND action = 'sik_automation.auto_executed' AND metadata->>'pendingActionId' = $2`,
+    [storeA, autoExecutedAction.id]
+  );
+  assert.equal(autoAudit.rows[0].cnt, 1);
+
+  // 1-tap Undo reverses auto-executed mutation cleanly
+  const undoAutoExec = await app.inject({
+    method: 'POST', url: `/api/stores/${storeA}/sik/actions/${autoExecutedAction.id}/undo`,
+    headers: authHeaders(ownerA.cookies), payload: {},
+  });
+  assert.equal(undoAutoExec.statusCode, 200, undoAutoExec.body);
+  assert.equal(undoAutoExec.json().action.status, 'undone');
+
+  // Verify slink_app RLS tenant isolation on sik_automations & sik_automation_runs
+  await app.testDb.transaction(async (tx) => {
+    await tx.query(`SET LOCAL ROLE slink_app`);
+    await tx.query(`SELECT set_config('app.user_id', $1, true), set_config('app.current_store_id', $2, true)`, [ownerB.user.id, storeB]);
+    const crossAutomations = await tx.query(`SELECT id FROM sik_automations WHERE id = $1`, [autoId]);
+    assert.equal(crossAutomations.rowCount, 0, 'storeB must not see storeA sik_automations under RLS');
+    const crossRuns = await tx.query(`SELECT id FROM sik_automation_runs WHERE automation_id = $1`, [autoId]);
+    assert.equal(crossRuns.rowCount, 0, 'storeB must not see storeA sik_automation_runs under RLS');
+  });
+
+  // 4. New AI Tool Action Types: update_threshold, update_category, create_purchase_order + confirm + undo
+  scriptedToolCalls = [
+    { id: 't_thresh', name: 'propose_update_threshold', args: { productId: prod1.id, newThreshold: 12 } },
+    { id: 't_cat', name: 'propose_update_category', args: { productId: prod1.id, newCategory: 'Đồ uống đặc biệt' } },
+    { id: 't_po', name: 'propose_create_purchase_order', args: { productId: prod2.id, supplierId, warehouseId: whMain, quantity: 25, note: 'Đặt NCC V2' } },
+  ];
+  const v2ToolsChat = await app.inject({
+    method: 'POST', url: `/api/stores/${storeA}/sik/chat`,
+    headers: authHeaders(ownerA.cookies),
+    payload: { message: 'cập nhật ngưỡng 12, đổi nhóm đồ uống đặc biệt và đặt 25 ly cà phê từ NCC' },
+  });
+  assert.equal(v2ToolsChat.statusCode, 200, v2ToolsChat.body);
+  const v2Actions = v2ToolsChat.json().pendingActions;
+  assert.equal(v2Actions.length, 3);
+  const actThresh = v2Actions.find((a) => a.action_type === 'update_threshold');
+  const actCat = v2Actions.find((a) => a.action_type === 'update_category');
+  const actPo = v2Actions.find((a) => a.action_type === 'create_purchase_order');
+  assert.ok(actThresh && actCat && actPo);
+
+  const origProd1 = (await app.testDb.query(`SELECT category, low_stock_threshold::text FROM products WHERE id = $1`, [prod1.id])).rows[0];
+  for (const act of [actThresh, actCat, actPo]) {
+    const cRes = await app.inject({
+      method: 'POST', url: `/api/stores/${storeA}/sik/actions/${act.id}/confirm`,
+      headers: authHeaders(ownerA.cookies), payload: {},
+    });
+    assert.equal(cRes.statusCode, 200, cRes.body);
+  }
+
+  const updatedProd1 = (await app.testDb.query(`SELECT category, low_stock_threshold::text FROM products WHERE id = $1`, [prod1.id])).rows[0];
+  assert.equal(Number(updatedProd1.low_stock_threshold), 12);
+  assert.equal(updatedProd1.category, 'Đồ uống đặc biệt');
+
+  const poRow = await app.testDb.query(`SELECT id, status, cancelled_at FROM purchase_orders WHERE store_id = $1 AND supplier_id = $2`, [storeA, supplierId]);
+  assert.equal(poRow.rowCount, 1);
+  assert.equal(poRow.rows[0].cancelled_at, null);
+
+  for (const act of [actThresh, actCat, actPo]) {
+    const uRes = await app.inject({
+      method: 'POST', url: `/api/stores/${storeA}/sik/actions/${act.id}/undo`,
+      headers: authHeaders(ownerA.cookies), payload: {},
+    });
+    assert.equal(uRes.statusCode, 200, uRes.body);
+  }
+
+  const revertedProd1 = (await app.testDb.query(`SELECT category, low_stock_threshold::text FROM products WHERE id = $1`, [prod1.id])).rows[0];
+  assert.equal(Number(revertedProd1.low_stock_threshold), Number(origProd1.low_stock_threshold));
+  assert.equal(revertedProd1.category, origProd1.category);
+
+  const cancelledPo = await app.testDb.query(`SELECT status, cancelled_at FROM purchase_orders WHERE id = $1`, [poRow.rows[0].id]);
+  assert.ok(cancelledPo.rows[0].cancelled_at !== null || cancelledPo.rows[0].status === 'cancelled');
+
+  // Verify patch & archive automation as owner
+  const patchOk = await app.inject({
+    method: 'PATCH', url: `/api/stores/${storeA}/sik/automations/${autoId}`,
+    headers: authHeaders(ownerA.cookies),
+    payload: { status: 'paused' },
+  });
+  assert.equal(patchOk.statusCode, 200);
+  assert.equal(patchOk.json().automation.status, 'paused');
+
+  const delOk = await app.inject({
+    method: 'DELETE', url: `/api/stores/${storeA}/sik/automations/${autoId}`,
+    headers: authHeaders(ownerA.cookies),
+  });
+  assert.equal(delOk.statusCode, 200);
 });

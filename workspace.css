@@ -7710,67 +7710,193 @@ body.pos-fullscreen .view {
   color: #64748B;
 }
 
-/* ── SIK AI Floating Widget & PWA Update Banner ─────────────────────────── */
-.sik-fab-root {
-  position: fixed;
-  right: 18px;
-  bottom: 18px;
-  z-index: 45;
-  font-family: inherit;
-}
-.sik-fab-btn {
+/* ── SIK AI First-Class Split-Pane, Mobile Switcher & PWA Banner ──────────── */
+.topbar-sik-btn,
+.sidebar-sik-btn {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 0 16px;
-  border: 1px solid rgba(15, 118, 110, 0.22);
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 12px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.94);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  color: #0F172A;
-  font-weight: 600;
-  font-size: 14px;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+  border: 1px solid rgba(15, 118, 110, 0.25);
+  background: #F0FDFA;
+  color: #0F766E;
+  font-size: 13px;
+  font-weight: 700;
   cursor: pointer;
 }
-.sik-fab-dot { color: #0F766E; font-size: 15px; }
-.sik-fab-count {
+.topbar-sik-btn.is-active,
+.sidebar-sik-btn.active {
+  background: #0F766E;
+  color: #FFFFFF;
+  border-color: #0F766E;
+}
+.sidebar-sik-wrap {
+  padding: 8px 12px 4px;
+}
+.sidebar-sik-btn {
+  width: 100%;
+  justify-content: center;
+  min-height: 40px;
+  border-radius: 12px;
+}
+.sik-nav-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
   border-radius: 999px;
   background: #DC2626;
   color: #FFFFFF;
   font-size: 11px;
   font-weight: 700;
 }
-.sik-drawer {
-  width: min(372px, calc(100vw - 24px));
-  max-height: min(560px, calc(100dvh - 112px));
+.mobile-sik-switcher {
+  display: none;
+}
+.sik-pane {
   display: flex;
   flex-direction: column;
-  border-radius: 18px;
-  border: 1px solid rgba(15, 23, 42, 0.12);
   background: rgba(255, 255, 255, 0.98);
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
-  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.22);
+  border-left: 1px solid rgba(15, 23, 42, 0.08);
+  min-width: 0;
   overflow: hidden;
 }
-.sik-drawer-head {
+.sik-pane[hidden] {
+  display: none !important;
+}
+@media (min-width: 768px) {
+  .app-shell.sik-split {
+    grid-template-columns: clamp(12.25rem, 16vw, 13.75rem) minmax(0, 1fr) clamp(340px, 28vw, 410px);
+  }
+  .app-shell.sik-split .main-panel {
+    min-width: 0;
+    overflow-x: hidden;
+  }
+  .app-shell.sik-split .topbar {
+    gap: 8px;
+    padding: 0.45rem 14px;
+    flex-wrap: wrap;
+  }
+  .app-shell.sik-split .topbar-left {
+    max-width: 150px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .app-shell.sik-split .topbar-left .crumb,
+  .app-shell.sik-split .topbar-left .crumb-separator {
+    display: none;
+  }
+  .app-shell.sik-split .topbar-right {
+    gap: 6px;
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+  .app-shell.sik-split .topbar-pos-btn,
+  .app-shell.sik-split .topbar-sik-btn {
+    padding: 0 10px;
+    font-size: 12.5px;
+    min-height: 34px;
+  }
+  .app-shell.sik-split .sik-pane {
+    position: sticky;
+    top: 0;
+    z-index: 25;
+    height: var(--app-height);
+  }
+  .app-shell.sik-fullscreen .main-panel {
+    display: none;
+  }
+  .app-shell.sik-fullscreen .sik-pane {
+    height: var(--app-height);
+    border-left: 0;
+  }
+}
+@media (max-width: 767px) {
+  .topbar-sik-btn,
+  .sidebar-sik-wrap {
+    display: none !important;
+  }
+  .mobile-sik-switcher {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    padding: 8px 12px;
+    background: rgba(255, 255, 255, 0.92);
+    border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+  }
+  .mobile-sik-switcher[hidden],
+  body.pos-fullscreen .mobile-sik-switcher {
+    display: none !important;
+  }
+  .mobile-sik-tab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 36px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: #F1F5F9;
+    color: #334155;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .mobile-sik-tab.is-active {
+    background: #0F766E;
+    color: #FFFFFF;
+  }
+  .app-shell.sik-mobile-active .main-panel {
+    min-height: auto;
+    padding-bottom: 0;
+  }
+  .app-shell.sik-mobile-active #view {
+    display: none !important;
+  }
+  .app-shell.sik-mobile-active .sik-pane {
+    height: calc(var(--app-height) - 106px - var(--mobile-nav-h, 4.25rem) - env(safe-area-inset-bottom));
+    border-left: 0;
+  }
+}
+.sik-pane-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 12px 14px;
   border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+  background: #FFFFFF;
 }
-.sik-drawer-head strong { display: block; font-size: 14px; color: #0F172A; }
-.sik-drawer-head small { font-size: 11.5px; color: #64748B; }
+.sik-pane-head strong { display: block; font-size: 14px; color: #0F172A; }
+.sik-pane-head small { font-size: 11.5px; color: #64748B; }
+.sik-pane-controls { display: flex; gap: 4px; }
+.sik-pane-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+  background: #F8FAFC;
+}
+.sik-pane-tab {
+  min-height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sik-pane-tab.is-active {
+  background: #FFFFFF;
+  color: #0F766E;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+}
 .sik-circuit-banner {
   padding: 8px 14px;
   background: #FEF3C7;
@@ -7778,16 +7904,17 @@ body.pos-fullscreen .view {
   font-size: 12px;
   font-weight: 600;
 }
-.sik-messages {
+.sik-messages,
+.sik-pane-scroll {
   flex: 1;
-  min-height: 140px;
+  min-height: 160px;
   overflow-y: auto;
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
-.sik-empty p { margin: 0 0 10px; font-size: 13px; color: #475569; }
+.sik-empty p, .sik-muted { margin: 0 0 8px; font-size: 13px; color: #475569; }
 .sik-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .sik-chip {
   padding: 6px 10px;
@@ -7811,8 +7938,19 @@ body.pos-fullscreen .view {
 .sik-msg.is-bot { align-self: flex-start; background: #F1F5F9; color: #0F172A; }
 .sik-msg.is-error { background: #FEF2F2; color: #991B1B; }
 .sik-msg-meta { display: block; margin-top: 4px; font-size: 11px; opacity: 0.72; }
+.sik-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  background: #ECFDF5;
+  border-top: 1px solid rgba(15, 118, 110, 0.16);
+  font-size: 12.5px;
+  color: #065F46;
+}
 .sik-pending-list {
-  max-height: 180px;
+  max-height: 220px;
   overflow-y: auto;
   padding: 8px 14px;
   border-top: 1px solid rgba(15, 23, 42, 0.08);
@@ -7821,15 +7959,42 @@ body.pos-fullscreen .view {
   gap: 8px;
   background: #F8FAFC;
 }
-.sik-action-card {
-  padding: 10px;
+.sik-action-card,
+.sik-brief-card,
+.sik-auto-card,
+.sik-auto-form {
+  padding: 10px 12px;
   border-radius: 12px;
   border: 1px solid rgba(15, 23, 42, 0.1);
   background: #FFFFFF;
 }
-.sik-action-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 11.5px; color: #64748B; }
+.sik-action-head,
+.sik-brief-head,
+.sik-auto-head,
+.sik-brief-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.sik-brief-head h4 { margin: 0; font-size: 13px; color: #0F172A; }
+.sik-brief-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px dashed rgba(15, 23, 42, 0.08);
+  font-size: 12.5px;
+}
+.sik-brief-item small, .sik-auto-head small { display: block; font-size: 11.5px; color: #64748B; }
+.sik-auto-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.sik-auto-safety { padding: 8px; margin: 6px 0; border-radius: 8px; background: #FFFBEB; font-size: 12px; }
+.sik-auto-meta { margin-bottom: 8px; }
+.sik-auto-list { display: flex; flex-direction: column; gap: 8px; }
 .sik-action-summary { margin: 0 0 8px; font-size: 13px; font-weight: 500; color: #0F172A; }
-.sik-action-btns { display: flex; gap: 8px; }
+.sik-action-btns { display: flex; flex-wrap: wrap; gap: 6px; }
 .sik-input-bar {
   display: flex;
   gap: 8px;
@@ -7838,29 +8003,15 @@ body.pos-fullscreen .view {
   background: #FFFFFF;
 }
 .sik-input-bar .input { flex: 1; min-width: 0; }
-@media (min-width: 768px) {
-  body.pos-fullscreen .sik-fab-root {
-    left: 18px;
-    right: auto;
-    bottom: 18px;
-  }
-}
 @media (max-width: 767px) {
-  .sik-fab-root {
-    right: 12px;
-    bottom: calc(var(--mobile-nav-h, 4.25rem) + 12px + env(safe-area-inset-bottom));
-  }
-  body.pos-fullscreen .sik-fab-root {
-    bottom: calc(var(--pos-cart-bar-h, 4.5rem) + 12px + env(safe-area-inset-bottom));
-  }
   .pwa-update-banner {
     left: 12px;
     right: 12px;
     max-width: none;
-    bottom: calc(var(--mobile-nav-h, 4.25rem) + 64px + env(safe-area-inset-bottom));
+    bottom: calc(var(--mobile-nav-h, 4.25rem) + 12px + env(safe-area-inset-bottom));
   }
   body.pos-fullscreen .pwa-update-banner {
-    bottom: calc(var(--pos-cart-bar-h, 4.5rem) + 64px + env(safe-area-inset-bottom));
+    bottom: calc(var(--pos-cart-bar-h, 4.5rem) + 12px + env(safe-area-inset-bottom));
   }
 }
 

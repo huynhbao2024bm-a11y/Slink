@@ -12,6 +12,14 @@ const { normalizeViText } = require('./ai-assistant');
 const { clearPublicConfigCache } = require('./platform-config');
 const { sendSecurityAlert } = require('./security-alerts');
 const { createAiCircuitBreaker, invokeSikModelTurn, resolveSikConfig } = require('./ai-adapter');
+const {
+  computeLowStockAndRebalance,
+  executeAutomationInTx,
+  scanOverdueDebt,
+  scanStoreBriefing,
+  tryZeroCostLocalIntent,
+  validateAutomationInput,
+} = require('./sik-automations');
 
 const MAX_TOOL_ROUNDS = 3;
 const MAX_TOOL_CALLS_PER_ROUND = 5;
@@ -69,7 +77,7 @@ function assertActionPermission(membership, actionType) {
     requirePermission(membership, 'record_cashbook', 'Bạn không có quyền thao tác sổ quỹ.');
     return;
   }
-  if (['receive_stock', 'update_price', 'transfer_stock'].includes(actionType)) {
+  if (['receive_stock', 'update_price', 'transfer_stock', 'update_threshold', 'update_category', 'create_purchase_order'].includes(actionType)) {
     requirePermission(membership, 'edit_products', 'Bạn không có quyền thao tác hàng hóa / kho.');
     return;
   }
@@ -96,7 +104,8 @@ async function verifyActiveProduct(client, storeId, productId, { requireTracked 
     throw new ApiError(400, 'validation_error', 'Sản phẩm không hợp lệ.');
   }
   const res = await client.query(
-    `SELECT id, status, inventory_tracked, serial_tracked, sale_price_vnd::text AS sale_price_vnd
+    `SELECT id, status, inventory_tracked, serial_tracked, sale_price_vnd::text AS sale_price_vnd,
+            cost_vnd::text AS cost_vnd, low_stock_threshold::text AS low_stock_threshold, category, sku, unit, name
      FROM products WHERE store_id = $1 AND id = $2${lock ? ' FOR UPDATE' : ''}`,
     [storeId, productId]
   );
@@ -250,6 +259,102 @@ const SIK_TOOL_DEFINITIONS = [
       required: ['quantity'],
     },
   },
+  {
+    name: 'get_overdue_customers',
+    description: 'Xem danh sách tối đa 8 khách hàng đang có công nợ phải thu dương kèm mẫu nhắc nợ.',
+    parameters: { type: 'object', properties: { limit: { type: 'integer', description: 'Tối đa 8 khách' } } },
+  },
+  {
+    name: 'get_warehouse_rebalance_plan',
+    description: 'Phân tích hàng sắp hết theo kho và gợi ý chuyển kho từ kho dư hoặc nhập bù.',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    name: 'navigate_screen',
+    description: 'Chuyển màn hình làm việc trong ứng dụng Slink (VD: dashboard, pos, products, orders, inventory, customers, suppliers, finance, reports, staff, settings).',
+    parameters: {
+      type: 'object',
+      properties: { route: { type: 'string', description: 'Tên route màn hình' } },
+      required: ['route'],
+    },
+  },
+  {
+    name: 'propose_update_threshold',
+    description: 'Đề xuất đặt lại ngưỡng cảnh báo sắp hết hàng cho 1 sản phẩm (chờ xác nhận 2 pha).',
+    parameters: {
+      type: 'object',
+      properties: {
+        productId: { type: 'string' },
+        productQuery: { type: 'string' },
+        newThreshold: { type: 'number', description: 'Ngưỡng mới >= 0' },
+      },
+      required: ['newThreshold'],
+    },
+  },
+  {
+    name: 'propose_update_category',
+    description: 'Đề xuất phân loại lại nhóm hàng cho 1 sản phẩm (chờ xác nhận 2 pha).',
+    parameters: {
+      type: 'object',
+      properties: {
+        productId: { type: 'string' },
+        productQuery: { type: 'string' },
+        newCategory: { type: 'string', description: 'Tên nhóm hàng mới' },
+      },
+      required: ['newCategory'],
+    },
+  },
+  {
+    name: 'propose_create_purchase_order',
+    description: 'Đề xuất tạo đơn đặt hàng nhà cung cấp (PO nháp, chờ xác nhận 2 pha).',
+    parameters: {
+      type: 'object',
+      properties: {
+        productId: { type: 'string' },
+        productQuery: { type: 'string' },
+        quantity: { type: 'number' },
+        supplierId: { type: 'string' },
+        supplierName: { type: 'string' },
+        warehouseName: { type: 'string' },
+        note: { type: 'string' },
+      },
+      required: ['quantity'],
+    },
+  },
+  {
+    name: 'list_automations',
+    description: 'Xem danh sách các quy tắc / lịch chạy tự động 0đ đang lưu trong cửa hàng.',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    name: 'save_sik_automation',
+    description: 'Tạo và lưu quy tắc tự động 0đ mới để chạy lại bằng 1 chạm hoặc theo lịch hàng ngày/tuần mà không tốn token AI.',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Tên ngắn quy tắc' },
+        description: { type: 'string', description: 'Mô tả quy tắc' },
+        triggerType: { type: 'string', description: 'manual | daily | weekly | low_stock' },
+        scheduleTime: { type: 'string', description: 'Giờ chạy HH:MM nếu daily/weekly' },
+        steps: {
+          type: 'array',
+          description: 'Danh sách bước thực thi',
+          items: {
+            type: 'object',
+            properties: {
+              type: {
+                type: 'string',
+                description: 'daily_summary_report | scan_low_stock | scan_overdue_debt | auto_rebalance_plan | receive_stock | record_expense | update_price | transfer_stock | update_threshold | update_category | create_purchase_order',
+              },
+              label: { type: 'string', description: 'Nhãn mô tả ngắn của bước' },
+            },
+            required: ['type'],
+          },
+        },
+      },
+      required: ['name', 'triggerType', 'steps'],
+    },
+  },
 ];
 
 async function findMatchingProducts(client, storeId, membership, query) {
@@ -328,18 +433,40 @@ async function resolveWarehouseByHint(client, storeId, membership, warehouseId, 
   return findAccessibleWarehouse(client, storeId, membership, null);
 }
 
-async function insertPendingAction(client, { storeId, userId, actionType, summaryText, payload }) {
+async function resolveSupplierByHint(client, storeId, supplierId, supplierName) {
+  if (supplierId && UUID_PATTERN.test(String(supplierId).trim())) {
+    const res = await client.query(
+      `SELECT id, name FROM suppliers WHERE store_id = $1 AND id = $2 AND status = 'active'`,
+      [storeId, String(supplierId).trim()]
+    );
+    return res.rows[0] || null;
+  }
+  const allRes = await client.query(
+    `SELECT id, name FROM suppliers WHERE store_id = $1 AND status = 'active' ORDER BY updated_at DESC, name ASC LIMIT 50`,
+    [storeId]
+  );
+  const cleaned = String(supplierName || '').trim();
+  if (cleaned) {
+    const norm = normalizeViText(cleaned);
+    return allRes.rows.find((s) => normalizeViText(s.name).includes(norm)) || null;
+  }
+  return allRes.rows[0] || null;
+}
+
+async function insertPendingAction(client, { storeId, userId, actionType, summaryText, payload, batchGroupId = null }) {
   const idempotencyKey = `sik_${randomUUID().replace(/-/g, '')}`;
   const res = await client.query(
-    `INSERT INTO sik_pending_actions (store_id, actor_user_id, action_type, summary_text, payload, idempotency_key)
-     VALUES ($1, $2, $3, $4, $5::jsonb, $6)
-     RETURNING id, action_type, status, summary_text, payload, created_at, expires_at`,
-    [storeId, userId, actionType, summaryText.slice(0, 500), JSON.stringify(payload), idempotencyKey]
+    `INSERT INTO sik_pending_actions (store_id, actor_user_id, action_type, summary_text, payload, idempotency_key, batch_group_id)
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)
+     RETURNING id, action_type, status, summary_text, payload, batch_group_id, created_at, expires_at`,
+    [storeId, userId, actionType, summaryText.slice(0, 500), JSON.stringify(payload), idempotencyKey, batchGroupId]
   );
   return res.rows[0];
 }
 
-async function executeSikTool({ pool, userId, storeId, toolCall, pendingCollector }) {
+const VALID_NAV_ROUTES = new Set(['dashboard', 'pos', 'products', 'orders', 'inventory', 'customers', 'suppliers', 'finance', 'reports', 'staff', 'promotions', 'channels', 'audit', 'settings']);
+
+async function executeSikTool({ pool, userId, storeId, toolCall, pendingCollector, uiActionsCollector = [] }) {
   const { name, args = {} } = toolCall;
   return withStore(pool, userId, storeId, async (client, membership) => {
     if (membership.role === 'affiliate') {
@@ -360,8 +487,8 @@ async function executeSikTool({ pool, userId, storeId, toolCall, pendingCollecto
            SELECT ((now() AT TIME ZONE $2)::date::timestamp AT TIME ZONE $2) AS day_start
          )
          SELECT
-           COALESCE((SELECT COUNT(*)::int FROM orders o, tz WHERE o.store_id = $1 AND o.status = 'completed' AND o.completed_at >= tz.day_start), 0) AS orders_count,
-           COALESCE((SELECT SUM(o.total_vnd) FROM orders o, tz WHERE o.store_id = $1 AND o.status = 'completed' AND o.completed_at >= tz.day_start), 0)::text AS revenue_vnd,
+           COALESCE((SELECT COUNT(*)::int FROM orders o, tz WHERE o.store_id = $1 AND o.status = 'completed' AND o.occurred_at >= tz.day_start), 0) AS orders_count,
+           COALESCE((SELECT SUM(o.total_vnd) FROM orders o, tz WHERE o.store_id = $1 AND o.status = 'completed' AND o.occurred_at >= tz.day_start), 0)::text AS revenue_vnd,
            COALESCE((SELECT SUM(c.amount_vnd) FROM cash_movements c, tz WHERE c.store_id = $1 AND c.direction = 'in' AND c.occurred_at >= tz.day_start), 0)::text AS cash_in_vnd,
            COALESCE((SELECT SUM(c.amount_vnd) FROM cash_movements c, tz WHERE c.store_id = $1 AND c.direction = 'out' AND c.occurred_at >= tz.day_start), 0)::text AS cash_out_vnd`,
         [storeId, membership.timezone || 'Asia/Ho_Chi_Minh']
@@ -545,6 +672,147 @@ async function executeSikTool({ pool, userId, storeId, toolCall, pendingCollecto
       });
       pendingCollector.push(pending);
       return { ok: true, pendingAction: pending };
+    }
+
+    if (name === 'get_overdue_customers') {
+      if (!hasPermission(membership, 'view_reports') && !hasPermission(membership, 'record_cashbook') && !['owner', 'manager', 'cashier'].includes(membership.role)) {
+        return { ok: false, error: 'forbidden', message: 'Bạn không có quyền xem công nợ khách hàng.' };
+      }
+      const limit = Math.max(1, Math.min(Number(args.limit) || 5, 8));
+      const items = await scanOverdueDebt(client, storeId, limit);
+      return { ok: true, count: items.length, items };
+    }
+
+    if (name === 'get_warehouse_rebalance_plan') {
+      const items = await computeLowStockAndRebalance(client, storeId, membership, 6);
+      return { ok: true, count: items.length, items };
+    }
+
+    if (name === 'navigate_screen') {
+      const route = String(args.route || '').trim().toLowerCase();
+      if (!VALID_NAV_ROUTES.has(route)) {
+        return { ok: false, error: 'invalid_route', message: 'Màn hình yêu cầu không tồn tại.' };
+      }
+      uiActionsCollector.push({ type: 'navigate', route });
+      return { ok: true, navigated: route };
+    }
+
+    if (name === 'propose_update_threshold') {
+      if (!hasPermission(membership, 'edit_products')) {
+        return { ok: false, error: 'forbidden', message: 'Bạn không có quyền sửa ngưỡng tồn kho.' };
+      }
+      const nextMilli = parseNonNegativeQuantityMilli(args.newThreshold, 'Ngưỡng cảnh báo mới');
+      const resolved = await resolveSingleProduct(client, storeId, membership, args);
+      if (!resolved.product) {
+        return { ok: false, error: resolved.error, message: 'Không xác định rõ sản phẩm để đặt ngưỡng.', candidates: resolved.candidates };
+      }
+      const nextText = formatQty(nextMilli);
+      const pending = await insertPendingAction(client, {
+        storeId,
+        userId,
+        actionType: 'update_threshold',
+        summaryText: `Đặt ngưỡng cảnh báo "${resolved.product.name}" thành ${nextText} ${resolved.product.unit}`,
+        payload: {
+          productId: resolved.product.id,
+          productName: resolved.product.name,
+          unit: resolved.product.unit,
+          newThreshold: nextText,
+        },
+      });
+      pendingCollector.push(pending);
+      return { ok: true, pendingAction: pending };
+    }
+
+    if (name === 'propose_update_category') {
+      if (!hasPermission(membership, 'edit_products')) {
+        return { ok: false, error: 'forbidden', message: 'Bạn không có quyền phân loại sản phẩm.' };
+      }
+      const newCategory = String(args.newCategory || '').trim().slice(0, 60);
+      if (!newCategory) return { ok: false, error: 'validation_error', message: 'Thiếu tên nhóm hàng mới.' };
+      const resolved = await resolveSingleProduct(client, storeId, membership, args);
+      if (!resolved.product) {
+        return { ok: false, error: resolved.error, message: 'Không xác định rõ sản phẩm để phân loại.', candidates: resolved.candidates };
+      }
+      const pending = await insertPendingAction(client, {
+        storeId,
+        userId,
+        actionType: 'update_category',
+        summaryText: `Đổi nhóm "${resolved.product.name}" sang "${newCategory}"`,
+        payload: { productId: resolved.product.id, productName: resolved.product.name, newCategory },
+      });
+      pendingCollector.push(pending);
+      return { ok: true, pendingAction: pending };
+    }
+
+    if (name === 'propose_create_purchase_order') {
+      if (!hasPermission(membership, 'edit_products')) {
+        return { ok: false, error: 'forbidden', message: 'Bạn không có quyền tạo đơn đặt hàng NCC.' };
+      }
+      const qtyMilli = parseQuantityMilli(args.quantity, 'Số lượng đặt hàng');
+      const resolved = await resolveSingleProduct(client, storeId, membership, args);
+      if (!resolved.product) {
+        return { ok: false, error: resolved.error, message: 'Không tìm thấy sản phẩm đặt hàng.', candidates: resolved.candidates };
+      }
+      if (resolved.product.serial_tracked) {
+        return { ok: false, error: 'unsupported_product', message: 'Sản phẩm theo serial chưa hỗ trợ đặt PO tự động.' };
+      }
+      const warehouse = await resolveWarehouseByHint(client, storeId, membership, args.warehouseId, args.warehouseName);
+      if (!warehouse) return { ok: false, error: 'warehouse_not_found', message: 'Không tìm thấy kho nhận hợp lệ.' };
+      const supplier = await resolveSupplierByHint(client, storeId, args.supplierId, args.supplierName);
+      if (!supplier) return { ok: false, error: 'supplier_not_found', message: 'Cửa hàng chưa có nhà cung cấp đang hoạt động.' };
+      const qtyText = formatQty(qtyMilli);
+      const pending = await insertPendingAction(client, {
+        storeId,
+        userId,
+        actionType: 'create_purchase_order',
+        summaryText: `Lập đơn đặt NCC "${supplier.name}" cho ${qtyText} ${resolved.product.unit} "${resolved.product.name}"`,
+        payload: {
+          productId: resolved.product.id,
+          productName: resolved.product.name,
+          unit: resolved.product.unit,
+          warehouseId: warehouse.id,
+          warehouseName: warehouse.name,
+          supplierId: supplier.id,
+          supplierName: supplier.name,
+          quantity: qtyText,
+          note: String(args.note || 'Đặt hàng NCC qua trợ lý SIK').slice(0, 240),
+        },
+      });
+      pendingCollector.push(pending);
+      return { ok: true, pendingAction: pending };
+    }
+
+    if (name === 'list_automations') {
+      const autoRes = await client.query(
+        `SELECT id, name, trigger_type, schedule_time, auto_execute, status, run_count, last_run_summary
+         FROM sik_automations WHERE store_id = $1 AND status <> 'archived' ORDER BY updated_at DESC LIMIT 15`,
+        [storeId]
+      );
+      return { ok: true, count: autoRes.rowCount, automations: autoRes.rows };
+    }
+
+    if (name === 'save_sik_automation') {
+      const validated = validateAutomationInput({
+        name: args.name,
+        description: args.description || '',
+        triggerType: args.triggerType || 'manual',
+        scheduleTime: args.scheduleTime || null,
+        scheduleDayOfWeek: args.scheduleDayOfWeek ?? null,
+        steps: args.steps,
+        autoExecute: false,
+        maxAutoVnd: 0,
+        maxAutoQty: 0,
+      }, membership);
+      const ins = await client.query(
+        `INSERT INTO sik_automations (store_id, created_by, name, description, trigger_type, schedule_time, schedule_day_of_week, steps, auto_execute, max_auto_vnd, max_auto_qty)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, false, 0, 0)
+         RETURNING id, name, trigger_type, schedule_time, status`,
+        [
+          storeId, userId, validated.name, validated.description, validated.triggerType,
+          validated.scheduleTime, validated.scheduleDayOfWeek, JSON.stringify(validated.steps),
+        ]
+      );
+      return { ok: true, automation: ins.rows[0] };
     }
 
     return { ok: false, error: 'unknown_tool', message: `Công cụ ${name} không tồn tại.` };
@@ -742,6 +1010,84 @@ async function applyConfirmedAction(client, { storeId, userId, membership, row }
     };
   }
 
+  if (row.action_type === 'update_threshold') {
+    const nextMilli = parseNonNegativeQuantityMilli(payload.newThreshold, 'Ngưỡng cảnh báo mới');
+    const nextText = formatQty(nextMilli);
+    const product = await verifyActiveProduct(client, storeId, payload.productId, { lock: true });
+    const oldThreshold = product.low_stock_threshold;
+    await client.query(
+      `UPDATE products SET low_stock_threshold = $3::numeric, version = version + 1, updated_at = now()
+       WHERE store_id = $1 AND id = $2 AND status = 'active'`,
+      [storeId, payload.productId, nextText]
+    );
+    return {
+      beforeSnapshot: { productId: payload.productId, lowStockThreshold: oldThreshold },
+      afterSnapshot: { productId: payload.productId, lowStockThreshold: nextText },
+      entityType: 'product',
+      entityId: payload.productId,
+      resultSummary: `Đã đổi ngưỡng cảnh báo "${payload.productName}": ${oldThreshold} -> ${nextText}.`,
+    };
+  }
+
+  if (row.action_type === 'update_category') {
+    const newCategory = String(payload.newCategory || '').trim().slice(0, 60);
+    if (!newCategory) throw new ApiError(400, 'validation_error', 'Thiếu tên nhóm hàng mới.');
+    const product = await verifyActiveProduct(client, storeId, payload.productId, { lock: true });
+    const oldCategory = product.category;
+    await client.query(
+      `UPDATE products SET category = $3, version = version + 1, updated_at = now()
+       WHERE store_id = $1 AND id = $2 AND status = 'active'`,
+      [storeId, payload.productId, newCategory]
+    );
+    return {
+      beforeSnapshot: { productId: payload.productId, category: oldCategory },
+      afterSnapshot: { productId: payload.productId, category: newCategory },
+      entityType: 'product',
+      entityId: payload.productId,
+      resultSummary: `Đã chuyển nhóm "${payload.productName}": ${oldCategory} -> ${newCategory}.`,
+    };
+  }
+
+  if (row.action_type === 'create_purchase_order') {
+    await verifyActiveWarehouse(client, storeId, membership, payload.warehouseId);
+    const product = await verifyActiveProduct(client, storeId, payload.productId);
+    if (product.serial_tracked) throw new ApiError(409, 'unsupported_product', 'Sản phẩm theo serial chưa hỗ trợ đặt PO tự động.');
+    const sup = await client.query(
+      `SELECT id, name FROM suppliers WHERE store_id = $1 AND id = $2 AND status = 'active' FOR SHARE`,
+      [storeId, payload.supplierId]
+    );
+    if (!sup.rowCount) throw new ApiError(404, 'supplier_not_found', 'Nhà cung cấp không tồn tại hoặc đã ngừng.');
+    const qtyMilli = parseQuantityMilli(payload.quantity, 'Số lượng đặt hàng');
+    const qtyText = formatQty(qtyMilli);
+    const unitCost = BigInt(product.cost_vnd || '0');
+    const totalVnd = (unitCost * qtyMilli) / 1000n;
+    const seq = await client.query(
+      `UPDATE store_sequences SET next_purchase_order_number = next_purchase_order_number + 1
+       WHERE store_id = $1 RETURNING next_purchase_order_number - 1 AS order_number`,
+      [storeId]
+    );
+    if (!seq.rowCount) throw new Error('Store sequence missing for PO.');
+    const poNumber = `PO-${seq.rows[0].order_number}`;
+    const poId = randomUUID();
+    await client.query(
+      `INSERT INTO purchase_orders (id, store_id, purchase_order_number, supplier_id, warehouse_id, status, subtotal_vnd, total_vnd, note, created_by)
+       VALUES ($1, $2, $3, $4, $5, 'draft', $6, $6, $7, $8)`,
+      [poId, storeId, poNumber, payload.supplierId, payload.warehouseId, totalVnd.toString(), payload.note || 'Đặt hàng NCC qua SIK', userId]
+    );
+    await client.query(
+      `INSERT INTO purchase_order_lines (store_id, purchase_order_id, product_id, product_name_snapshot, sku_snapshot, unit_snapshot, quantity_ordered, unit_cost_vnd, line_total_vnd)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::numeric, $8, $9)`,
+      [storeId, poId, product.id, product.name, product.sku, product.unit, qtyText, unitCost.toString(), totalVnd.toString()]
+    );
+    return {
+      beforeSnapshot: {},
+      afterSnapshot: { purchaseOrderId: poId, purchaseOrderNumber: poNumber },
+      entityType: 'purchase_order',
+      entityId: poId,
+      resultSummary: `Đã lập đơn đặt NCC ${poNumber} (${qtyText} ${product.unit} "${product.name}").`,
+    };
+  }
+
   throw new ApiError(400, 'invalid_action', 'Loại thao tác SIK không hợp lệ.');
 }
 
@@ -877,6 +1223,42 @@ async function reverseConfirmedAction(client, { storeId, userId, membership, row
     return `Đã hoàn tác chuyển ${qtyText} về lại kho xuất.`;
   }
 
+  if (row.action_type === 'update_threshold') {
+    const restoredMilli = parseNonNegativeQuantityMilli(before.lowStockThreshold, 'Ngưỡng cảnh báo cũ');
+    const restoredText = formatQty(restoredMilli);
+    await verifyActiveProduct(client, storeId, before.productId, { lock: true });
+    await client.query(
+      `UPDATE products SET low_stock_threshold = $3::numeric, version = version + 1, updated_at = now()
+       WHERE store_id = $1 AND id = $2 AND status = 'active'`,
+      [storeId, before.productId, restoredText]
+    );
+    return `Đã khôi phục ngưỡng cảnh báo cũ (${restoredText}).`;
+  }
+
+  if (row.action_type === 'update_category') {
+    const oldCat = String(before.category || 'Chưa phân loại').trim().slice(0, 60);
+    await verifyActiveProduct(client, storeId, before.productId, { lock: true });
+    await client.query(
+      `UPDATE products SET category = $3, version = version + 1, updated_at = now()
+       WHERE store_id = $1 AND id = $2 AND status = 'active'`,
+      [storeId, before.productId, oldCat]
+    );
+    return `Đã khôi phục nhóm hàng cũ (${oldCat}).`;
+  }
+
+  if (row.action_type === 'create_purchase_order') {
+    const upd = await client.query(
+      `UPDATE purchase_orders
+       SET status = 'cancelled', cancelled_at = now(), updated_at = now(), version = version + 1
+       WHERE store_id = $1 AND id = $2 AND status = 'draft'`,
+      [storeId, after.purchaseOrderId]
+    );
+    if (!upd.rowCount) {
+      throw new ApiError(409, 'cannot_undo_po_progressed', 'Không thể hủy đơn PO vì đơn đã được đặt hoặc đã nhận hàng.');
+    }
+    return `Đã hủy đơn đặt NCC nháp ${after.purchaseOrderNumber || ''}`.trim() + '.';
+  }
+
   throw new ApiError(400, 'invalid_action', 'Không hỗ trợ hoàn tác thao tác này.');
 }
 
@@ -945,7 +1327,7 @@ function registerSikRoutes(app, {
     const actions = await withStore(pool, auth.userId, storeId, async (client, membership) => {
       assertNotAffiliate(membership);
       const res = await client.query(
-        `SELECT id, action_type, status, summary_text, result_summary, payload, created_at, expires_at, confirmed_at, undo_deadline_at, undone_at
+        `SELECT id, action_type, status, summary_text, result_summary, payload, batch_group_id, created_at, expires_at, confirmed_at, undo_deadline_at, undone_at
          FROM sik_pending_actions
          WHERE store_id = $1
            AND ((status = 'pending' AND expires_at > now())
@@ -958,6 +1340,32 @@ function registerSikRoutes(app, {
     });
     return { actions };
   });
+
+  const sikHandlers = {
+    resolveSingleProduct,
+    resolveWarehouseByHint,
+    resolveSupplierByHint,
+    findMatchingProducts,
+    parseQuantityMilli,
+    parseNonNegativeQuantityMilli,
+    parsePositiveIntVnd,
+    parseNonNegativeIntVnd,
+    formatQty,
+    insertPendingAction,
+    applyConfirmedAction,
+    assertActionPermission,
+  };
+
+  function sanitizeChatHistory(rawHistory) {
+    if (!Array.isArray(rawHistory)) return [];
+    const out = [];
+    for (const item of rawHistory.slice(-4)) {
+      if (!item || (item.role !== 'user' && item.role !== 'assistant')) continue;
+      const content = typeof item.content === 'string' ? item.content.trim().slice(0, 400) : '';
+      if (content) out.push({ role: item.role, content });
+    }
+    return out;
+  }
 
   app.post('/api/stores/:storeId/sik/chat', {
     config: { rateLimit: { max: 40, timeWindow: '15 minutes' } },
@@ -975,8 +1383,27 @@ function registerSikRoutes(app, {
         preFiltered: true,
         filterReason: preFilter.reason,
         pendingActions: [],
+        uiActions: [],
         toolRounds: 0,
         modelUsed: 'pre-filter-0d',
+      };
+    }
+
+    const localOutcome = await tryZeroCostLocalIntent(preFilter.text, {
+      pool,
+      userId: auth.userId,
+      storeId,
+      handlers: sikHandlers,
+    });
+    if (localOutcome?.handled) {
+      return {
+        reply: localOutcome.reply,
+        preFiltered: true,
+        filterReason: 'local_0d',
+        pendingActions: localOutcome.pendingActions || [],
+        uiActions: localOutcome.uiActions || [],
+        toolRounds: 0,
+        modelUsed: 'sik-local-0d',
       };
     }
 
@@ -1059,8 +1486,10 @@ function registerSikRoutes(app, {
       aiConfig.prompt ? `Hướng dẫn bổ sung: ${aiConfig.prompt}` : '',
     ].filter(Boolean).join('\n');
 
-    const messages = [{ role: 'user', content: preFilter.text }];
+    const history = sanitizeChatHistory(request.body?.history);
+    const messages = [...history, { role: 'user', content: preFilter.text }];
     const pendingCollector = [];
+    const uiActionsCollector = [];
     let toolRounds = 0;
     let totalPromptTokens = 0;
     let totalOutputTokens = 0;
@@ -1092,6 +1521,7 @@ function registerSikRoutes(app, {
           return {
             reply: lastTurn.text || 'Đã hoàn tất kiểm tra.',
             pendingActions: pendingCollector,
+            uiActions: uiActionsCollector,
             toolRounds,
             modelUsed: lastTurn.modelUsed,
             providerUsed: lastTurn.providerUsed,
@@ -1113,6 +1543,7 @@ function registerSikRoutes(app, {
             storeId,
             toolCall,
             pendingCollector,
+            uiActionsCollector,
           });
           messages.push({
             role: 'tool',
@@ -1139,6 +1570,7 @@ function registerSikRoutes(app, {
       return {
         reply: finalTurn.text || (pendingCollector.length ? `Đã tạo ${pendingCollector.length} đề xuất chờ bạn bấm Xác nhận.` : 'Đã hoàn tất tra cứu.'),
         pendingActions: pendingCollector,
+        uiActions: uiActionsCollector,
         toolRounds,
         modelUsed: finalTurn.modelUsed,
         providerUsed: finalTurn.providerUsed,
@@ -1385,6 +1817,262 @@ function registerSikRoutes(app, {
         [storeId, actionId]
       );
       return { ok: true, id: actionId, status: 'cancelled' };
+    });
+  });
+
+  app.get('/api/stores/:storeId/sik/briefing', async (request) => {
+    const auth = await authenticate(pool, request);
+    const { storeId } = request.params;
+    if (!UUID_PATTERN.test(storeId)) throw new ApiError(400, 'validation_error', 'Cửa hàng không hợp lệ.');
+    return withStore(pool, auth.userId, storeId, async (client, membership) => {
+      assertNotAffiliate(membership);
+      return scanStoreBriefing(client, storeId, membership);
+    });
+  });
+
+  app.post('/api/stores/:storeId/sik/briefing/propose-rebalance', async (request) => {
+    const auth = await authenticate(pool, request);
+    requireCsrf(request, env);
+    const { storeId } = request.params;
+    if (!UUID_PATTERN.test(storeId)) throw new ApiError(400, 'validation_error', 'Cửa hàng không hợp lệ.');
+    return withStore(pool, auth.userId, storeId, async (client, membership) => {
+      assertNotAffiliate(membership);
+      requirePermission(membership, 'edit_products', 'Bạn không có quyền đề xuất cân bằng / nhập kho.');
+      const plan = await computeLowStockAndRebalance(client, storeId, membership, 6);
+      if (!plan.length) return { batchGroupId: null, actions: [] };
+      const batchGroupId = randomUUID();
+      const actions = [];
+      for (const item of plan) {
+        const spec = item.suggestedAction === 'transfer_stock' && item.sourceWarehouseId
+          ? {
+            actionType: 'transfer_stock',
+            summaryText: `Chuyển ${item.suggestedQty} ${item.unit} "${item.name}" từ ${item.sourceWarehouseName} sang ${item.warehouseName}`,
+            payload: {
+              productId: item.productId, productName: item.name, unit: item.unit,
+              sourceWarehouseId: item.sourceWarehouseId, sourceWarehouseName: item.sourceWarehouseName,
+              destinationWarehouseId: item.warehouseId, destinationWarehouseName: item.warehouseName,
+              quantity: String(item.suggestedQty), note: 'Cân bằng kho từ Đề xuất hôm nay',
+            },
+          }
+          : {
+            actionType: 'receive_stock',
+            summaryText: `Nhập bù ${item.suggestedQty} ${item.unit} "${item.name}" vào ${item.warehouseName}`,
+            payload: {
+              productId: item.productId, productName: item.name, unit: item.unit,
+              warehouseId: item.warehouseId, warehouseName: item.warehouseName,
+              quantity: String(item.suggestedQty), note: 'Nhập bù từ Đề xuất hôm nay',
+            },
+          };
+        actions.push(await insertPendingAction(client, {
+          storeId, userId: auth.userId, actionType: spec.actionType, summaryText: spec.summaryText, payload: spec.payload, batchGroupId,
+        }));
+      }
+      return { batchGroupId, actions };
+    });
+  });
+
+  app.post('/api/stores/:storeId/sik/actions/confirm-batch', async (request) => {
+    const auth = await authenticate(pool, request);
+    requireCsrf(request, env);
+    const { storeId } = request.params;
+    if (!UUID_PATTERN.test(storeId)) throw new ApiError(400, 'validation_error', 'Cửa hàng không hợp lệ.');
+
+    const batchGroupId = request.body?.batchGroupId && UUID_PATTERN.test(String(request.body.batchGroupId))
+      ? String(request.body.batchGroupId)
+      : null;
+    const rawIds = Array.isArray(request.body?.actionIds)
+      ? request.body.actionIds.filter((id) => typeof id === 'string' && UUID_PATTERN.test(id)).slice(0, 20)
+      : [];
+    if (!batchGroupId && !rawIds.length) {
+      throw new ApiError(400, 'validation_error', 'Cần chọn ít nhất 1 đề xuất để duyệt.');
+    }
+
+    return withStore(pool, auth.userId, storeId, async (client, membership) => {
+      assertNotAffiliate(membership);
+      const locked = batchGroupId
+        ? await client.query(
+          `SELECT * FROM sik_pending_actions WHERE store_id = $1 AND batch_group_id = $2 AND status = 'pending' AND expires_at > now() ORDER BY created_at ASC FOR UPDATE`,
+          [storeId, batchGroupId]
+        )
+        : await client.query(
+          `SELECT * FROM sik_pending_actions WHERE store_id = $1 AND id = ANY($2::uuid[]) AND status = 'pending' AND expires_at > now() ORDER BY created_at ASC FOR UPDATE`,
+          [storeId, rawIds]
+        );
+      const confirmedActions = [];
+      for (const row of locked.rows) {
+        const applied = await applyConfirmedAction(client, { storeId, userId: auth.userId, membership, row });
+        const upd = await client.query(
+          `UPDATE sik_pending_actions
+           SET status = 'confirmed', before_snapshot = $3::jsonb, after_snapshot = $4::jsonb,
+               entity_type = $5, entity_id = $6, result_summary = $7,
+               confirmed_by = $8, confirmed_at = now(), undo_deadline_at = now() + interval '10 minutes', updated_at = now()
+           WHERE store_id = $1 AND id = $2
+           RETURNING id, status, result_summary, confirmed_at, undo_deadline_at`,
+          [
+            storeId, row.id, JSON.stringify(applied.beforeSnapshot), JSON.stringify(applied.afterSnapshot),
+            applied.entityType, applied.entityId, applied.resultSummary.slice(0, 500), auth.userId,
+          ]
+        );
+        await client.query(
+          `INSERT INTO audit_events (store_id, actor_user_id, action, entity_type, entity_id, reason, metadata)
+           VALUES ($1, $2, 'sik_action.confirmed', $3, $4, $5, $6::jsonb)`,
+          [
+            storeId, auth.userId, applied.entityType || 'sik_pending_action', applied.entityId || row.id,
+            applied.resultSummary, JSON.stringify({ pendingActionId: row.id, actionType: row.action_type, batch: true }),
+          ]
+        );
+        confirmedActions.push(upd.rows[0]);
+      }
+      return { confirmedCount: confirmedActions.length, actions: confirmedActions };
+    });
+  });
+
+  app.get('/api/stores/:storeId/sik/automations', async (request) => {
+    const auth = await authenticate(pool, request);
+    const { storeId } = request.params;
+    if (!UUID_PATTERN.test(storeId)) throw new ApiError(400, 'validation_error', 'Cửa hàng không hợp lệ.');
+    return withStore(pool, auth.userId, storeId, async (client, membership) => {
+      assertNotAffiliate(membership);
+      const automations = await client.query(
+        `SELECT id, name, description, trigger_type, schedule_time, schedule_day_of_week, steps,
+                auto_execute, max_auto_vnd::text AS max_auto_vnd, max_auto_qty::text AS max_auto_qty,
+                status, run_count, last_run_at, last_run_summary, created_at, updated_at
+         FROM sik_automations WHERE store_id = $1 AND status <> 'archived' ORDER BY updated_at DESC LIMIT 50`,
+        [storeId]
+      );
+      const recentRuns = await client.query(
+        `SELECT r.id, r.automation_id, a.name AS automation_name, r.triggered_by, r.outcome, r.summary, r.executed_at
+         FROM sik_automation_runs r
+         JOIN sik_automations a ON a.id = r.automation_id AND a.store_id = r.store_id
+         WHERE r.store_id = $1
+         ORDER BY r.executed_at DESC LIMIT 20`,
+        [storeId]
+      );
+      return { automations: automations.rows, recentRuns: recentRuns.rows, canConfigureAuto: membership.role === 'owner' };
+    });
+  });
+
+  app.post('/api/stores/:storeId/sik/automations', async (request) => {
+    const auth = await authenticate(pool, request);
+    requireCsrf(request, env);
+    const { storeId } = request.params;
+    if (!UUID_PATTERN.test(storeId)) throw new ApiError(400, 'validation_error', 'Cửa hàng không hợp lệ.');
+    return withStore(pool, auth.userId, storeId, async (client, membership) => {
+      assertNotAffiliate(membership);
+      const data = validateAutomationInput(request.body, membership);
+      const ins = await client.query(
+        `INSERT INTO sik_automations (
+           store_id, created_by, name, description, trigger_type, schedule_time, schedule_day_of_week,
+           steps, auto_execute, max_auto_vnd, max_auto_qty
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11::numeric)
+         RETURNING id, name, description, trigger_type, schedule_time, schedule_day_of_week, steps,
+                   auto_execute, max_auto_vnd::text AS max_auto_vnd, max_auto_qty::text AS max_auto_qty, status, run_count, created_at`,
+        [
+          storeId, auth.userId, data.name, data.description, data.triggerType,
+          data.scheduleTime, data.scheduleDayOfWeek, JSON.stringify(data.steps),
+          data.autoExecute, String(data.maxAutoVnd), data.maxAutoQty,
+        ]
+      );
+      return { automation: ins.rows[0] };
+    });
+  });
+
+  app.patch('/api/stores/:storeId/sik/automations/:automationId', async (request) => {
+    const auth = await authenticate(pool, request);
+    requireCsrf(request, env);
+    const { storeId, automationId } = request.params;
+    if (!UUID_PATTERN.test(storeId) || !UUID_PATTERN.test(automationId)) {
+      throw new ApiError(400, 'validation_error', 'Mã quy tắc không hợp lệ.');
+    }
+    return withStore(pool, auth.userId, storeId, async (client, membership) => {
+      assertNotAffiliate(membership);
+      const existing = await client.query(
+        `SELECT * FROM sik_automations WHERE store_id = $1 AND id = $2 AND status <> 'archived' FOR UPDATE`,
+        [storeId, automationId]
+      );
+      if (!existing.rowCount) throw new ApiError(404, 'automation_not_found', 'Không tìm thấy quy tắc tự động.');
+      const cur = existing.rows[0];
+      if (cur.created_by !== auth.userId && !['owner', 'manager'].includes(membership.role)) {
+        throw new ApiError(403, 'forbidden', 'Chỉ người tạo hoặc quản lý mới được sửa quy tắc này.');
+      }
+      const patch = validateAutomationInput(request.body, membership, { isPatch: true });
+      if ((cur.auto_execute || (patch.maxAutoVnd !== undefined && patch.maxAutoVnd > 0) || (patch.maxAutoQty !== undefined && Number(patch.maxAutoQty) > 0))
+        && membership.role !== 'owner') {
+        throw new ApiError(403, 'forbidden', 'Chỉ Chủ cửa hàng mới được chỉnh sửa quy tắc tự thực thi hoặc hạn mức tự động.');
+      }
+      const upd = await client.query(
+        `UPDATE sik_automations
+         SET name = $3, description = $4, trigger_type = $5, schedule_time = $6, schedule_day_of_week = $7,
+             steps = $8::jsonb, auto_execute = $9, max_auto_vnd = $10, max_auto_qty = $11::numeric,
+             status = $12, updated_at = now()
+         WHERE store_id = $1 AND id = $2
+         RETURNING id, name, description, trigger_type, schedule_time, schedule_day_of_week, steps,
+                   auto_execute, max_auto_vnd::text AS max_auto_vnd, max_auto_qty::text AS max_auto_qty, status, run_count, last_run_at, last_run_summary, updated_at`,
+        [
+          storeId, automationId,
+          patch.name ?? cur.name,
+          patch.description ?? cur.description,
+          patch.triggerType ?? cur.trigger_type,
+          patch.scheduleTime !== undefined ? patch.scheduleTime : cur.schedule_time,
+          patch.scheduleDayOfWeek !== undefined ? patch.scheduleDayOfWeek : cur.schedule_day_of_week,
+          JSON.stringify(patch.steps ?? cur.steps),
+          patch.autoExecute !== undefined ? patch.autoExecute : cur.auto_execute,
+          String(patch.maxAutoVnd !== undefined ? patch.maxAutoVnd : cur.max_auto_vnd),
+          String(patch.maxAutoQty !== undefined ? patch.maxAutoQty : cur.max_auto_qty),
+          patch.status ?? cur.status,
+        ]
+      );
+      return { automation: upd.rows[0] };
+    });
+  });
+
+  app.post('/api/stores/:storeId/sik/automations/:automationId/run', async (request) => {
+    const auth = await authenticate(pool, request);
+    requireCsrf(request, env);
+    const { storeId, automationId } = request.params;
+    if (!UUID_PATTERN.test(storeId) || !UUID_PATTERN.test(automationId)) {
+      throw new ApiError(400, 'validation_error', 'Mã quy tắc không hợp lệ.');
+    }
+    return withStore(pool, auth.userId, storeId, async (client, membership) => {
+      assertNotAffiliate(membership);
+      const locked = await client.query(
+        `SELECT * FROM sik_automations WHERE store_id = $1 AND id = $2 AND status <> 'archived' FOR UPDATE`,
+        [storeId, automationId]
+      );
+      if (!locked.rowCount) throw new ApiError(404, 'automation_not_found', 'Không tìm thấy quy tắc tự động.');
+      return executeAutomationInTx(client, {
+        storeId, userId: auth.userId, membership, automation: locked.rows[0], triggeredBy: 'manual', handlers: sikHandlers,
+      });
+    });
+  });
+
+  app.delete('/api/stores/:storeId/sik/automations/:automationId', async (request) => {
+    const auth = await authenticate(pool, request);
+    requireCsrf(request, env);
+    const { storeId, automationId } = request.params;
+    if (!UUID_PATTERN.test(storeId) || !UUID_PATTERN.test(automationId)) {
+      throw new ApiError(400, 'validation_error', 'Mã quy tắc không hợp lệ.');
+    }
+    return withStore(pool, auth.userId, storeId, async (client, membership) => {
+      assertNotAffiliate(membership);
+      const existing = await client.query(
+        `SELECT id, created_by, auto_execute FROM sik_automations WHERE store_id = $1 AND id = $2 AND status <> 'archived' FOR UPDATE`,
+        [storeId, automationId]
+      );
+      if (!existing.rowCount) throw new ApiError(404, 'automation_not_found', 'Không tìm thấy quy tắc.');
+      const cur = existing.rows[0];
+      if (cur.created_by !== auth.userId && !['owner', 'manager'].includes(membership.role)) {
+        throw new ApiError(403, 'forbidden', 'Chỉ người tạo hoặc quản lý mới được xóa quy tắc này.');
+      }
+      if (cur.auto_execute && membership.role !== 'owner') {
+        throw new ApiError(403, 'forbidden', 'Chỉ Chủ cửa hàng mới được xóa quy tắc có bật tự thực thi.');
+      }
+      await client.query(
+        `UPDATE sik_automations SET status = 'archived', updated_at = now()
+         WHERE store_id = $1 AND id = $2`,
+        [storeId, automationId]
+      );
+      return { ok: true, id: automationId };
     });
   });
 }

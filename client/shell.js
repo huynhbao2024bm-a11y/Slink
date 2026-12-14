@@ -1424,6 +1424,13 @@
       topbarPosCta.classList.toggle('active', S.state.page === 'pos');
       topbarPosCta.setAttribute('aria-current', S.state.page === 'pos' ? 'page' : 'false');
     }
+    const sikAllowed = !isAffiliate && !S.state.authSession?.user?.impersonateStoreId && S.state.page !== 'pos';
+    const sidebarSikWrap = document.getElementById('sidebar-sik-wrap');
+    const topbarSikBtn = document.getElementById('topbar-sik-btn');
+    const mobileSikSwitcher = document.getElementById('mobile-sik-switcher');
+    if (sidebarSikWrap) sidebarSikWrap.hidden = !sikAllowed;
+    if (topbarSikBtn) topbarSikBtn.hidden = !sikAllowed;
+    if (mobileSikSwitcher) mobileSikSwitcher.hidden = !sikAllowed;
     document.getElementById('primary-nav').innerHTML = primaryNavHtml;
     const mobileNavEl = document.getElementById('mobile-nav');
     mobileNavEl.style.setProperty('--nav-count', String(visibleMobileNav.length + (moreBtnHtml ? 1 : 0)));

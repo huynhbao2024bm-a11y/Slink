@@ -258,7 +258,10 @@ async function main() {
         has_table_privilege('slink_app', 'public.sik_pending_actions', 'TRUNCATE') AS sik_truncate,
         (SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = 'public.sik_pending_actions'::regclass) AS sik_forced_rls,
         (SELECT relowner <> 'slink_app'::regrole FROM pg_class WHERE oid = 'public.sik_pending_actions'::regclass) AS sik_not_owned,
-        has_function_privilege('slink_app', 'public.platform_sik_runtime_config()', 'EXECUTE') AS sik_cfg_exec
+        has_function_privilege('slink_app', 'public.platform_sik_runtime_config()', 'EXECUTE') AS sik_cfg_exec,
+        has_table_privilege('slink_app', 'public.sik_automations', 'SELECT') AND has_table_privilege('slink_app', 'public.sik_automations', 'INSERT') AND has_table_privilege('slink_app', 'public.sik_automations', 'UPDATE') AND NOT has_table_privilege('slink_app', 'public.sik_automations', 'DELETE') AND NOT has_table_privilege('slink_app', 'public.sik_automations', 'TRUNCATE') AS sik_auto_privs,
+        has_table_privilege('slink_app', 'public.sik_automation_runs', 'SELECT') AND has_table_privilege('slink_app', 'public.sik_automation_runs', 'INSERT') AND NOT has_table_privilege('slink_app', 'public.sik_automation_runs', 'UPDATE') AND NOT has_table_privilege('slink_app', 'public.sik_automation_runs', 'DELETE') AND NOT has_table_privilege('slink_app', 'public.sik_automation_runs', 'TRUNCATE') AS sik_runs_privs,
+        (SELECT bool_and(relrowsecurity AND relforcerowsecurity AND relowner <> 'slink_app'::regrole) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname IN ('sik_automations', 'sik_automation_runs')) AS sik_auto_rls
     `)).rows[0];
     const checks = [
       ['Control Plane tables require restricted functions', control.control_tables],
@@ -266,6 +269,7 @@ async function main() {
       ['Control Plane exposes only guarded admin entry points', control.control_functions],
       ['batch policy checks assigned warehouses', control.batch_scope],
       ['sik_pending_actions allows SELECT/INSERT/UPDATE and blocks DELETE/TRUNCATE for slink_app', control.sik_select && control.sik_insert && control.sik_update && !control.sik_delete && !control.sik_truncate && control.sik_forced_rls && control.sik_not_owned],
+      ['sik_automations & sik_automation_runs enforce forced RLS and append-safe grants for slink_app', control.sik_auto_privs && control.sik_runs_privs && control.sik_auto_rls],
       ['slink_app can execute platform_sik_runtime_config()', control.sik_cfg_exec],
       ['connected as slink_migrator', migration.role_name === 'slink_migrator'],
       ['migration role is not a superuser', !migration.rolsuper],

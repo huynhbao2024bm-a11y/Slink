@@ -203,6 +203,10 @@ async function main() {
       GRANT UPDATE(service_id,original_service_id,paid_quantity,remake_count) ON public.dining_service_lines TO slink_app;
       REVOKE DELETE, TRUNCATE ON public.sik_pending_actions FROM slink_app;
       GRANT SELECT, INSERT, UPDATE ON public.sik_pending_actions TO slink_app;
+      REVOKE DELETE, TRUNCATE ON public.sik_automations FROM slink_app;
+      GRANT SELECT, INSERT, UPDATE ON public.sik_automations TO slink_app;
+      REVOKE UPDATE, DELETE, TRUNCATE ON public.sik_automation_runs FROM slink_app;
+      GRANT SELECT, INSERT ON public.sik_automation_runs TO slink_app;
       GRANT EXECUTE ON FUNCTION public.platform_sik_runtime_config() TO slink_app;
     `);
   } finally {
