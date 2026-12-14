@@ -1262,3 +1262,154 @@ test('SIK AI Workspace v2: 0đ router, briefing & batch confirm, self-authored a
   });
   assert.equal(delOk.statusCode, 200);
 });
+
+test('SIK chat history persists across threads/requests with strict user+store RLS isolation and serves compressed immutable bundles', async (t) => {
+  let lastSeenMessages = [];
+  const app = await setupApp(t, {
+    aiClient: {
+      async generateChatTurn({ messages }) {
+        lastSeenMessages = messages;
+        return {
+          text: `Đã ghi nhận hỏi: ${messages[messages.length - 1]?.content || ''}`,
+          toolCalls: [],
+          usage: { promptTokenCount: 10, candidatesTokenCount: 6 },
+          modelUsed: 'mock-gemini',
+          providerUsed: 'gemini',
+        };
+      },
+    },
+  });
+
+  const owner = await registerOwner(app, {
+    email: 'hist-owner@slink.test',
+    displayName: 'Chủ Quán Lịch Sử',
+    storeName: 'Quán Lịch Sử',
+  });
+  const storeId = owner.store.id;
+  await createStockedProduct(app, owner.cookies, storeId, {
+    sku: 'HIST-BX',
+    name: 'Bạc Xỉu Đá',
+    unit: 'ly',
+    salePriceVnd: 35000,
+    costVnd: 12000,
+    count: '20',
+  });
+
+  // Add second staff user in the SAME store (cashier) to verify user-level RLS isolation inside same store
+  const cashier = await registerOwner(app, {
+    email: 'hist-cashier@slink.test',
+    displayName: 'Thu Ngân Lịch Sử',
+    storeName: 'Quán Thu Ngân Riêng',
+  });
+  await app.testDb.query(
+    `INSERT INTO memberships (store_id, user_id, role, status) VALUES ($1, $2, 'cashier', 'active') ON CONFLICT DO NOTHING`,
+    [storeId, cashier.user.id]
+  );
+  const cashierCookies = cashier.cookies;
+  const cashierUserId = cashier.user.id;
+
+  // 1. Send first chat without threadId -> creates thread & persists both messages
+  const chat1 = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/sik/chat`,
+    headers: authHeaders(owner.cookies),
+    payload: { message: 'Tình hình bán hàng hôm nay?' },
+  });
+  assert.equal(chat1.statusCode, 200, chat1.body);
+  const threadId = chat1.json().threadId;
+  assert.ok(threadId, 'chat response must include threadId');
+  assert.match(chat1.json().threadTitle || '', /Tình hình bán hàng/);
+
+  // 2. Follow-up on same threadId WITHOUT passing client history -> server loads context from DB
+  const chat2 = await app.inject({
+    method: 'POST', url: `/api/stores/${storeId}/sik/chat`,
+    headers: authHeaders(owner.cookies),
+    payload: { message: 'Chi tiết thêm đi', threadId },
+  });
+  assert.equal(chat2.statusCode, 200, chat2.body);
+  assert.equal(chat2.json().threadId, threadId);
+  assert.ok(lastSeenMessages.length >= 3, 'server must hydrate prior thread turns when client omits history');
+  assert.equal(lastSeenMessages[0].role, 'user');
+  assert.match(lastSeenMessages[0].content, /Tình hình bán hàng/);
+
+  // 3. List threads & read ordered messages
+  const listRes = await app.inject({
+    method: 'GET', url: `/api/stores/${storeId}/sik/threads`,
+    headers: authHeaders(owner.cookies),
+  });
+  assert.equal(listRes.statusCode, 200);
+  assert.equal(listRes.json().threads.length, 1);
+  assert.equal(listRes.json().threads[0].message_count, 4);
+
+  const msgsRes = await app.inject({
+    method: 'GET', url: `/api/stores/${storeId}/sik/threads/${threadId}/messages`,
+    headers: authHeaders(owner.cookies),
+  });
+  assert.equal(msgsRes.statusCode, 200);
+  const msgs = msgsRes.json().messages;
+  assert.equal(msgs.length, 4);
+  assert.deepEqual(msgs.map((m) => m.role), ['user', 'assistant', 'user', 'assistant']);
+
+  // 4. STRICT SAME-STORE USER ISOLATION: cashier in same store CANNOT list, read, append, or delete owner's thread
+  const cashierList = await app.inject({
+    method: 'GET', url: `/api/stores/${storeId}/sik/threads`,
+    headers: authHeaders(cashierCookies),
+  });
+  assert.equal(cashierList.statusCode, 200);
+  assert.equal(cashierList.json().threads.length, 0);
+
+  const cashierRead = await app.inject({
+    method: 'GET', url: `/api/stores/${storeId}/sik/threads/${threadId}/messages`,
+    headers: authHeaders(cashierCookies),
+  });
+  assert.equal(cashierRead.statusCode, 404);
+
+  const cashierDel = await app.inject({
+    method: 'DELETE', url: `/api/stores/${storeId}/sik/threads/${threadId}`,
+    headers: authHeaders(cashierCookies),
+  });
+  assert.equal(cashierDel.statusCode, 404);
+
+  // Direct DB RLS verification under restricted role slink_app
+  await app.testDb.transaction(async (tx) => {
+    await tx.query(`SET LOCAL ROLE slink_app`);
+    await tx.query(`SELECT set_config('app.user_id', $1, true), set_config('app.store_id', $2, true)`, [cashierUserId, storeId]);
+    const rlsThreads = await tx.query(`SELECT id FROM sik_chat_threads WHERE id = $1`, [threadId]);
+    assert.equal(rlsThreads.rowCount, 0, 'PostgreSQL RLS must block same-store different-user access');
+    const rlsMsgs = await tx.query(`SELECT id FROM sik_chat_messages WHERE thread_id = $1`, [threadId]);
+    assert.equal(rlsMsgs.rowCount, 0, 'PostgreSQL RLS must block same-store different-user messages');
+  });
+
+  // 5. Owner deletes thread cleanly
+  const delRes = await app.inject({
+    method: 'DELETE', url: `/api/stores/${storeId}/sik/threads/${threadId}`,
+    headers: authHeaders(owner.cookies),
+  });
+  assert.equal(delRes.statusCode, 200);
+  const afterDel = await app.inject({
+    method: 'GET', url: `/api/stores/${storeId}/sik/threads/${threadId}/messages`,
+    headers: authHeaders(owner.cookies),
+  });
+  assert.equal(afterDel.statusCode, 404);
+
+  // 6. Verify versioned Brotli immutable web bundles & Cache-First sw.js
+  const htmlRes = await app.inject({ method: 'GET', url: '/' });
+  assert.equal(htmlRes.statusCode, 200);
+  const cssMatch = htmlRes.body.match(/href="\.\/(slink-app\.css\?v=([a-f0-9]{20}))"/);
+  const jsMatch = htmlRes.body.match(/src="\.\/(slink-app\.js\?v=([a-f0-9]{20}))"/);
+  assert.ok(cssMatch && jsMatch, 'index HTML must reference versioned slink-app.css and slink-app.js');
+
+  const brCss = await app.inject({ method: 'GET', url: `/${cssMatch[1]}`, headers: { 'accept-encoding': 'br' } });
+  assert.equal(brCss.statusCode, 200);
+  assert.equal(brCss.headers['content-encoding'], 'br');
+  assert.equal(brCss.headers['cache-control'], 'public, max-age=31536000, immutable');
+
+  const brJs = await app.inject({ method: 'GET', url: `/${jsMatch[1]}`, headers: { 'accept-encoding': 'br' } });
+  assert.equal(brJs.statusCode, 200);
+  assert.equal(brJs.headers['content-encoding'], 'br');
+  assert.equal(brJs.headers['cache-control'], 'public, max-age=31536000, immutable');
+
+  const swRes = await app.inject({ method: 'GET', url: '/sw.js' });
+  assert.equal(swRes.statusCode, 200);
+  assert.equal(swRes.body.includes('__SLINK_ASSET_VERSION__'), false, 'sw.js must replace ALL asset version placeholders');
+  assert.match(swRes.body, new RegExp(`slink-app\\.js\\?v=${jsMatch[2]}`));
+});

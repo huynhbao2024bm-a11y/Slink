@@ -1,5 +1,21 @@
 # Slink — Delivery roadmap and evidence ledger
 
+## 2026-12-14 (Cập nhật v4) — Lịch sử chat SIK đồng bộ & Tối ưu tốc độ toàn diện Web/PWA + Android
+
+- **Scope (`codex/slink-sik-production-ops`):**
+  - **Lịch sử chat SIK đa thiết bị (`server/migrations/20261214150000_sik_chat_history.sql`, `server/runtime-schema.js`, `server/sik-agent.js`, `client/sik-chat.js`, `workspace.css`):**
+    - Bổ sung bảng `sik_chat_threads` & `sik_chat_messages` với `FORCE ROW LEVEL SECURITY` cô lập theo cả `store_id` và `user_id` (`app.store_id`, `app.user_id`), kèm các endpoint `GET /sik/threads`, `GET /sik/threads/:threadId/messages`, `DELETE /sik/threads/:threadId` và tự động lưu + khôi phục ngữ cảnh trong `POST /sik/chat`.
+    - Giao diện giữ đúng chuẩn tinh gọn (`d:\Slink\.agents\rules\slink-ui-and-verticals.md`, `trigger: always_on`): chỉ thêm nút `🕘` mở popover `#sik-history-menu` và `＋` tạo hội thoại mới trên `#sik-pane` header, cache `localStorage` tức thì và render DOM tăng tiến (không dựng lại khung nhập liệu/tin nhắn cũ).
+  - **Tối ưu tốc độ 3 tầng cho Web/PWA & Android App (`server/asset-bundles.js`, `server/index.js`, `sw.js`, `styles.css`, `workspace.css`, `scripts/android-assets.js`, `android/app/src/main/java/com/slink/retail/MainActivity.java`):**
+    - Gộp 42 JS & 2 CSS thành 2 gói nén trước Brotli/Gzip `/slink-app.js?v=<hash>` và `/slink-app.css?v=<hash>` (`Cache-Control: public, max-age=31536000, immutable`), giữ nguyên mọi route lẻ cho tương thích/preflight; sửa `.replaceAll('__SLINK_ASSET_VERSION__', ...)` trên `sw.js` và chuyển tài nguyên tĩnh trong `sw.js` sang **Cache-First** (HTML navigation vẫn giữ Network-First).
+    - Loại bỏ các lớp `backdrop-filter: blur(...)` nặng GPU trong `workspace.css` & `styles.css`, bổ sung `touch-action: manipulation` và `content-visibility: auto`.
+    - Cập nhật `MainActivity.java` bổ sung đủ toàn bộ file web (gồm `slink-app.js`, `slink-app.css`, `client/sik-chat.js`, các module ngành hàng) vào `WEB_FILES`, bật `FLAG_HARDWARE_ACCELERATED`, `LAYER_TYPE_HARDWARE`, `RENDERER_PRIORITY_IMPORTANT`, `OVER_SCROLL_NEVER`, `LOAD_DEFAULT`, MIME `.webp`, và cache immutable cho tài nguyên tĩnh đánh phiên bản `?appAssets=<hash>`.
+- **Evidence passed:**
+  - `node --test "server/test/*.test.js"` -> **202/202 PASS** (`0 fail`, `0 cancelled`, `0 skipped`), gồm ca kiểm thử lưu/đọc/xóa lịch sử chat, cô lập RLS cùng cửa hàng khác user dưới role `slink_app`, kiểm tra gói `br`/`immutable` và `sw.js` Cache-First.
+  - `.\android\gradlew.bat :app:compileDebugJavaWithJavac` -> **BUILD SUCCESSFUL in 16s** (`node scripts/android-assets.js` đồng bộ gói tài nguyên Android + `android-release.test.js` 2/2 PASS).
+  - Real Chrome Playwright E2E: `e2e/commercial-responsive.js` PASS, `e2e/realworld-all-models-roles-browser.js` PASS (7 mô hình × 5 vai trò), và kịch bản đo tải + lịch sử chat `verify_sik_history_and_perf.js` PASS (`coldPerf`: `domContentLoadedMs: 158ms`, `loadEventMs: 162ms`; `warmPerf`: `domContentLoadedMs: 73ms`, `loadEventMs: 76ms`, `swControlled: true`, 0 lỗi console/5xx, 0 tràn ngang Desktop 1440×900 & Mobile 390×844).
+  - `node scripts/production-preflight.js` -> `ALL PRODUCTION PREFLIGHT CHECKS PASSED.` (69 runtime ASSETS, 227 JS files, 3 CSS bundles, 86 SQL migrations).
+
 ## 2026-12-14 (Cập nhật v3) — Tinh gọn giao diện toàn diện & SIK AI dạng khung chat + lệnh `/`
 
 - **Scope (`codex/slink-sik-production-ops`):**

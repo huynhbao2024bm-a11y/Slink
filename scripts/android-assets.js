@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
+const { buildConcatenatedCss, buildConcatenatedJs, rewriteHtmlWithBundles } = require('../server/asset-bundles');
 
 const root = path.resolve(__dirname, '..');
 const destination = path.join(root, 'android/app/src/main/assets/web');
@@ -34,20 +35,31 @@ const files = [
   'assets/slink-icon-512.png', 'assets/slink-icon-maskable-512.png',
   'assets/slink-showcase-web-pos.webp',
 ];
+
+const bundledCss = buildConcatenatedCss(root);
+const bundledJs = buildConcatenatedJs(root);
 const version = createHash('sha256');
 for (const file of files) version.update(fs.readFileSync(path.join(root, file)));
+version.update(bundledCss);
+version.update(bundledJs);
 const hash = version.digest('hex').slice(0, 20);
+
 for (const file of files) {
   const target = path.join(destination, file);
   fs.mkdirSync(path.dirname(target), { recursive: true });
   if (file === 'sw.js') {
-    fs.writeFileSync(target, fs.readFileSync(path.join(root, file), 'utf8').replace('__SLINK_ASSET_VERSION__', hash));
+    fs.writeFileSync(target, fs.readFileSync(path.join(root, file), 'utf8').replaceAll('__SLINK_ASSET_VERSION__', hash));
   } else if (file === 'index.html') {
-    const html = fs.readFileSync(path.join(root, file), 'utf8').replace(/\b(src|href)="\.\/([^"?]+)"/g, (match, attribute, asset) =>
+    const rawHtml = fs.readFileSync(path.join(root, file), 'utf8');
+    const bundledHtml = rewriteHtmlWithBundles(rawHtml, 'appAssets', hash);
+    const versionedHtml = bundledHtml.replace(/\b(src|href)="\.\/([^"?]+)"/g, (match, attribute, asset) =>
       files.includes(asset) ? `${attribute}="./${asset}?appAssets=${hash}"` : match);
-    fs.writeFileSync(target, html);
+    fs.writeFileSync(target, versionedHtml);
   } else fs.copyFileSync(path.join(root, file), target);
 }
+fs.writeFileSync(path.join(destination, 'slink-app.css'), bundledCss, 'utf8');
+fs.writeFileSync(path.join(destination, 'slink-app.js'), bundledJs, 'utf8');
+
 const iconDir = path.join(root, 'android/app/src/main/res/mipmap-xxxhdpi');
 fs.mkdirSync(iconDir, { recursive: true });
 fs.copyFileSync(path.join(root, 'assets/slink-icon-192.png'), path.join(iconDir, 'ic_launcher.png'));

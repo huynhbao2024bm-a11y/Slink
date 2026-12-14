@@ -58,7 +58,8 @@ public class MainActivity extends Activity {
     private static final int BLUETOOTH_PERMISSION = 5;
     private static final int SPEECH_RECOGNIZE = 6;
     private static final Set<String> WEB_FILES = new HashSet<>(Arrays.asList(
-            "index.html", "styles.css", "workspace.css", "app.js", "offline-store.js",
+            "index.html", "slink-app.css", "slink-app.js",
+            "styles.css", "workspace.css", "app.js", "offline-store.js",
             "assets/fonts/jetbrains-mono-cyrillic-e17cfd15fb96.woff2",
             "assets/fonts/jetbrains-mono-cyrillic-ext-62213be8a78b.woff2",
             "assets/fonts/jetbrains-mono-greek-0a557721b1f8.woff2",
@@ -69,6 +70,8 @@ public class MainActivity extends Activity {
             "assets/fonts/plus-jakarta-sans-latin-153fc85b7029.woff2",
             "assets/fonts/plus-jakarta-sans-latin-ext-38e3b8fd8045.woff2",
             "assets/fonts/plus-jakarta-sans-vietnamese-b275d1258601.woff2",
+            "assets/vendor/gsap.min.js",
+            "assets/slink-showcase-web-pos.webp",
 
             "offline-ledger.js", "purchase-units.js", "money-inputs.js", "offline-sync.js",
             "offline-conflict-ui.js", "supplier-returns-ui.js", "barcode-tools.js",
@@ -76,8 +79,10 @@ public class MainActivity extends Activity {
             "finance-vouchers-ui.js", "firebase-auth-ui.js", "legal-content.js", "sync-bus.js", "pos-hardware.js",
             "receipt-image.js", "client/core.js", "client/charts.js", "client/landing.js", "client/shell.js",
             "client/dashboard.js", "client/pos.js", "client/products.js", "client/orders.js",
-            "client/inventory.js", "client/customers.js", "client/finance.js", "client/reports.js",
-            "client/staff.js", "client/settings.js", "client/actions.js",
+            "client/inventory.js", "client/image-compress.js", "client/sik-chat.js", "client/customers.js",
+            "client/finance.js", "client/reports.js", "client/staff.js", "client/settings.js",
+            "client/lodging.js", "client/lodging-folio.js", "client/dining.js", "client/wholesale.js",
+            "client/workflow-profile.js", "client/actions.js",
             "register-sw.js", "sw.js", "manifest.webmanifest",
             "assets/slink-icon.svg", "assets/slink-icon-180.png", "assets/slink-icon-192.png",
             "assets/slink-icon-512.png", "assets/slink-icon-maskable-512.png"));
@@ -105,6 +110,8 @@ public class MainActivity extends Activity {
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
+        getWindow().setFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
         FrameLayout frame = new FrameLayout(this);
         frame.setBackgroundColor(0xffffffff);
         if (android.os.Build.VERSION.SDK_INT >= 30) {
@@ -122,10 +129,16 @@ public class MainActivity extends Activity {
             return insets.consumeSystemWindowInsets();
         });
         web = new WebView(this);
+        web.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
+        }
         frame.addView(web, new FrameLayout.LayoutParams(-1, -1));
         setContentView(frame);
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
         WebSettings settings = web.getSettings();
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setUserAgentString(settings.getUserAgentString() + " SlinkAndroid/" + BuildConfig.VERSION_NAME);
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -286,10 +299,12 @@ public class MainActivity extends Activity {
         if (!WEB_FILES.contains(path)) return null;
         String mime = path.endsWith(".html") ? "text/html" : path.endsWith(".css") ? "text/css" :
                 path.endsWith(".js") ? "application/javascript" : path.endsWith(".png") ? "image/png" :
-                path.endsWith(".svg") ? "image/svg+xml" : path.endsWith(".woff2") ? "font/woff2" : "application/manifest+json";
+                path.endsWith(".svg") ? "image/svg+xml" : path.endsWith(".woff2") ? "font/woff2" :
+                path.endsWith(".webp") ? "image/webp" : "application/manifest+json";
+        boolean immutableStatic = !path.endsWith(".html") && !path.equals("sw.js");
         try {
             HashMap<String, String> headers = new HashMap<>();
-            headers.put("Cache-Control", "no-cache");
+            headers.put("Cache-Control", immutableStatic ? "public, max-age=31536000, immutable" : "no-cache");
             headers.put("X-Content-Type-Options", "nosniff");
             headers.put("Referrer-Policy", "strict-origin-when-cross-origin");
             headers.put("X-Frame-Options", "DENY");

@@ -67,6 +67,8 @@ const REQUIRED_TABLES = [
   'sik_pending_actions',
   'sik_automations',
   'sik_automation_runs',
+  'sik_chat_threads',
+  'sik_chat_messages',
 ];
 
 async function assertRuntimeSchema(pool) {
@@ -99,7 +101,7 @@ async function assertRuntimeSchema(pool) {
   ]);
 
   if (result.rows[0]?.compatible !== true) {
-    throw new Error('Database schema is behind this application. Apply migrations through 20261214100000_sik_automations_and_workflows.sql before deploying.');
+    throw new Error('Database schema is behind this application. Apply migrations through 20261214150000_sik_chat_history.sql before deploying.');
   }
 }
 

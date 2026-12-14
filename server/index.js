@@ -62,6 +62,7 @@ const { registerPlatformAdminRoutes } = require('./platform-admin');
 const { registerControlPlaneRoutes } = require('./control-plane');
 const { DOCUMENTS, readPublicConfig, publicBanner, renderPublishedPolicy } = require('./platform-config');
 const { createAnomalyTracker } = require('./security-alerts');
+const { buildConcatenatedCss, buildConcatenatedJs, rewriteHtmlWithBundles } = require('./asset-bundles');
 const legalContent = require('../legal-content');
 
 const APP_ROOT = path.resolve(__dirname, '..');
@@ -197,6 +198,10 @@ for (const fileName of new Set(ASSETS.values())) {
   STATIC_TEXT_CACHE.set(fileName, buildStaticTextEntry(readFileSync(path.join(APP_ROOT, fileName)), contentType));
 }
 
+const VIRTUAL_BUNDLES = new Map();
+VIRTUAL_BUNDLES.set('/slink-app.css', buildStaticTextEntry(buildConcatenatedCss(APP_ROOT), 'text/css; charset=utf-8'));
+VIRTUAL_BUNDLES.set('/slink-app.js', buildStaticTextEntry(buildConcatenatedJs(APP_ROOT), 'application/javascript; charset=utf-8'));
+
 const DEFAULT_PUBLIC_ORIGIN = 'https://slink.com.vn';
 const SITEMAP_HOME_LASTMOD = '2026-11-25';
 
@@ -236,7 +241,7 @@ function parseGoogleSiteVerification(env = {}) {
 
 function prepareIndexEntry(env = {}, metaTokens = []) {
   const baseEntry = STATIC_TEXT_CACHE.get('index.html');
-  let html = baseEntry.raw.toString('utf8');
+  let html = rewriteHtmlWithBundles(baseEntry.raw.toString('utf8'), 'v', APP_ASSET_VERSION);
   let originOverride = '';
   if (env.PUBLIC_ORIGIN) {
     try {
@@ -264,6 +269,7 @@ function prepareIndexEntry(env = {}, metaTokens = []) {
 
 function isFrontendPath(pathName, verificationFiles = null) {
   return ASSETS.has(pathName)
+    || VIRTUAL_BUNDLES.has(pathName)
     || pathName === '/robots.txt'
     || pathName === '/sitemap.xml'
     || pathName.startsWith('/legal/')
@@ -498,9 +504,15 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
     if (!reply.getHeader('x-content-type-options')) reply.header('x-content-type-options', 'nosniff');
     if (!reply.getHeader('x-frame-options')) reply.header('x-frame-options', 'DENY');
     if (!reply.getHeader('referrer-policy')) reply.header('referrer-policy', 'strict-origin-when-cross-origin');
-    if (ASSETS.has(pathName)) {
+    if (VIRTUAL_BUNDLES.has(pathName)) {
+      reply.header('cache-control', request.query?.v === APP_ASSET_VERSION
+        ? 'public, max-age=31536000, immutable'
+        : 'no-cache');
+    } else if (ASSETS.has(pathName)) {
+      const isImmutableFont = pathName.startsWith('/assets/fonts/') && pathName.endsWith('.woff2');
       reply.header('cache-control', pathName === '/sw.js'
         ? 'no-store'
+        : isImmutableFont ? 'public, max-age=31536000, immutable'
         : LONG_LIVED_ASSETS.has(pathName) ? 'public, max-age=86400' : 'no-cache');
     }
     return payload;
@@ -712,9 +724,13 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
     registerOpsWave22Routes(app, { pool, env });
   }
 
+  for (const [bundleRoute, entry] of VIRTUAL_BUNDLES) {
+    app.get(bundleRoute, async (request, reply) => serveCachedTextAsset(request, reply, entry));
+  }
+
   for (const [route, fileName] of ASSETS) {
     if (route === '/sw.js') {
-      app.get(route, async (_request, reply) => reply.header('cache-control', 'no-store').type('application/javascript; charset=utf-8').send(readFileSync(path.join(APP_ROOT, fileName), 'utf8').replace('__SLINK_ASSET_VERSION__', APP_ASSET_VERSION)));
+      app.get(route, async (_request, reply) => reply.header('cache-control', 'no-store').type('application/javascript; charset=utf-8').send(readFileSync(path.join(APP_ROOT, fileName), 'utf8').replaceAll('__SLINK_ASSET_VERSION__', APP_ASSET_VERSION)));
     } else if (fileName === 'index.html') {
       app.get(route, async (request, reply) => serveCachedTextAsset(request, reply, indexEntry));
     } else if (STATIC_TEXT_CACHE.has(fileName)) {

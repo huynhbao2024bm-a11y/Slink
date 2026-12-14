@@ -28,13 +28,19 @@ test('Android publication binds the APK bytes to one version and release tag', t
 test('Android update opens its own HTML and versioned assets instead of the old worker cache', () => {
   const root = path.resolve(__dirname, '../..');
   execFileSync(process.execPath, ['scripts/android-assets.js'], { cwd: root });
-  const html = readFileSync(path.join(root, 'android/app/src/main/assets/web/index.html'), 'utf8');
+  const webRoot = path.join(root, 'android/app/src/main/assets/web');
+  const html = readFileSync(path.join(webRoot, 'index.html'), 'utf8');
   const scripts = [...html.matchAll(/src="\.\/([^"?]+)\?appAssets=([a-f0-9]{20})"/g)];
-  assert.ok(scripts.some(match => match[1] === 'app.js'));
-  assert.ok(scripts.some(match => match[1] === 'offline-ledger.js'));
+  assert.ok(scripts.some(match => match[1] === 'slink-app.js'));
   assert.equal(new Set(scripts.map(match => match[2])).size, 1);
-  assert.match(html, /href="\.\/workspace\.css\?appAssets=[a-f0-9]{20}"/);
-  assert.equal(/(?:src|href)="\.\/(?:app\.js|styles\.css|workspace\.css)"/.test(html), false);
+  assert.match(html, /href="\.\/slink-app\.css\?appAssets=[a-f0-9]{20}"/);
+  assert.equal(/(?:src|href)="\.\/(?:slink-app\.js|slink-app\.css|app\.js|styles\.css|workspace\.css)"/.test(html), false);
+  const bundledJs = readFileSync(path.join(webRoot, 'slink-app.js'), 'utf8');
+  assert.match(bundledJs, /syncSikWidget/);
   const native = readFileSync(path.join(root, 'android/app/src/main/java/com/slink/retail/MainActivity.java'), 'utf8');
+  assert.match(native, /"slink-app\.js"/);
+  assert.match(native, /"slink-app\.css"/);
+  assert.match(native, /FLAG_HARDWARE_ACCELERATED/);
+  assert.match(native, /RENDERER_PRIORITY_IMPORTANT/);
   assert.match(native, /appendQueryParameter\("appVersion", String\.valueOf\(BuildConfig\.VERSION_CODE\)\)/);
 });

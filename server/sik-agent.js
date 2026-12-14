@@ -1359,13 +1359,192 @@ function registerSikRoutes(app, {
   function sanitizeChatHistory(rawHistory) {
     if (!Array.isArray(rawHistory)) return [];
     const out = [];
-    for (const item of rawHistory.slice(-4)) {
+    for (const item of rawHistory.slice(-6)) {
       if (!item || (item.role !== 'user' && item.role !== 'assistant')) continue;
-      const content = typeof item.content === 'string' ? item.content.trim().slice(0, 400) : '';
+      const content = typeof item.content === 'string' ? item.content.trim().slice(0, 600) : '';
       if (content) out.push({ role: item.role, content });
     }
     return out;
   }
+
+  function deriveThreadTitle(userText) {
+    const cleaned = String(userText || '').replace(/\s+/g, ' ').trim();
+    if (!cleaned) return 'Cuộc trò chuyện mới';
+    return cleaned.length > 56 ? `${cleaned.slice(0, 55)}…` : cleaned;
+  }
+
+  async function loadThreadContextHistory(clientStorePool, { userId, storeId, threadId, limit = 6 }) {
+    if (!threadId || !UUID_PATTERN.test(String(threadId))) return [];
+    return withStore(clientStorePool, userId, storeId, async (client, membership) => {
+      assertNotAffiliate(membership);
+      const res = await client.query(
+        `SELECT role, content
+         FROM sik_chat_messages
+         WHERE store_id = $1 AND user_id = $2 AND thread_id = $3
+         ORDER BY created_at DESC, id DESC
+         LIMIT $4`,
+        [storeId, userId, threadId, limit]
+      );
+      return res.rows.reverse().map((row) => ({
+        role: row.role,
+        content: String(row.content || '').slice(0, 600),
+      }));
+    });
+  }
+
+  async function persistSikChatExchange(clientStorePool, {
+    userId,
+    storeId,
+    threadId = null,
+    userText,
+    assistantText,
+    modelUsed = '',
+    meta = {},
+  }) {
+    const cleanUser = String(userText || '').trim().slice(0, 4000);
+    const cleanAssistant = String(assistantText || '').trim().slice(0, 7500);
+    if (!cleanUser || !cleanAssistant) return null;
+
+    return withStore(clientStorePool, userId, storeId, async (client, membership) => {
+      assertNotAffiliate(membership);
+      let activeThreadId = threadId && UUID_PATTERN.test(String(threadId)) ? String(threadId) : null;
+      let activeTitle = '';
+
+      if (activeThreadId) {
+        const existing = await client.query(
+          `SELECT id, title
+           FROM sik_chat_threads
+           WHERE id = $1 AND store_id = $2 AND user_id = $3
+           FOR UPDATE`,
+          [activeThreadId, storeId, userId]
+        );
+        if (existing.rowCount) {
+          activeTitle = existing.rows[0].title;
+        } else {
+          activeThreadId = null;
+        }
+      }
+
+      if (!activeThreadId) {
+        activeTitle = deriveThreadTitle(cleanUser);
+        const created = await client.query(
+          `INSERT INTO sik_chat_threads (store_id, user_id, title, message_count, last_message_preview)
+           VALUES ($1, $2, $3, 0, '')
+           RETURNING id, title`,
+          [storeId, userId, activeTitle]
+        );
+        activeThreadId = created.rows[0].id;
+        activeTitle = created.rows[0].title;
+      }
+
+      const safeModel = String(modelUsed || '').slice(0, 80);
+      const safeMeta = JSON.stringify(meta && typeof meta === 'object' ? meta : {});
+      const userMsg = await client.query(
+        `INSERT INTO sik_chat_messages (thread_id, store_id, user_id, role, content, model_used, meta, created_at)
+         VALUES ($1, $2, $3, 'user', $4, '', '{}'::jsonb, clock_timestamp())
+         RETURNING id, role, content, created_at`,
+        [activeThreadId, storeId, userId, cleanUser]
+      );
+      const userCreatedAt = userMsg.rows[0].created_at;
+      const botMsg = await client.query(
+        `INSERT INTO sik_chat_messages (thread_id, store_id, user_id, role, content, model_used, meta, created_at)
+         VALUES ($1, $2, $3, 'assistant', $4, $5, $6::jsonb, GREATEST(clock_timestamp(), $7::timestamptz + interval '1 millisecond'))
+         RETURNING id, role, content, model_used, meta, created_at`,
+        [activeThreadId, storeId, userId, cleanAssistant, safeModel, safeMeta, userCreatedAt]
+      );
+      const preview = cleanAssistant.replace(/\s+/g, ' ').trim().slice(0, 180);
+      const upd = await client.query(
+        `UPDATE sik_chat_threads
+         SET message_count = message_count + 2,
+             last_message_preview = $4,
+             updated_at = GREATEST(clock_timestamp(), $5::timestamptz)
+         WHERE id = $1 AND store_id = $2 AND user_id = $3
+         RETURNING updated_at`,
+        [activeThreadId, storeId, userId, preview, botMsg.rows[0].created_at]
+      );
+
+      return {
+        threadId: activeThreadId,
+        threadTitle: activeTitle,
+        updatedAt: upd.rows[0]?.updated_at || botMsg.rows[0].created_at,
+        userMessage: userMsg.rows[0],
+        assistantMessage: botMsg.rows[0],
+      };
+    });
+  }
+
+  app.get('/api/stores/:storeId/sik/threads', async (request) => {
+    const auth = await authenticate(pool, request);
+    const { storeId } = request.params;
+    if (!UUID_PATTERN.test(storeId)) throw new ApiError(400, 'validation_error', 'Cửa hàng không hợp lệ.');
+    const threads = await withStore(pool, auth.userId, storeId, async (client, membership) => {
+      assertNotAffiliate(membership);
+      const res = await client.query(
+        `SELECT id, title, message_count, last_message_preview, created_at, updated_at
+         FROM sik_chat_threads
+         WHERE store_id = $1 AND user_id = $2
+         ORDER BY updated_at DESC, created_at DESC
+         LIMIT 30`,
+        [storeId, auth.userId]
+      );
+      return res.rows;
+    });
+    return { threads };
+  });
+
+  app.get('/api/stores/:storeId/sik/threads/:threadId/messages', async (request) => {
+    const auth = await authenticate(pool, request);
+    const { storeId, threadId } = request.params;
+    if (!UUID_PATTERN.test(storeId) || !UUID_PATTERN.test(threadId)) {
+      throw new ApiError(400, 'validation_error', 'Mã cuộc trò chuyện không hợp lệ.');
+    }
+    return withStore(pool, auth.userId, storeId, async (client, membership) => {
+      assertNotAffiliate(membership);
+      const threadRes = await client.query(
+        `SELECT id, title, message_count, last_message_preview, created_at, updated_at
+         FROM sik_chat_threads
+         WHERE id = $1 AND store_id = $2 AND user_id = $3`,
+        [threadId, storeId, auth.userId]
+      );
+      if (!threadRes.rowCount) {
+        throw new ApiError(404, 'thread_not_found', 'Không tìm thấy cuộc trò chuyện.');
+      }
+      const msgRes = await client.query(
+        `SELECT id, role, content, model_used, meta, created_at
+         FROM sik_chat_messages
+         WHERE thread_id = $1 AND store_id = $2 AND user_id = $3
+         ORDER BY created_at DESC, id DESC
+         LIMIT 80`,
+        [threadId, storeId, auth.userId]
+      );
+      return {
+        thread: threadRes.rows[0],
+        messages: msgRes.rows.reverse(),
+      };
+    });
+  });
+
+  app.delete('/api/stores/:storeId/sik/threads/:threadId', async (request) => {
+    const auth = await authenticate(pool, request);
+    requireCsrf(request, env);
+    const { storeId, threadId } = request.params;
+    if (!UUID_PATTERN.test(storeId) || !UUID_PATTERN.test(threadId)) {
+      throw new ApiError(400, 'validation_error', 'Mã cuộc trò chuyện không hợp lệ.');
+    }
+    return withStore(pool, auth.userId, storeId, async (client, membership) => {
+      assertNotAffiliate(membership);
+      const del = await client.query(
+        `DELETE FROM sik_chat_threads
+         WHERE id = $1 AND store_id = $2 AND user_id = $3
+         RETURNING id`,
+        [threadId, storeId, auth.userId]
+      );
+      if (!del.rowCount) {
+        throw new ApiError(404, 'thread_not_found', 'Không tìm thấy cuộc trò chuyện.');
+      }
+      return { ok: true, id: del.rows[0].id };
+    });
+  });
 
   app.post('/api/stores/:storeId/sik/chat', {
     config: { rateLimit: { max: 40, timeWindow: '15 minutes' } },
@@ -1375,10 +1554,38 @@ function registerSikRoutes(app, {
     const { storeId } = request.params;
     if (!UUID_PATTERN.test(storeId)) throw new ApiError(400, 'validation_error', 'Cửa hàng không hợp lệ.');
 
+    const requestedThreadId = typeof request.body?.threadId === 'string' && UUID_PATTERN.test(request.body.threadId.trim())
+      ? request.body.threadId.trim()
+      : null;
+    const rawUserText = String(request.body?.message || '').trim();
+
+    const finishReply = async (payload) => {
+      if (!rawUserText) return payload;
+      const saved = await persistSikChatExchange(pool, {
+        userId: auth.userId,
+        storeId,
+        threadId: requestedThreadId,
+        userText: rawUserText,
+        assistantText: payload.reply,
+        modelUsed: payload.modelUsed || '',
+        meta: {
+          preFiltered: Boolean(payload.preFiltered),
+          toolRounds: payload.toolRounds || 0,
+        },
+      });
+      if (!saved) return payload;
+      return {
+        ...payload,
+        threadId: saved.threadId,
+        threadTitle: saved.threadTitle,
+        updatedAt: saved.updatedAt,
+      };
+    };
+
     const membership = await withStore(pool, auth.userId, storeId, async (_client, m) => m);
     const preFilter = runZeroCostPreFilter(request.body?.message, membership);
     if (preFilter.handled) {
-      return {
+      return finishReply({
         reply: preFilter.reply,
         preFiltered: true,
         filterReason: preFilter.reason,
@@ -1386,7 +1593,7 @@ function registerSikRoutes(app, {
         uiActions: [],
         toolRounds: 0,
         modelUsed: 'pre-filter-0d',
-      };
+      });
     }
 
     const localOutcome = await tryZeroCostLocalIntent(preFilter.text, {
@@ -1396,7 +1603,7 @@ function registerSikRoutes(app, {
       handlers: sikHandlers,
     });
     if (localOutcome?.handled) {
-      return {
+      return finishReply({
         reply: localOutcome.reply,
         preFiltered: true,
         filterReason: 'local_0d',
@@ -1404,20 +1611,20 @@ function registerSikRoutes(app, {
         uiActions: localOutcome.uiActions || [],
         toolRounds: 0,
         modelUsed: 'sik-local-0d',
-      };
+      });
     }
 
     const aiConfig = await readSikRuntimeConfig(pool, env);
     const breakerState = breaker.checkAndTrip(aiConfig, { storeId });
     if (breakerState.open) {
-      return {
+      return finishReply({
         reply: `Trợ lý SIK đang tạm nghỉ (${breakerState.reason || 'chế độ bảo vệ hệ thống'}). Toàn bộ 6 phân hệ POS, kho và sổ quỹ vẫn hoạt động bình thường 100%.`,
         circuitOpen: true,
         preFiltered: true,
         pendingActions: [],
         toolRounds: 0,
         modelUsed: 'circuit-breaker',
-      };
+      });
     }
 
     const quotaState = await withUser(pool, auth.userId, async (client) => {
@@ -1440,13 +1647,13 @@ function registerSikRoutes(app, {
       throw new ApiError(503, 'ai_disabled', 'Trợ lý SIK đang tạm tắt. Các chức năng POS, kho và sổ quỹ vẫn hoạt động bình thường.');
     }
     if (quotaState.denied === 'quota') {
-      return {
+      return finishReply({
         reply: 'Cửa hàng đã dùng hết lượt AI hôm nay. Các chức năng POS, kho và sổ quỹ vẫn hoạt động bình thường 100%.',
         preFiltered: true,
         pendingActions: [],
         toolRounds: 0,
         modelUsed: 'quota-guard-0d',
-      };
+      });
     }
 
     let released = false;
@@ -1486,7 +1693,15 @@ function registerSikRoutes(app, {
       aiConfig.prompt ? `Hướng dẫn bổ sung: ${aiConfig.prompt}` : '',
     ].filter(Boolean).join('\n');
 
-    const history = sanitizeChatHistory(request.body?.history);
+    let history = sanitizeChatHistory(request.body?.history);
+    if (!history.length && requestedThreadId) {
+      history = await loadThreadContextHistory(pool, {
+        userId: auth.userId,
+        storeId,
+        threadId: requestedThreadId,
+        limit: 6,
+      });
+    }
     const messages = [...history, { role: 'user', content: preFilter.text }];
     const pendingCollector = [];
     const uiActionsCollector = [];
@@ -1518,7 +1733,7 @@ function registerSikRoutes(app, {
         const toolCalls = Array.isArray(lastTurn.toolCalls) ? lastTurn.toolCalls.slice(0, MAX_TOOL_CALLS_PER_ROUND) : [];
         if (!toolCalls.length) {
           await recordTokens(totalPromptTokens, totalOutputTokens);
-          return {
+          return finishReply({
             reply: lastTurn.text || 'Đã hoàn tất kiểm tra.',
             pendingActions: pendingCollector,
             uiActions: uiActionsCollector,
@@ -1526,7 +1741,7 @@ function registerSikRoutes(app, {
             modelUsed: lastTurn.modelUsed,
             providerUsed: lastTurn.providerUsed,
             preFiltered: false,
-          };
+          });
         }
 
         toolRounds += 1;
@@ -1567,7 +1782,7 @@ function registerSikRoutes(app, {
       anyTurnSucceeded = true;
       addUsage(finalTurn.usage);
       await recordTokens(totalPromptTokens, totalOutputTokens);
-      return {
+      return finishReply({
         reply: finalTurn.text || (pendingCollector.length ? `Đã tạo ${pendingCollector.length} đề xuất chờ bạn bấm Xác nhận.` : 'Đã hoàn tất tra cứu.'),
         pendingActions: pendingCollector,
         uiActions: uiActionsCollector,
@@ -1575,7 +1790,7 @@ function registerSikRoutes(app, {
         modelUsed: finalTurn.modelUsed,
         providerUsed: finalTurn.providerUsed,
         preFiltered: false,
-      };
+      });
     } catch (err) {
       if (!anyTurnSucceeded) {
         await releaseQuota();
