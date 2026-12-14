@@ -240,6 +240,24 @@ async function applyMigrations(db, migrationsDirectory) {
       GRANT SELECT, INSERT, UPDATE ON public.pos_prebill_events TO slink_app;
       REVOKE ALL ON public.consumed_security_tickets FROM slink_app;
       GRANT SELECT, INSERT, DELETE ON public.consumed_security_tickets TO slink_app;
+      DO $$
+      BEGIN
+        IF to_regclass('public.sik_pending_actions') IS NOT NULL THEN
+          REVOKE DELETE, TRUNCATE ON public.sik_pending_actions FROM slink_app;
+          GRANT SELECT, INSERT, UPDATE ON public.sik_pending_actions TO slink_app;
+        END IF;
+        IF to_regclass('public.sik_automations') IS NOT NULL THEN
+          REVOKE DELETE, TRUNCATE ON public.sik_automations FROM slink_app;
+          GRANT SELECT, INSERT, UPDATE ON public.sik_automations TO slink_app;
+        END IF;
+        IF to_regclass('public.sik_automation_runs') IS NOT NULL THEN
+          REVOKE UPDATE, DELETE, TRUNCATE ON public.sik_automation_runs FROM slink_app;
+          GRANT SELECT, INSERT ON public.sik_automation_runs TO slink_app;
+        END IF;
+        IF to_regprocedure('public.platform_sik_runtime_config()') IS NOT NULL THEN
+          GRANT EXECUTE ON FUNCTION public.platform_sik_runtime_config() TO slink_app;
+        END IF;
+      END $$;
   `);
 }
 

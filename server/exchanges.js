@@ -5,6 +5,7 @@ const { ApiError, authenticate, requireCsrf } = require('./auth');
 const { UUID_PATTERN, withStore } = require('./db');
 const { lockActiveCashSession } = require('./cash-register');
 const { insertCashMovement } = require('./cashbook-ledger');
+const { assertPeriodOpen } = require('./finance-period-lock');
 const { quantityMilli, quantityText, distributeDiscount } = require('./sales');
 const { deductBatchesFefo } = require('./batches');
 const { getPosMaxDiscountPct, requirePermission } = require('./rbac');
@@ -758,6 +759,7 @@ function registerExchangeRoutes(app, { pool, env }) {
         return { status: rec.response_status, body: rec.response_body, replayed: true };
       }
 
+      await assertPeriodOpen(client, storeId);
       const responseBody = await executeExchangeTransaction(client, storeId, auth.userId, orderId, req, membership);
       await client.query(
         `UPDATE idempotency_records SET response_status = 201, response_body = $4::jsonb, completed_at = now()

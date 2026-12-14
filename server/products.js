@@ -971,16 +971,6 @@ function registerProductRoutes(app, { pool, env }) {
             next.unit, next.salePriceVnd, next.costVnd, next.lowStockThreshold, item.version]
         );
         if (!updated.rowCount) throw new ApiError(409, 'version_conflict', `Dòng ${item.sourceLine}: sản phẩm vừa được thay đổi. Không có dòng nào được cập nhật.`);
-        if (next.inventoryTracked && !old.inventory_tracked) {
-          await client.query(
-            `INSERT INTO inventory_balances (store_id, warehouse_id, product_id, on_hand, reserved)
-             SELECT $1, w.id, $2, 0, 0
-             FROM warehouses w
-             WHERE w.store_id = $1 AND w.status = 'active'
-             ON CONFLICT (store_id, warehouse_id, product_id) DO NOTHING`,
-            [storeId, productId]
-          );
-        }
         if (next.costVnd !== Number(old.cost_vnd)) {
           await client.query(
             `INSERT INTO product_cost_history (store_id, product_id, unit_cost_vnd, source_type, actor_user_id)

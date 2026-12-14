@@ -7,6 +7,7 @@ const { UUID_PATTERN, withStore } = require('./db');
 const { allowedWarehouseIds } = require('./warehouse-access');
 const { lockActiveCashSession } = require('./cash-register');
 const { insertCashMovement } = require('./cashbook-ledger');
+const { assertPeriodOpen } = require('./finance-period-lock');
 const { registerFinanceVoucherRoutes } = require('./finance-vouchers');
 const { hasPermission, requirePermission } = require('./rbac');
 
@@ -576,6 +577,7 @@ function registerFinanceRoutes(app, { pool, env }) {
         return { status: record.response_status, body: record.response_body, replayed: true };
       }
       if (method === 'cash') await client.query('SELECT id FROM stores WHERE id = $1 FOR UPDATE', [storeId]);
+      await assertPeriodOpen(client, storeId);
       const cashSessionId = method === 'cash'
         ? await lockActiveCashSession(client, storeId, { cashOutVnd: amount })
         : null;
@@ -720,6 +722,7 @@ function registerFinanceRoutes(app, { pool, env }) {
         }
       }
       await beginOffline(client, offline);
+      await assertPeriodOpen(client, storeId, offline?.occurredAt || null);
       const movementId = randomUUID();
       const cashSessionId = method === 'cash'
         ? await lockActiveCashSession(client, storeId, { cashOutVnd: direction === 'out' ? amount : 0n })

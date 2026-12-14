@@ -279,8 +279,9 @@ async function runViewportAudit(browser, origin, viewport, label) {
     }
     await exitPosIfFullscreen();
     await page.evaluate(() => window.Slink.fn.routeTo('dashboard'));
-    await page.waitForSelector('.onboarding-card');
-    assert.ok(await page.locator('.onboarding-card').isVisible(), `${label}: onboarding checklist must show on dashboard when incomplete`);
+    await page.waitForSelector('.dashboard-real-numbers');
+    assert.equal(await page.locator('.onboarding-card').count(), 0, `${label}: dashboard must not render removed onboarding checklist`);
+    assert.equal(await page.locator('#topbar-role-pill, .topbar-font-controls, .topbar .help-button, #sidebar-sik-btn').count(), 0, `${label}: minimal topbar/sidebar must stay clean`);
     await page.waitForSelector('.chart-svg');
     await assertNoHorizontalOverflow(page, `${label}:dashboard`);
     if (process.env.SLINK_E2E_SCREENSHOT_DIR) {
@@ -812,13 +813,24 @@ async function runViewportAudit(browser, origin, viewport, label) {
       await page.screenshot({ path: path.join(process.env.SLINK_E2E_SCREENSHOT_DIR, `${label}-settings.png`) });
     }
 
-    await page.locator('.topbar .help-button:visible').first().click();
-    await page.waitForSelector('.help-shortcut-grid', { timeout: 5000 });
-    assert.match(await page.locator('#modal-title').textContent() || '', /Hướng dẫn sử dụng/);
-    assert.equal(await page.locator('.help-shortcut-item').count(), 6, `${label}: Help modal must display 6 POS shortcuts`);
-    await assertNoHorizontalOverflow(page, `${label}:help-modal`);
-    await page.locator(".modal [data-action='close-modal']").first().click();
-    await page.locator('#modal').waitFor({ state: 'hidden' });
+    // Minimal SIK Chat-Only + `/` slash command popup verification
+    if (viewport.width < 768) {
+      await page.locator("[data-sik-mobile-mode='sik']").click();
+    } else {
+      await page.locator('#topbar-sik-btn').click();
+    }
+    await page.waitForSelector('#sik-pane:not([hidden])', { timeout: 5000 });
+    assert.equal(await page.locator('.sik-pane-tab').count(), 0, `${label}: SIK pane must remain chat-only with zero tabs`);
+    await page.fill("#sik-pane input[name='sikInput']", '/');
+    await page.waitForSelector('#sik-slash-menu:not([hidden])', { timeout: 5000 });
+    await page.locator("#sik-slash-menu [data-sik-slash-cmd='/doanhthu']").click();
+    await page.waitForSelector('#sik-pane .sik-msg.is-bot', { timeout: 10000 });
+    await assertNoHorizontalOverflow(page, `${label}:sik-slash`);
+    if (viewport.width < 768) {
+      await page.locator("[data-sik-mobile-mode='work']").click();
+    } else {
+      await page.locator("#sik-pane [data-sik-close]").click();
+    }
 
     // 10. Test Staff direct-create, dynamic role permissions, VN banks dropdown, Payroll (staffPayroll) & Radar subtabs
     await goToRoute('staff');

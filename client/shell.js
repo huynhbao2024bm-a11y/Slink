@@ -88,6 +88,7 @@
       S.dom.authRoot.innerHTML = S.fn.renderWebAuthLanding();
       S.dom.appShell.hidden = true;
       S.dom.authRoot.hidden = false;
+      S.fn.syncSikWidget?.();
       S.fn.setupLandingInteractions();
       return;
     }
@@ -141,6 +142,7 @@
       S.dom.authRoot.innerHTML = cardHtml;
       S.dom.appShell.hidden = true;
       S.dom.authRoot.hidden = false;
+      S.fn.syncSikWidget?.();
       S.fn.syncTabGliders?.(S.dom.authRoot);
       return;
     }
@@ -166,6 +168,7 @@
     document.title = `${title} — Slink`;
     S.dom.appShell.hidden = true;
     S.dom.authRoot.hidden = false;
+    S.fn.syncSikWidget?.();
     S.dom.authRoot.className = 'auth-screen is-web-auth';
 
     const existingPortal = S.dom.authRoot.querySelector('.auth-portal-wrap');
@@ -1421,6 +1424,13 @@
       topbarPosCta.classList.toggle('active', S.state.page === 'pos');
       topbarPosCta.setAttribute('aria-current', S.state.page === 'pos' ? 'page' : 'false');
     }
+    const sikAllowed = !isAffiliate && !S.state.authSession?.user?.impersonateStoreId && S.state.page !== 'pos';
+    const sidebarSikWrap = document.getElementById('sidebar-sik-wrap');
+    const topbarSikBtn = document.getElementById('topbar-sik-btn');
+    const mobileSikSwitcher = document.getElementById('mobile-sik-switcher');
+    if (sidebarSikWrap) sidebarSikWrap.hidden = !sikAllowed;
+    if (topbarSikBtn) topbarSikBtn.hidden = !sikAllowed;
+    if (mobileSikSwitcher) mobileSikSwitcher.hidden = !sikAllowed;
     document.getElementById('primary-nav').innerHTML = primaryNavHtml;
     const mobileNavEl = document.getElementById('mobile-nav');
     mobileNavEl.style.setProperty('--nav-count', String(visibleMobileNav.length + (moreBtnHtml ? 1 : 0)));
@@ -1442,8 +1452,10 @@
     const activeNavItem = allRendered.find(function (item) { return S.fn.isNavItemActive(item.route || item.id, item.subtab); });
     const invNames = { stock: 'Kho', purchases: 'Nhập hàng', 'supplier-returns': 'Trả hàng NCC', 'stock-count': 'Kiểm kê', transfers: 'Điều chuyển' };
     const fallbackNames = { dashboard: 'Tổng quan', pos: 'Bán hàng', products: 'Sản phẩm', orders: 'Đơn hàng', promotions: 'Khuyến mãi', customers: 'Khách hàng', suppliers: 'Nhà cung cấp', inventory: invNames[S.state.inventoryTab || 'stock'] || 'Kho', finance: 'Sổ quỹ', reports: 'Báo cáo', workspace: 'Chức năng', affiliate: 'Link của tôi', settings: 'Cài đặt', channels: 'Kênh bán', staff: 'Nhân viên', audit: 'Nhật ký', lodging: 'Phòng', dining: 'Phục vụ', wholesale: 'Đơn sỉ', 'order-detail': 'Chi tiết đơn', 'product-detail': 'Chi tiết sản phẩm' };
-    document.getElementById('crumb').textContent = isAffiliate ? 'Affiliate' : (wfMeta?.name || 'Slink');
-    document.getElementById('crumb-current').textContent = activeNavItem ? activeNavItem.label : (fallbackNames[S.state.page] || 'Cửa hàng');
+    const crumbEl = document.getElementById('crumb');
+    if (crumbEl) crumbEl.textContent = isAffiliate ? 'Affiliate' : (wfMeta?.name || 'Slink');
+    const crumbCurrentEl = document.getElementById('crumb-current');
+    if (crumbCurrentEl) crumbCurrentEl.textContent = activeNavItem ? activeNavItem.label : (fallbackNames[S.state.page] || 'Cửa hàng');
     S.fn.updateOfflineStatus();
   }
 
@@ -1543,6 +1555,7 @@
     });
     window.SlinkMoneyFields.enhance(S.dom.root);
     if (S.state.page === 'pos') S.fn.updateProductSelections();
+    S.fn.syncSikWidget?.();
     if (preservePos) {
       const picker = S.dom.root.querySelector('.pos-warehouse-picker details:not([hidden])');
       if (warehousePickerOpen && picker) picker.open = true;
@@ -1629,7 +1642,8 @@
     const email = S.fn.esc(user.email || '');
     const avatar = S.fn.esc(S.fn.initials(user.displayName || user.email || 'S'));
     const storeName = S.fn.esc(S.state.store.settings.storeName || 'Cửa hàng của bạn');
-    const body = `<div class='account-summary'><span class='account-avatar' aria-hidden='true'>${avatar}</span><div class='account-summary-copy'><strong>${displayName}</strong><span>${email}</span></div></div><div class='account-store'><span class='account-store-label'>Cửa hàng</span><strong>${storeName}</strong></div>`;
+    const roleLabel = S.fn.esc(S.fn.staffRoleName(S.state.store.role));
+    const body = `<div class='account-summary'><span class='account-avatar' aria-hidden='true'>${avatar}</span><div class='account-summary-copy'><strong>${displayName}</strong><span>${email}</span><small data-account-role>${roleLabel}</small></div></div><div class='account-store'><span class='account-store-label'>Cửa hàng</span><strong>${storeName}</strong></div>`;
     const switchButton = S.state.store.id && (S.state.authSession?.stores?.length || 0) > 1 ? `<button class='btn btn-secondary' data-action='store-picker'>Đổi cửa hàng</button>` : '';
     const footer = `${switchButton}<button class='btn btn-secondary' data-action='account-settings'>Cài đặt tài khoản</button><button class='btn btn-danger' data-action='logout'>Đăng xuất</button>`;
     S.fn.showModal('Tài khoản', '', body, footer);

@@ -30,6 +30,8 @@ const REQUIRED_COLUMNS = [
   ['platform_store_access', 'plan_tier'],
   ['platform_subscription_checkouts', 'plan_tier'],
   ['platform_vietqr_orders', 'plan_tier'],
+  ['sik_pending_actions', 'updated_at'],
+  ['sik_pending_actions', 'batch_group_id'],
 ];
 
 const REQUIRED_TABLES = [
@@ -62,6 +64,11 @@ const REQUIRED_TABLES = [
   'finance_period_locks',
   'einvoice_documents',
   'retail_holds_alterations',
+  'sik_pending_actions',
+  'sik_automations',
+  'sik_automation_runs',
+  'sik_chat_threads',
+  'sik_chat_messages',
 ];
 
 async function assertRuntimeSchema(pool) {
@@ -94,7 +101,7 @@ async function assertRuntimeSchema(pool) {
   ]);
 
   if (result.rows[0]?.compatible !== true) {
-    throw new Error('Database schema is behind this application. Apply migrations through 20261209140000_subscription_plan_tiers.sql before deploying.');
+    throw new Error('Database schema is behind this application. Apply migrations through 20261214150000_sik_chat_history.sql before deploying.');
   }
 }
 

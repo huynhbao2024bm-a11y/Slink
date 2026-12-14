@@ -5,6 +5,7 @@ const { ApiError, authenticate, requireCsrf } = require('./auth');
 const { UUID_PATTERN, withStore } = require('./db');
 const { lockActiveCashSession } = require('./cash-register');
 const { insertCashMovement } = require('./cashbook-ledger');
+const { assertPeriodOpen } = require('./finance-period-lock');
 const { findAccessibleWarehouse, requireWarehouseAccess, allowedWarehouseIds } = require('./warehouse-access');
 const { quantityMilli, quantityText } = require('./sales');
 const { hasPermission } = require('./rbac');
@@ -405,6 +406,7 @@ function registerSupplierReturnRoutes(app, { pool, env }) {
         return { status: rec.response_status, body: rec.response_body, replayed: true };
       }
 
+      await assertPeriodOpen(client, storeId);
       const prepared = await prepareSupplierReturnData(client, storeId, membership, req);
       const responseBody = await persistSupplierReturn(client, storeId, auth.userId, req, prepared);
 

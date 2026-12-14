@@ -1,6 +1,7 @@
 'use strict';
 const MarkdownIt = require('markdown-it');
 const { ApiError } = require('./auth');
+const { assertSafeOutboundUrl } = require('./providers/safe-url');
 
 const DOCUMENTS = new Map([
   ['terms','Điều khoản sử dụng'], ['privacy','Chính sách bảo vệ dữ liệu cá nhân'],
@@ -189,6 +190,21 @@ const DEFAULT_CONFIG_ENTRIES = {
     loginMaxAttempts: 5,
     pwaVersionNote: 'Bản ổn định Production',
   },
+  'ai-sik': {
+    enabled: true,
+    provider: 'gemini',
+    model: 'gemini-3-flash-preview',
+    fallbackModel: 'gemini-2.5-flash',
+    openaiBaseUrl: '',
+    openaiModel: '',
+    prompt: '',
+    maxTokens: 1536,
+    temperature: 0.2,
+    circuitBreakerDailyLimit: 1500,
+    circuitBreakerSpikeFactor: 3,
+    circuitBreakerMinBaseline: 20,
+    circuitBreakerManualOpen: false,
+  },
 };
 
 function validateConfig(key, revision, input) {
@@ -213,6 +229,16 @@ function validateConfig(key, revision, input) {
     return invalid();
   };
   const urlHasCreds = parsed => Boolean(parsed.username || parsed.password);
+  const strictOutboundUrl = (value, label) => {
+    const raw = string(value, 1000);
+    if (!raw) return '';
+    if (raw.startsWith('/')) return invalid();
+    try {
+      return assertSafeOutboundUrl(raw, { allowLocalInTest: false, label }).href;
+    } catch {
+      return invalid();
+    }
+  };
   integer(revision, 0, 2147483646);
   if (!input || typeof input !== 'object' || Array.isArray(input)) return invalid();
   if (DOCUMENTS.has(key)) {
@@ -308,7 +334,7 @@ function validateConfig(key, revision, input) {
     const eInvoiceHub = Array.isArray(input.eInvoiceHub) ? input.eInvoiceHub.slice(0, 20).map(h => ({
       provider: string(h?.provider || '', 64),
       label: string(h?.label || '', 120),
-      endpoint: url(h?.endpoint || ''),
+      endpoint: strictOutboundUrl(h?.endpoint || '', 'eInvoiceHub'),
       enabled: boolean(Boolean(h?.enabled)),
     })).filter(h => h.provider) : [];
     return { rules, reportHeaderNote: string(input.reportHeaderNote || '', 400), eInvoiceHub };
@@ -381,6 +407,30 @@ function validateConfig(key, revision, input) {
       temperature: input.temperature == null ? null : typeof input.temperature === 'number' && input.temperature >= 0 && input.temperature <= 2 ? input.temperature : invalid(),
       inputPerMillionVnd: input.inputPerMillionVnd == null ? null : integer(input.inputPerMillionVnd,0,1000000000),
       outputPerMillionVnd: input.outputPerMillionVnd == null ? null : integer(input.outputPerMillionVnd,0,1000000000) };
+  }
+  if (key === 'ai-sik') {
+    const provider = string(input.provider || 'gemini', 40).toLowerCase();
+    if (!['gemini', 'openai_compatible'].includes(provider)) return invalid();
+    const modelId = value => {
+      const name = string(value || '', 120);
+      if (name && !/^[a-zA-Z0-9._:/-]+$/.test(name)) return invalid();
+      return name;
+    };
+    return {
+      enabled: boolean(input.enabled ?? true),
+      provider,
+      model: modelId(input.model || 'gemini-3-flash-preview'),
+      fallbackModel: modelId(input.fallbackModel ?? input.fallback ?? ''),
+      openaiBaseUrl: strictOutboundUrl(input.openaiBaseUrl || '', 'openaiBaseUrl'),
+      openaiModel: modelId(input.openaiModel || ''),
+      prompt: string(input.prompt || '', 8000),
+      maxTokens: integer(input.maxTokens ?? 1536, 256, 8192),
+      temperature: input.temperature == null ? 0.2 : typeof input.temperature === 'number' && input.temperature >= 0 && input.temperature <= 2 ? input.temperature : invalid(),
+      circuitBreakerDailyLimit: integer(input.circuitBreakerDailyLimit ?? 1500, 10, 1000000),
+      circuitBreakerSpikeFactor: integer(input.circuitBreakerSpikeFactor ?? 3, 2, 20),
+      circuitBreakerMinBaseline: integer(input.circuitBreakerMinBaseline ?? 20, 5, 10000),
+      circuitBreakerManualOpen: boolean(input.circuitBreakerManualOpen ?? false),
+    };
   }
   return invalid();
 }

@@ -1,10 +1,13 @@
 'use strict';
 
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { authenticate, requireCsrf, ApiError } = require('./auth');
 const { UUID_PATTERN, withStore } = require('./db');
 const { canAccessWarehouse } = require('./warehouse-access');
 const { hasPermission } = require('./rbac');
+const { insertCashMovement } = require('./cashbook-ledger');
+const { lockActiveCashSession } = require('./cash-register');
+const { assertPeriodOpen } = require('./finance-period-lock');
 
 const ROOT = '/api/stores/:storeId/ops';
 const roles = new Set(['owner', 'manager', 'cashier']);
@@ -78,6 +81,42 @@ async function audit(c, s, u, act, kind, rid, reason = '') {
   );
 }
 
+async function claimIdempotency(c, s, u, req, payload) {
+  const rawKey = req.headers?.['idempotency-key'];
+  const key = typeof rawKey === 'string' ? rawKey.trim() : '';
+  if (key.length < 8 || key.length > 200) {
+    fail(400, 'idempotency_key_required', 'Thiếu mã lưu thao tác an toàn (idempotency-key).');
+  }
+  const digest = createHash('sha256').update(JSON.stringify(payload ?? {})).digest();
+  const reserved = await c.query(
+    `INSERT INTO idempotency_records (store_id, actor_user_id, idempotency_key, request_hash)
+     VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING idempotency_key`,
+    [s, u, key, digest]
+  );
+  if (reserved.rowCount) return { key, replayed: false };
+  const prev = await c.query(
+    `SELECT request_hash, response_status, response_body FROM idempotency_records
+     WHERE store_id = $1 AND actor_user_id = $2 AND idempotency_key = $3 FOR UPDATE`,
+    [s, u, key]
+  );
+  const rec = prev.rows[0];
+  if (!rec || !Buffer.from(rec.request_hash).equals(digest)) {
+    fail(409, 'idempotency_conflict', 'Mã lưu thao tác đã được dùng cho dữ liệu khác.');
+  }
+  if (!rec.response_status || !rec.response_body) {
+    fail(409, 'request_in_progress', 'Yêu cầu đang được xử lý. Hãy thử lại sau.');
+  }
+  return { key, replayed: true, code: rec.response_status, data: rec.response_body };
+}
+
+async function saveIdempotency(c, s, u, key, status, data) {
+  await c.query(
+    `UPDATE idempotency_records SET response_status = $4, response_body = $5::jsonb, completed_at = now()
+     WHERE store_id = $1 AND actor_user_id = $2 AND idempotency_key = $3`,
+    [s, u, key, status, JSON.stringify(data)]
+  );
+}
+
 function registerOpsExtensionsRoutes(app, { pool, env }) {
   function add(method, suffix, handle, policy = 'pos') {
     app.route({
@@ -92,6 +131,7 @@ function registerOpsExtensionsRoutes(app, { pool, env }) {
           assertOpsPolicy(m, policy);
           return handle(c, s, user.userId, req, m);
         });
+        if (out.replayed) res.header('idempotent-replayed', 'true');
         return res.code(out.code || 200).send(out.data);
       }
     });
@@ -158,7 +198,13 @@ function registerOpsExtensionsRoutes(app, { pool, env }) {
       grossProfitVnd: (BigInt(r.revenue_vnd) - BigInt(r.cogs_vnd)).toString()
     }));
     const totalOutflow = (await c.query(
-      `SELECT COALESCE(SUM(amount_vnd), 0)::text AS out_vnd FROM cash_movements WHERE store_id=$1 AND direction='out'`,
+      `SELECT COALESCE(SUM(CASE WHEN cm.movement_kind = 'reversal' THEN -cm.amount_vnd ELSE cm.amount_vnd END), 0)::text AS out_vnd
+       FROM cash_movements cm
+       LEFT JOIN cash_movements orig ON orig.store_id = cm.store_id AND orig.id = cm.reverses_movement_id
+       WHERE cm.store_id = $1
+         AND COALESCE(orig.direction, cm.direction) = 'out'
+         AND cm.movement_kind <> 'transfer'
+         AND cm.transfer_group_id IS NULL`,
       [s]
     )).rows[0].out_vnd;
     return { data: { byWarehouse, totalCashOutflowVnd: totalOutflow } };
@@ -346,40 +392,95 @@ function registerOpsExtensionsRoutes(app, { pool, env }) {
     const conditionGrade = ['good', 'dirty', 'damaged'].includes(b.conditionGrade) ? b.conditionGrade : 'good';
     const reason = txt(b.reason, 2, 240, 'Lý do trả hàng');
     const customerId = b.customerId ? id(b.customerId) : null;
-    if (conditionGrade === 'good') {
-      await c.query(
+    if (method === 'store_credit' && !customerId) {
+      bad('Cần chọn khách hàng khi hoàn tiền vào ví/công nợ khách hàng.');
+    }
+
+    const idem = await claimIdempotency(c, s, u, req, {
+      warehouseId, productId, qty, refundVnd, method, conditionGrade, reason, customerId,
+    });
+    if (idem.replayed) return idem;
+    await assertPeriodOpen(c, s);
+
+    const whRes = await c.query(`SELECT id, status FROM warehouses WHERE store_id=$1 AND id=$2 FOR SHARE`, [s, warehouseId]);
+    if (!whRes.rowCount || whRes.rows[0].status !== 'active') fail(409, 'warehouse_inactive', 'Kho không tồn tại hoặc đã ngừng hoạt động.');
+    const prodRes = await c.query(
+      `SELECT id, status, sale_price_vnd::text AS sale_price_vnd, inventory_tracked, serial_tracked
+       FROM products WHERE store_id=$1 AND id=$2 FOR SHARE`,
+      [s, productId]
+    );
+    if (!prodRes.rowCount) fail(404, 'product_not_found', 'Không tìm thấy sản phẩm.');
+    const product = prodRes.rows[0];
+    if (product.status !== 'active') fail(409, 'product_inactive', 'Sản phẩm đã ngừng kinh doanh.');
+    if (product.serial_tracked) fail(409, 'serial_return_requires_order', 'Hàng theo dõi serial cần hoàn trả theo hóa đơn gốc.');
+
+    const maxRefundVnd = BigInt(product.sale_price_vnd) * BigInt(qty);
+    if (BigInt(refundVnd) > maxRefundVnd) {
+      fail(409, 'over_refund_not_allowed', 'Số tiền hoàn không được vượt quá đơn giá bán hiện tại nhân số lượng trả.');
+    }
+
+    if (customerId) {
+      const custRes = await c.query(`SELECT id, status FROM customers WHERE store_id=$1 AND id=$2 FOR UPDATE`, [s, customerId]);
+      if (!custRes.rowCount || custRes.rows[0].status !== 'active') fail(404, 'customer_not_found', 'Không tìm thấy khách hàng.');
+    }
+
+    const returnId = randomUUID();
+    if (conditionGrade === 'good' && product.inventory_tracked) {
+      const balUpd = await c.query(
         `INSERT INTO inventory_balances(store_id, warehouse_id, product_id, on_hand)
          VALUES($1,$2,$3,$4::numeric)
-         ON CONFLICT (store_id, warehouse_id, product_id) DO UPDATE SET on_hand=inventory_balances.on_hand+$4::numeric, version=inventory_balances.version+1, updated_at=now()`,
+         ON CONFLICT (store_id, warehouse_id, product_id) DO UPDATE SET on_hand=inventory_balances.on_hand+$4::numeric, version=inventory_balances.version+1, updated_at=now()
+         RETURNING on_hand::text AS on_hand`,
         [s, warehouseId, productId, qty]
       );
+      await c.query(
+        `INSERT INTO inventory_movements(store_id, warehouse_id, product_id, movement_type, quantity_delta, quantity_after, reason, source_type, source_id, actor_user_id)
+         VALUES($1,$2,$3,'return',$4::numeric,$5::numeric,$6,'retail_unlinked_return',$7,$8)`,
+        [s, warehouseId, productId, qty, balUpd.rows[0].on_hand, reason, returnId, u]
+      );
     }
+
     let cmId = null;
     if (BigInt(refundVnd) > 0n && method !== 'store_credit') {
-      if (method === 'cash') {
-        const bal = await c.query(
-          `SELECT COALESCE(SUM(CASE WHEN COALESCE(orig.direction, cm.direction) = 'in' THEN (CASE WHEN cm.movement_kind = 'reversal' THEN -cm.amount_vnd ELSE cm.amount_vnd END)
-                                    ELSE -(CASE WHEN cm.movement_kind = 'reversal' THEN -cm.amount_vnd ELSE cm.amount_vnd END) END), 0)::text AS cash_balance
-           FROM cash_movements cm LEFT JOIN cash_movements orig ON orig.store_id = cm.store_id AND orig.id = cm.reverses_movement_id
-           WHERE cm.store_id = $1 AND COALESCE(orig.method, cm.method) = 'cash'`,
-          [s]
-        );
-        if (BigInt(bal.rows[0].cash_balance) < BigInt(refundVnd)) fail(409, 'insufficient_cash_drawer', 'Quỹ tiền mặt không đủ để hoàn tiền.');
-      }
-      const shift = method === 'cash' ? await c.query("SELECT id FROM cash_register_sessions WHERE store_id=$1 AND status='open' FOR UPDATE", [s]) : { rows: [] };
-      cmId = (await c.query(
-        `INSERT INTO cash_movements(store_id, direction, category, amount_vnd, method, source_type, source_id, note, actor_user_id, cash_session_id)
-         VALUES($1,'out','Hoàn trả hàng không hóa đơn',$2::bigint,$3,'retail_unlinked_return',$4,$5,$6,$7) RETURNING id`,
-        [s, refundVnd, method, productId, reason, u, shift.rows[0]?.id || null]
-      )).rows[0].id;
+      const cashSessionId = method === 'cash'
+        ? await lockActiveCashSession(c, s, { cashOutVnd: BigInt(refundVnd) })
+        : null;
+      const inserted = await insertCashMovement(c, {
+        storeId: s,
+        direction: 'out',
+        category: 'Hoàn trả hàng không hóa đơn',
+        amountVnd: refundVnd,
+        method,
+        sourceType: 'retail_unlinked_return',
+        sourceId: returnId,
+        note: reason,
+        actorUserId: u,
+        cashSessionId,
+        includeInPnl: true,
+        counterpartyKind: customerId ? 'customer' : null,
+        counterpartyId: customerId || null,
+      });
+      cmId = inserted.id;
     }
+
     const q = await c.query(
-      `INSERT INTO retail_unlinked_returns(store_id, customer_id, warehouse_id, product_id, quantity, refund_vnd, method, condition_grade, reason, cash_movement_id)
-       VALUES($1,$2,$3,$4,$5,$6::bigint,$7,$8,$9,$10) RETURNING id, condition_grade, refund_vnd::text, method`,
-      [s, customerId, warehouseId, productId, qty, refundVnd, method, conditionGrade, reason, cmId]
+      `INSERT INTO retail_unlinked_returns(id, store_id, customer_id, warehouse_id, product_id, quantity, refund_vnd, method, condition_grade, reason, cash_movement_id)
+       VALUES($1,$2,$3,$4,$5,$6,$7::bigint,$8,$9,$10,$11) RETURNING id, condition_grade, refund_vnd::text, method`,
+      [returnId, s, customerId, warehouseId, productId, qty, refundVnd, method, conditionGrade, reason, cmId]
     );
+
+    if (method === 'store_credit' && BigInt(refundVnd) > 0n) {
+      await c.query(
+        `INSERT INTO customer_ledger_entries(store_id, customer_id, entry_type, credit_vnd, source_type, source_id, note, actor_user_id)
+         VALUES($1,$2,'return_credit',$3::bigint,'retail_unlinked_return',$4,$5,$6)`,
+        [s, customerId, refundVnd, returnId, `Hoàn trả không hóa đơn: ${reason}`, u]
+      );
+    }
+
     await audit(c, s, u, 'unlinked_return_recorded', 'retail_unlinked_return', q.rows[0].id, conditionGrade);
-    return { code: 201, data: { unlinkedReturn: q.rows[0] } };
+    const data = { unlinkedReturn: q.rows[0] };
+    await saveIdempotency(c, s, u, idem.key, 201, data);
+    return { code: 201, data };
   }, true);
 
   // 6. Gift cards / prepaid wallet (CA-30, TT-20, CRM-16)
