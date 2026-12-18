@@ -27,9 +27,11 @@ jobs:
           require-lockfile: true
           cache: true
       - run: pnpm test
+      - run: pnpm prod:preflight
       - run: docker build --target runtime --tag slink:release-check .
 
   release:
+    if: github.ref == 'refs/heads/main'
     needs: acceptance
     runs-on: ubuntu-24.04
     environment: production
@@ -99,12 +101,23 @@ jobs:
       - name: Apply and verify migrations
         env:
           PG_SSL_CA_FILE: ${{ github.workspace }}/supabase-ca.crt
+          GH_TOKEN: ${{ github.token }}
         run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA" || {
+            echo 'main changed before migration. Restart the release from current main.' >&2
+            exit 1
+          }
           node server/migrate.js
           node scripts/postgres-role-check.js
       - name: Deploy exactly the checked commit
         id: deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA" || {
+            echo 'main changed after migration. Do not deploy a stale build. Verify schema and restart from current main.' >&2
+            exit 1
+          }
           result=$(curl --fail-with-body --silent --show-error \
             -X POST -H "Authorization: Bearer $RENDER_API_KEY" -H 'Content-Type: application/json' \
             --data "{\"commitId\":\"$GITHUB_SHA\"}" \

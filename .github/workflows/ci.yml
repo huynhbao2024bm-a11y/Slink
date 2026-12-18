@@ -76,6 +76,9 @@ jobs:
       - name: Run acceptance suite
         run: pnpm test
 
+      - name: Check the integrated release before packaging
+        run: pnpm prod:preflight
+
       - name: Verify Control Plane on native PostgreSQL with the application role
         env:
           NODE_ENV: test
@@ -92,6 +95,7 @@ jobs:
           CREATE DATABASE slink_control_plane_ci OWNER slink_migrator;
           SQL
           node server/migrate.js
+          node scripts/postgres-role-check.js
           node --test server/test/control-plane-v2.test.js
 
   container:

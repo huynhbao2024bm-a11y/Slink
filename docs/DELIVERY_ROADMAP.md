@@ -1,5 +1,21 @@
 # Slink — Delivery roadmap and evidence ledger
 
+## 2026-12-18 — Giữ đúng tồn theo lô và chặn phát hành sai phiên bản
+
+**Trạng thái** · Đạt kiểm thử cục bộ trên nhánh `codex/production-integrity` từ `dffc9ea`. Chưa triển khai thay đổi lên dịch vụ thật.
+
+| Mục tiêu | Phạm vi và điều kiện | Bằng chứng |
+| --- | --- | --- |
+| Giữ đúng tiền và hàng | Xử lý lô cùng giao dịch ghi kho. Khi bán hoặc chuyển kho, loại lô cách ly và hết hạn theo ngày của cửa hàng. Đơn thiếu hàng phải bị từ chối toàn bộ. | Bộ kiểm thử Node đạt 203/203. PostgreSQL tạm nhận hai lần cùng mã nhập nhưng chỉ cộng một lần. Hai quầy cùng mua đơn vị hợp lệ cuối cùng khi còn một đơn vị hết hạn cho một kết quả 201 và một 409. Thẻ kho chỉ có một lần xuất. |
+| Truy lại nguồn hàng | Ghi số lượng từng lô trên thẻ kho. Chuyển từng phần, nhận hàng trả và hủy đơn chưa thanh toán sử dụng lịch sử xuất. Tách nhập mới, gán hàng đã có và kiểm từng lô. | Đã thử nhận điều chuyển thành hai đợt, phân bổ nhiều lô, hoàn hàng đã thanh toán, hủy đơn ghi nợ, đếm riêng một lô và xung đột phiên bản. Giao dịch cũ thiếu lịch sử và trả một phần không xác định được lô cần người dùng gán lại. |
+| Không nhân đôi khi mất phản hồi | Lưu nội dung và mã yêu cầu theo người dùng và cửa hàng. Đối chiếu máy chủ trước khi báo hoàn tất. Bán hàng theo lô cần mạng để xác minh tình trạng lô. | Chrome 390×844 mô phỏng mất phản hồi sau khi ghi, tải lại rồi gửi cùng mã, tồn vẫn là 10. Chrome 1366×768 nhập thêm 3, kết quả 13. Kiểm lô riêng không phát sinh hàng chưa gán. |
+| Mở ứng dụng khi mất mạng | Giới hạn bộ nhớ đệm ứng dụng theo phiên bản. Bỏ ảnh khi máy chủ từ chối quyền. | Chrome đã mở trang liên hệ, cắt mạng và tải lại đúng giao diện Android. APK debug biên dịch thành công, kiểm tra chữ ký thử và 68 tệp web đóng gói. Chưa ký phát hành hoặc nghiệm thu nâng cấp trên máy thật. |
+| Khôi phục và cập nhật có kiểm soát | Sao lưu, xác minh, cập nhật dữ liệu, kiểm tra quyền và cơ chế ghi lô, rồi triển khai đúng mã. | Kiểm tra trước phát hành đạt cho 87 migration. PostgreSQL 18 tạm khôi phục bản sao mã hóa, đối chiếu 134 bảng từng dòng, các bộ đếm, sổ và lịch sử, đăng nhập và đọc danh mục qua quyền ứng dụng. Không dùng dữ liệu khách thật. Ba tệp quy trình GitHub đọc được. Chưa chạy quy trình mới trên GitHub. |
+
+Graphify cục bộ đọc mã, SQL và cấu hình hạ tầng. Lần quét cho 4.240 nút và 10.821 liên kết. Một số tệp giao diện không xuất được ký hiệu và phân tích Gradle chưa đầy đủ. Bằng chứng cho các phần này đến từ kiểm thử Chrome và bản dựng Android.
+
+**Trước khi phát hành** · Thực hiện [đối chiếu kho và cập nhật](DEPLOYMENT.md#đưa-sổ-lô-vào-vận-hành). Docker Engine cục bộ chưa chạy, cần kiểm tra ảnh container trên CI. Hai địa chỉ công khai trả HTTP 200 tại `/api/ready` trong lần kiểm tra bản đang phục vụ. Còn thiếu bằng chứng triển khai phiên bản này, diễn tập quay lui trên môi trường tương đương, nghiệm thu luồng nhà cung cấp, giao dịch tại cửa hàng thử và các cổng còn mở trong [quy chuẩn bàn giao](BUILD_CHARTER.md). Kết nối GHN thành công theo người dùng, chưa có bằng chứng đối soát cả vòng đời vận đơn.
+
 ## 2026-12-14 (Cập nhật v4) — Lịch sử chat SIK đồng bộ & Tối ưu tốc độ toàn diện Web/PWA + Android
 
 - **Scope (`codex/slink-sik-production-ops`):**

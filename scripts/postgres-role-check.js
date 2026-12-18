@@ -2,6 +2,7 @@ const path = require('node:path');
 const { existsSync } = require('node:fs');
 const { Pool } = require('pg');
 const { databaseTransportOptions } = require('../server/database-transport');
+const { assertRuntimeSchema } = require('../server/runtime-schema');
 
 const envFile = path.resolve(__dirname, '..', '.env');
 if (existsSync(envFile)) process.loadEnvFile(envFile);
@@ -18,6 +19,7 @@ const pool = new Pool({
 
 async function main() {
   try {
+    await assertRuntimeSchema(pool);
     const migrationRole = await pool.query(`
       SELECT current_user AS role_name, r.rolsuper, r.rolbypassrls,
         has_schema_privilege(current_user, 'public', 'CREATE') AS can_create_public_schema
