@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const { buildServer } = require('../index');
+const { withStore } = require('../db');
 const { openPGliteRuntime } = require('../pglite-runtime');
 
 function extractCookies(res) {
@@ -86,13 +87,13 @@ test('0.10.0: product batches FEFO deduction, expiring dashboard alert, bulk arc
   const lateDate = new Date(Date.now() + 120 * 86400000).toISOString().slice(0, 10);
 
   const b1 = await app.inject({
-    method: 'POST', url: `/api/stores/${storeId}/products/${p1.id}/batches`, headers,
+    method: 'POST', url: `/api/stores/${storeId}/products/${p1.id}/batches`, headers: { ...headers, 'idempotency-key': randomUUID() },
     payload: { batchCode: 'LO-SOON', expiryDate: soonDate, quantity: '3' },
   });
   assert.equal(b1.statusCode, 200);
 
   const b2 = await app.inject({
-    method: 'POST', url: `/api/stores/${storeId}/products/${p1.id}/batches`, headers,
+    method: 'POST', url: `/api/stores/${storeId}/products/${p1.id}/batches`, headers: { ...headers, 'idempotency-key': randomUUID() },
     payload: { batchCode: 'LO-LATE', expiryDate: lateDate, quantity: '5' },
   });
   assert.equal(b2.statusCode, 200);
@@ -122,7 +123,7 @@ test('0.10.0: product batches FEFO deduction, expiring dashboard alert, bulk arc
 
   // A selected later batch overrides FEFO, and changing that selection is a new payload.
   const b3 = await app.inject({
-    method: 'POST', url: `/api/stores/${storeId}/products/${p1.id}/batches`, headers,
+    method: 'POST', url: `/api/stores/${storeId}/products/${p1.id}/batches`, headers: { ...headers, 'idempotency-key': randomUUID() },
     payload: { batchCode: 'LO-PRIOR', expiryDate: soonDate, quantity: '2' },
   });
   assert.equal(b3.statusCode, 200, b3.body);
@@ -147,6 +148,80 @@ test('0.10.0: product batches FEFO deduction, expiring dashboard alert, bulk arc
   selectedPayload.items[0].batchId = prior.id;
   const changedSelection = await selectedSale();
   assert.equal(changedSelection.statusCode, 409, changedSelection.body);
+
+  const post = (path, payload, key = randomUUID()) => app.inject({
+    method: 'POST', url: `/api/stores/${storeId}${path}`, headers: { ...headers, 'idempotency-key': key }, payload,
+  });
+  const batchesPath = `/products/${p1.id}/batches`;
+  const lot = { batchCode: 'LO-OLD', expiryDate: '2020-01-02', quantity: '6' };
+  const receiptKey = randomUUID();
+  const older = await post(batchesPath, lot, receiptKey);
+  assert.equal(older.statusCode, 200, older.body);
+  assert.equal((await post(batchesPath, lot, receiptKey)).headers['idempotent-replayed'], 'true');
+  assert.equal((await post(batchesPath, { ...lot, quantity: '8' }, receiptKey)).statusCode, 409);
+  assert.equal((await post(batchesPath, { ...lot, expiryDate: lateDate })).statusCode, 409);
+  const quarantine = await post(`/ops/batches/${prior.id}/quarantine`, { quarantined: true, reason: 'Kiểm tra' });
+  assert.equal(quarantine.statusCode, 200, quarantine.body);
+  const readLots = async (query = '') => (await app.inject({
+    method: 'GET', url: `/api/stores/${storeId}/batches?productId=${p1.id}&includeEmpty=true${query}`, headers,
+  })).json().batches;
+  assert.deepEqual((await readLots('&sellableOnly=true')).map(b => b.id), [lateAfter.id]);
+  const sell = (quantity, batchId) => post('/sales', {
+    items: [{ productId: p1.id, quantity, batchId }],
+    tenders: [{ method: 'bank_transfer', amountReceivedVnd: String(quantity * 25000) }],
+  });
+  const totals = () => withStore(runtime.pool, userId, storeId, async client => (await client.query(
+    `SELECT (SELECT count(*)::int FROM orders WHERE store_id=$1) AS sales,
+      (SELECT count(*)::int FROM cash_movements WHERE store_id=$1) AS payments,
+      (SELECT count(*)::int FROM inventory_movements WHERE store_id=$1) AS postings,
+      (SELECT sum(on_hand)::text FROM inventory_balances WHERE store_id=$1 AND product_id=$2) AS stock`,
+    [storeId, p1.id]
+  )).rows[0]);
+  const before = await totals();
+  assert.equal(Number(before.stock), 11);
+  const card = await app.inject({ method: 'GET', url: `/api/stores/${storeId}/products/${p1.id}/stock-card`, headers });
+  assert.equal(card.statusCode, 200, card.body);
+  const split = card.json().movements.find(m => m.sourceId === sale.json().order.id);
+  assert.deepEqual(split.batchAllocations.map(b => [b.code, Number(b.quantity)]), [['LO-SOON', 3], ['LO-LATE', 1]]);
+  const missingKey = await app.inject({ method: 'POST', url: `/api/stores/${storeId}${batchesPath}`, headers, payload: lot });
+  assert.equal(missingKey.json().error.code, 'client_update_required');
+  for (const bad of [older.json().batch.id, prior.id]) {
+    const rejected = await sell(1, bad);
+    assert.equal(rejected.statusCode, 409, rejected.body);
+    assert.equal(rejected.json().error.code, 'batch_unavailable');
+  }
+  assert.equal((await sell(1, 'not-a-batch')).statusCode, 400);
+  const short = await sell(4);
+  assert.equal(short.statusCode, 409, short.body);
+  assert.equal(short.json().error.code, 'insufficient_batch_stock');
+  assert.deepEqual(await totals(), before);
+  assert.equal(Number((await readLots()).find(b => b.id === lateAfter.id).quantity), 3);
+  const auto = await sell(2);
+  assert.equal(auto.statusCode, 201, auto.body);
+  assert.equal(Number((await readLots()).find(b => b.id === lateAfter.id).quantity), 1);
+  const paidPath = `/orders/${auto.json().order.id}`;
+  const denied = await post(paidPath + '/void', {
+    reason: 'Khách chưa nhận hàng', stockConfirmed: true, warehouseId: prior.warehouse_id,
+  });
+  assert.equal(denied.json().error.code, 'payment_must_be_refunded');
+  const detail = await app.inject({ method: 'GET', url: `/api/stores/${storeId}${paidPath}`, headers });
+  const returned = await post(paidPath + '/returns', {
+    items: [{ orderLineId: detail.json().order.items[0].id, quantity: 2 }],
+    reason: 'Khách đổi ý', restockPolicy: 'restock', restockWarehouseId: prior.warehouse_id, refundMethod: 'bank_transfer',
+  });
+  assert.equal(returned.statusCode, 201, returned.body);
+  assert.equal(Number((await readLots()).find(b => b.id === lateAfter.id).quantity), 3);
+  const customer = await post('/customers', { name: 'Khách thử nghiệm' });
+  const credit = await post('/sales', {
+    customerId: customer.json().customer.id, items: [{ productId: p1.id, quantity: 1 }], tenders: [],
+  });
+  assert.equal(credit.statusCode, 201, credit.body);
+  const voided = await post(`/orders/${credit.json().order.id}/void`, {
+    reason: 'Khách chưa nhận hàng', stockConfirmed: true, warehouseId: prior.warehouse_id,
+  });
+  assert.equal(voided.statusCode, 200, voided.body);
+  assert.equal(Number((await readLots()).find(b => b.id === lateAfter.id).quantity), 3);
+  assert.equal((await totals()).stock, before.stock);
 
   // 4. Staff shifts: assign -> list -> check-in -> check-out -> delete
   const workDate = new Date().toISOString().slice(0, 10);

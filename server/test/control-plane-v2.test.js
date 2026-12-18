@@ -316,7 +316,7 @@ test('Control Plane v2: TOTP re-enroll guard, bootstrap ETag, /huong-dan, /legal
   assert.equal(product.statusCode, 200, product.body);
   const batchesUrl = storeApi + '/products/' + product.json().product.id + '/batches';
   const ownerBatch = await app.inject({
-    method: 'POST', url: batchesUrl, headers: ownerHeaders,
+    method: 'POST', url: batchesUrl, headers: { ...ownerHeaders, 'idempotency-key': randomUUID() },
     payload: { warehouseId: defaultId, batchCode: 'MAIN-FIXTURE', quantity: '0', costVnd: 5000 },
   });
   assert.equal(ownerBatch.statusCode, 200, ownerBatch.body);
@@ -334,21 +334,28 @@ test('Control Plane v2: TOTP re-enroll guard, bootstrap ETag, /huong-dan, /legal
   const staffHeaders = { ...ORIGIN_HDR, cookie: cookieHeader(staffLogin), 'x-csrf-token': csrfFrom(staffLogin) };
   const staffMe = (await app.inject({ method: 'GET', url: '/api/auth/me', headers: staffHeaders })).json();
   assert.deepEqual(staffMe.stores[0].allowed_warehouse_ids, [assigned]);
-  const received = await app.inject({ method: 'POST', url: batchesUrl, headers: staffHeaders,
+  const received = await app.inject({ method: 'POST', url: batchesUrl, headers: { ...staffHeaders, 'idempotency-key': randomUUID() },
     payload: { batchCode: 'ASSIGNED-FIXTURE', quantity: '1' } });
   assert.equal(received.statusCode, 200, received.body);
   assert.equal(received.json().batch.cost_vnd, null);
   const allowedList = await app.inject({ method: 'GET', url: storeApi + '/batches?includeEmpty=true', headers: staffHeaders });
   assert.equal(allowedList.statusCode, 200, allowedList.body);
   assert.deepEqual(allowedList.json().batches.map(batch => [batch.warehouse_id, batch.cost_vnd]), [[assigned, null]]);
-  const deniedCost = await app.inject({ method: 'POST', url: batchesUrl, headers: staffHeaders,
+  const deniedCost = await app.inject({ method: 'POST', url: batchesUrl, headers: { ...staffHeaders, 'idempotency-key': randomUUID() },
     payload: { batchCode: 'COST-FIXTURE', quantity: '1', costVnd: 10 } });
   assert.equal(deniedCost.statusCode, 403, deniedCost.body);
-  const deniedWarehouse = await app.inject({ method: 'POST', url: batchesUrl, headers: staffHeaders,
+  const deniedWarehouse = await app.inject({ method: 'POST', url: batchesUrl, headers: { ...staffHeaders, 'idempotency-key': randomUUID() },
     payload: { warehouseId: defaultId, batchCode: 'OTHER-WAREHOUSE', quantity: '1' } });
   assert.equal(deniedWarehouse.statusCode, 404, deniedWarehouse.body);
   const deniedDelete = await app.inject({ method: 'DELETE', url: storeApi + '/batches/' + ownerBatch.json().batch.id, headers: staffHeaders });
   assert.equal(deniedDelete.statusCode, 409, deniedDelete.body);
+  const foreignLot = ownerBatch.json().batch.id;
+  const deniedQuarantine = await app.inject({ method: 'POST', url: storeApi + '/ops/batches/' + foreignLot + '/quarantine',
+    headers: staffHeaders, payload: { quarantined: true } });
+  assert.equal(deniedQuarantine.statusCode, 404, deniedQuarantine.body);
+  const deniedPick = await app.inject({ method: 'GET', headers: staffHeaders,
+    url: storeApi + '/ops/batches/fefo-pick?productId=' + product.json().product.id + '&warehouseId=' + defaultId });
+  assert.equal(deniedPick.statusCode, 403, deniedPick.body);
   const ownerList = await app.inject({ method: 'GET', url: storeApi + '/batches?includeEmpty=true', headers: ownerHeaders });
   assert.equal(ownerList.json().batches.length, 2);
 

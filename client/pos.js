@@ -2986,15 +2986,22 @@
     const cartItem = S.state.cart.find(i => i.id === productId);
     if (!product || !cartItem) return;
     S.fn.showModal(`Chọn lô hàng · ${product.name}`, '', `<div class='empty-state'><strong>Đang tải…</strong></div>`, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Đóng</button>`);
+    const generation = S.state.modalGeneration;
+    const warehouseId = S.state.selectedWarehouseId || S.state.warehouses?.find(w => w.is_default)?.id || S.state.warehouses?.[0]?.id;
+    const stillOpen = () => generation === S.state.modalGeneration && !S.dom.modal.hidden && S.state.cart.includes(cartItem);
     try {
-      const wh = S.state.selectedWarehouseId ? `&warehouseId=${encodeURIComponent(S.state.selectedWarehouseId)}` : '';
-      const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/batches?productId=${encodeURIComponent(productId)}${wh}`);
+      if (!warehouseId) throw new Error('Hãy chọn kho xuất.');
+      const qs = new URLSearchParams({ productId, warehouseId, sellableOnly: 'true' });
+      const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/batches?${qs}`, { preferFresh: true, requireNetwork: true });
+      if (!stillOpen()) return;
       const batches = Array.isArray(res.batches) ? res.batches : [];
-      const rows = batches.map(b => `<tr><td><strong>${S.fn.esc(b.batch_code)}</strong></td><td>${b.expiry_date ? S.fn.esc(b.expiry_date) : '—'}</td><td class='text-right'>${S.fn.number(Number(b.quantity))}</td><td class='text-right'><button type='button' class='btn ${cartItem.batchId === b.id ? 'btn-primary' : 'btn-secondary'}' style='padding:4px 10px;font-size:12px' data-action='pos-select-batch' data-id='${S.fn.esc(productId)}' data-batch-id='${S.fn.esc(b.id)}' data-batch-code='${S.fn.esc(b.batch_code)}'>${cartItem.batchId === b.id ? 'Đang chọn' : 'Chọn lô'}</button></td></tr>`).join('');
-      const body = `<div class='table-wrap'><table class='data-table'><thead><tr><th>Mã lô</th><th>Hạn sử dụng</th><th class='text-right'>Tồn</th><th></th></tr></thead><tbody>${rows || `<tr><td colspan='4'><div class='empty-state'><strong>Chưa có lô còn tồn</strong></div></td></tr>`}</tbody></table></div>`;
+      const rows = batches.map(b => `<tr><td><strong>${S.fn.esc(b.batch_code)}</strong></td><td>${b.expiry_date ? S.fn.esc(b.expiry_date) : '—'}</td><td class='text-right'>${S.fn.number(Number(b.quantity))}</td><td class='text-right'><button type='button' class='btn ${cartItem.batchId === b.id ? 'btn-primary' : 'btn-secondary'}' style='padding:4px 10px;font-size:12px' ${Number(b.quantity) < cartItem.qty ? 'disabled' : ''} data-action='pos-select-batch' data-id='${S.fn.esc(productId)}' data-batch-id='${S.fn.esc(b.id)}' data-batch-code='${S.fn.esc(b.batch_code)}'>${Number(b.quantity) < cartItem.qty ? 'Không đủ' : cartItem.batchId === b.id ? 'Đang chọn' : 'Chọn lô'}</button></td></tr>`).join('');
+      const body = `<div class='table-wrap'><table class='data-table'><thead><tr><th>Mã lô</th><th>Hạn sử dụng</th><th class='text-right'>Tồn</th><th></th></tr></thead><tbody>${rows || `<tr><td colspan='4'><div class='empty-state'><strong>Chưa có lô đủ điều kiện bán</strong></div></td></tr>`}</tbody></table></div>`;
       const footer = `<button class='btn btn-secondary' type='button' data-action='pos-select-batch' data-id='${S.fn.esc(productId)}' data-batch-id='' data-batch-code=''>Tự chọn (FEFO)</button><button class='btn btn-secondary' type='button' data-action='close-modal'>Đóng</button>`;
       S.fn.showModal(`Chọn lô hàng · ${product.name}`, '', body, footer);
     } catch (error) {
+      if (!stillOpen()) return;
+      S.fn.closeModal();
       S.fn.toast('Chưa tải được lô hàng', error.message, 'error');
     }
   }

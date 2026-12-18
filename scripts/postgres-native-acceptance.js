@@ -1038,6 +1038,39 @@ async function run() {
     requireStatus(untaggedCustomerList, 200, 'Native customer tag filter after removal');
     assert.equal(untaggedCustomerList.json().total, 0);
     process.stdout.write('PASS native CRM tags, idempotent add, filtered customer list, CSV export and removal\n');
+    // Competing tills must not both consume the last unit. A second unit is
+    // physically present but expired, so a total-stock check alone cannot pass.
+    const batchRequest = (route, payload, key = randomUUID()) => app.inject({
+      method: 'POST', url: `/api/stores/${store.id}${route}`,
+      headers: { ...writeHeaders, 'idempotency-key': key }, payload,
+    });
+    const tracked = await batchRequest('/products', {
+      sku: 'LOT-' + suffix, name: 'Kiểm thử tồn lô', unit: 'hộp', salePriceVnd: 30000,
+      inventoryTracked: true, batchTracked: true,
+    });
+    requireStatus(tracked, 200, 'Create tracked product');
+    const lotProductId = tracked.json().product.id;
+    const lotPath = `/products/${lotProductId}/batch-operations`;
+    const lotPayload = { mode: 'receive', batchCode: 'SALEABLE', quantity: '1', warehouseId: channelWarehouse.id };
+    const intakeKey = randomUUID();
+    const intake = await Promise.all([batchRequest(lotPath, lotPayload, intakeKey), batchRequest(lotPath, lotPayload, intakeKey)]);
+    for (const response of intake) requireStatus(response, 200, 'Concurrent batch intake');
+    assert.equal(intake.filter(response => response.headers['idempotent-replayed'] === 'true').length, 1);
+    requireStatus(await batchRequest(lotPath, { ...lotPayload, batchCode: 'EXPIRED', expiryDate: '2001-01-01' }), 200, 'Expired lot fixture');
+    const purchaseLastUnit = () => batchRequest('/sales', {
+      warehouseId: channelWarehouse.id, items: [{ productId: lotProductId, quantity: 1 }],
+      tenders: [{ method: 'bank_transfer', amountReceivedVnd: '30000' }],
+    });
+    const competing = await Promise.all([purchaseLastUnit(), purchaseLastUnit()]);
+    assert.deepEqual(competing.map(r => r.statusCode).sort(), [201, 409]);
+    assert.equal(competing.find(r => r.statusCode === 409).json().error.code, 'insufficient_batch_stock');
+    const batchCard = await app.inject({ url: `/api/stores/${store.id}/products/${lotProductId}/stock-card`, headers });
+    requireStatus(batchCard, 200, 'Batch stock card');
+    const sales = batchCard.json().movements.filter(row => row.movementType === 'sale');
+    assert.equal(sales.length, 1);
+    assert.equal(Number(sales[0].quantityAfter), 1);
+    assert.deepEqual(sales[0].batchAllocations.map(row => row.code), ['SALEABLE']);
+    process.stdout.write('PASS native concurrent batch intake, last-unit sale and rollback with expired stock\n');
     requireStatus(await app.inject({ url: '/api/platform/overview', headers }), 403, 'Ordinary owner denied platform access');
     await assert.rejects(pool.query('INSERT INTO platform_admins(user_id) VALUES($1)', [userId]), error => error.code === '42501');
     const migrationPool = new Pool({ connectionString: process.env.MIGRATION_DATABASE_URL, max: 1 });

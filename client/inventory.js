@@ -24,7 +24,7 @@
     try {
       const warehouseQuery = requestWarehouseId ? `&warehouseId=${encodeURIComponent(requestWarehouseId)}` : '';
       const stockQuery = stockFilter === 'all' ? '' : `&stock=${stockFilter}`;
-      const result = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(requestStoreId)}/inventory?limit=100&offset=${Math.max(0, offset || 0)}&q=${encodeURIComponent(query || '')}${warehouseQuery}${stockQuery}`, { preferFresh: options.keepSearch === true || options.preferFresh === true });
+      const result = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(requestStoreId)}/inventory?limit=100&offset=${Math.max(0, offset || 0)}&q=${encodeURIComponent(query || '')}${warehouseQuery}${stockQuery}`, { preferFresh: options.keepSearch === true || options.preferFresh === true, requireNetwork: options.requireNetwork });
       if (!isCurrent()) return;
       if (!result.summary || !Array.isArray(result.movements) || (requestWarehouseId && result.warehouse?.id !== requestWarehouseId)) {
         throw new Error('Chưa có đủ dữ liệu của kho này. Thử lại khi có mạng.');
@@ -2396,28 +2396,45 @@
     const st = S.state.batchState;
     if (daysOverride !== undefined) st.expiringDays = daysOverride;
     const reqNum = ++st.requestNumber;
+    const storeId = S.state.store.id;
+    const warehouseId = S.state.selectedWarehouseId;
+    const isCurrent = () => st === S.state.batchState && reqNum === st.requestNumber &&
+      storeId === S.state.store.id && warehouseId === S.state.selectedWarehouseId;
+    if (st.storeId !== storeId || st.warehouseId !== warehouseId) {
+      Object.assign(st, { storeId, warehouseId, batches: [], unassigned: [], summary: null });
+    }
     st.loading = true;
     st.error = '';
     if (S.state.page === 'inventory' && S.state.inventoryTab === 'batches') S.fn.render();
     try {
       const wh = S.state.selectedWarehouseId ? `&warehouseId=${encodeURIComponent(S.state.selectedWarehouseId)}` : '';
       const exp = st.expiringDays && st.expiringDays !== 'all' ? `&expiringDays=${encodeURIComponent(st.expiringDays)}` : '';
-      const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/batches?${wh}${exp}`);
-      if (reqNum !== st.requestNumber) return;
+      const res = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(storeId)}/batches?${wh}${exp}`, { preferFresh: true, requireNetwork: true });
+      if (!isCurrent()) return false;
+      st.unassigned = Array.isArray(res.unassigned) ? res.unassigned : [];
       st.batches = Array.isArray(res.batches) ? res.batches : [];
       st.summary = res.summary || { expired_count: 0, expiring_7_count: 0, expiring_30_count: 0 };
       st.loading = false;
     } catch (error) {
-      if (reqNum !== st.requestNumber) return;
+      if (!isCurrent()) return false;
       st.loading = false;
       st.error = error.message;
     }
     if (S.state.page === 'inventory' && S.state.inventoryTab === 'batches') S.fn.render();
+    return !st.error;
   }
 
 
   S.fn.renderInventoryBatches = function renderInventoryBatches() {
     const st = S.state.batchState;
+    const pendingRows = (st.unassigned || []).map(row => {
+      const qty = Number(row.quantity);
+      const action = qty > 0
+        ? `<button type="button" class="btn btn-secondary" data-action="assign-product-batch" data-id="${S.fn.esc(row.product_id)}" data-warehouse="${S.fn.esc(row.warehouse_id)}">Gán lô</button>`
+        : '<span class="badge badge-danger">Cần kiểm kê</span>';
+      return `<tr><td><strong>${S.fn.esc(row.product_name)}</strong><br>${S.fn.esc(row.warehouse_name)}</td>
+        <td>${qty < 0 ? 'Vượt tồn ' : ''}${S.fn.number(Math.abs(qty))} ${S.fn.esc(row.unit)}</td><td>${action}</td></tr>`;
+    }).join('');
     const sum = st.summary || { expired_count: 0, expiring_7_count: 0, expiring_30_count: 0 };
     const filterPills = `<div class='pill-row' role='group' aria-label='Lọc hạn sử dụng'>${[['all', 'Tất cả lô còn tồn'], ['7', '≤ 7 ngày / Hết hạn'], ['30', '≤ 30 ngày'], ['60', '≤ 60 ngày']].map(([val, lbl]) => `<button type='button' class='pill ${String(st.expiringDays) === val ? 'active' : ''}' data-action='batch-expiry-filter' data-days='${val}'>${lbl}</button>`).join('')}</div>`;
     const rows = (st.batches || []).map(b => {
@@ -2432,55 +2449,152 @@
               ? `<span class='badge badge-warning'>Còn ${d} ngày</span>`
               : `<span class='badge badge-success'>Còn ${d} ngày</span>`;
       const thumbProduct = { name: b.product_name, imageUrl: b.image_content_type ? `/api/stores/${encodeURIComponent(S.state.store.id)}/products/${encodeURIComponent(b.product_id)}/image?v=${Number(b.image_version)}` : '' };
-      return `<tr><td><div class='product-cell'>${S.fn.productThumb(thumbProduct)}<span class='product-name-stack'><strong>${S.fn.esc(b.product_name)}</strong><small>${S.fn.esc(b.sku)}</small></span></div></td><td><strong>${S.fn.esc(b.batch_code)}</strong>${b.note ? `<div class='muted' style='font-size:11.5px'>${S.fn.esc(b.note)}</div>` : ''}</td><td>${S.fn.esc(b.warehouse_name)}</td><td>${b.expiry_date ? S.fn.esc(b.expiry_date) : '—'}</td><td>${badge}</td><td class='text-right'><strong>${S.fn.number(Number(b.quantity))} ${S.fn.esc(b.unit)}</strong></td><td class='text-right'>${S.fn.hasPerm('manageInventory') ? `<button type='button' class='btn btn-secondary' style='padding:4px 10px;font-size:12px' data-action='open-product-batches' data-id='${S.fn.esc(b.product_id)}'>＋ Nhập lô</button>` : ''}</td></tr>`;
+      return `<tr><td><div class='product-cell'>${S.fn.productThumb(thumbProduct)}<span class='product-name-stack'><strong>${S.fn.esc(b.product_name)}</strong><small>${S.fn.esc(b.sku)}</small></span></div></td><td><strong>${S.fn.esc(b.batch_code)}</strong>${b.note ? `<div class='muted' style='font-size:11.5px'>${S.fn.esc(b.note)}</div>` : ''}</td><td>${S.fn.esc(b.warehouse_name)}</td><td>${b.expiry_date ? S.fn.esc(b.expiry_date) : '—'}</td><td>${b.quarantined ? '<span class="badge badge-danger">Cách ly</span> ' : ''}${badge}</td><td class='text-right'><strong>${S.fn.number(Number(b.quantity))} ${S.fn.esc(b.unit)}</strong></td><td class='text-right'>${S.fn.hasPerm('editProducts') ? `<button type="button" class="btn btn-secondary" data-action="count-product-batch" data-batch-id="${S.fn.esc(b.id)}" data-id="${S.fn.esc(b.product_id)}" data-warehouse="${S.fn.esc(b.warehouse_id)}">Kiểm lô</button>
+        <button type='button' class='btn btn-secondary' data-action='open-product-batches' data-warehouse='${S.fn.esc(b.warehouse_id)}' data-id='${S.fn.esc(b.product_id)}'>＋ Nhập lô</button>` : ''}</td></tr>`;
     }).join('');
     return `<div class='stat-grid inventory-stats' style='margin-bottom:12px'>
       <article class='stat-card'><div class='stat-top'><span class='stat-label'>Đã hết hạn</span></div><div class='stat-value' style='color:var(--danger)'>${S.fn.number(sum.expired_count || 0)}</div></article>
       <article class='stat-card'><div class='stat-top'><span class='stat-label'>Sắp hết hạn (≤ 7 ngày)</span></div><div class='stat-value' style='color:var(--warning)'>${S.fn.number(sum.expiring_7_count || 0)}</div></article>
       <article class='stat-card'><div class='stat-top'><span class='stat-label'>Sắp hết hạn (≤ 30 ngày)</span></div><div class='stat-value'>${S.fn.number(sum.expiring_30_count || 0)}</div></article>
     </div>
+    ${pendingRows ? `<section class="panel"><div class="panel-header"><h2>Đối chiếu lô với tồn kho</h2></div>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>Mặt hàng</th><th>Chưa gán lô</th><th></th></tr></thead>
+      <tbody>${pendingRows}</tbody></table></div></section>` : ''}
     <section class='panel'><div class='panel-header' style='flex-wrap:wrap;gap:10px'><div><h2>Lô hàng &amp; Hạn sử dụng (FEFO)</h2></div>${filterPills}</div>
     ${st.error ? `<div class='auth-message error'>${S.fn.esc(st.error)}</div>` : ''}
     <div class='table-wrap'><table class='data-table'><thead><tr><th>Sản phẩm</th><th>Mã lô</th><th>Kho</th><th>Hạn sử dụng</th><th>Tình trạng</th><th class='text-right'>Tồn lô</th><th></th></tr></thead><tbody>${rows || `<tr><td colspan='7'><div class='empty-state'><strong>${st.loading ? 'Đang tải danh sách lô…' : 'Chưa có lô hàng'}</strong></div></td></tr>`}</tbody></table></div></section>`;
   }
 
 
-  S.fn.openProductBatchModal = function openProductBatchModal(productId) {
-    const product = S.fn.productById(productId);
-    if (!product) return;
-    const whOptions = (S.state.warehouses || []).map(w => `<option value='${S.fn.esc(w.id)}' ${w.id === S.state.selectedWarehouseId ? 'selected' : ''}>${S.fn.esc(w.name)}</option>`).join('');
-    const form = `<form id='entity-form' data-form='product-batch-add' data-id='${S.fn.esc(productId)}'><div class='form-grid'>
-      <div class='form-field'><label class='input-label' for='batch-code'>Mã lô (để trống tự tạo)</label><input class='input' id='batch-code' name='batchCode' maxlength='80' placeholder='VD: LO-261128'/></div>
-      <div class='form-field'><label class='input-label' for='batch-expiry'>Hạn sử dụng</label><input class='input' id='batch-expiry' name='expiryDate' type='date'/></div>
-      <div class='form-field'><label class='input-label' for='batch-qty'>Số lượng nhập (${S.fn.esc(product.unit)}) *</label><input class='input' id='batch-qty' name='quantity' type='number' min='0.001' step='0.001' value='10' required/></div>
-      <div class='form-field'><label class='input-label' for='batch-wh'>Kho nhập</label><div class='select-wrap'><select class='input' id='batch-wh' name='warehouseId'>${whOptions}</select></div></div>
-      <div class='form-field full'><label class='input-label' for='batch-note'>Ghi chú lô</label><input class='input' id='batch-note' name='note' maxlength='300' placeholder='VD: Nhập lô mới từ NCC…'/></div>
-    </div></form>`;
-    S.fn.showModal(`Nhập lô · ${product.name}`, '', form, `<button class='btn btn-secondary' type='button' data-action='close-modal'>Hủy</button><button class='btn btn-primary' type='submit' form='entity-form'>Lưu lô hàng</button>`);
+  function pendingBatch(productId) {
+    return S.fn.readPendingWarehouseMutation('product-batch', productId);
   }
 
+  S.fn.openProductBatchModal = function openProductBatchModal(productId, warehouseId, mode = 'receive', batchId) {
+    const pending = pendingBatch(productId);
+    const values = pending?.payload || {};
+    const counting = pending ? Boolean(values.countedBatchId) : mode === 'count';
+    const assigning = !counting && (values.mode || mode) === 'assign';
+    const wh = values.warehouseId || warehouseId || S.state.selectedWarehouseId || S.state.warehouses?.[0]?.id;
+    const unassigned = S.state.batchState.unassigned?.find(row => row.product_id === productId && row.warehouse_id === wh);
+    const row = unassigned || S.state.batchState.batches.find(b => b.product_id === productId);
+    const product = S.fn.productById(productId) || (row && { name: row.product_name, unit: row.unit });
+    if (!product || !wh || (assigning && !pending && !unassigned)) return S.fn.toast('Hãy tải lại danh sách kho', '', 'error');
+    const activeLot = S.state.batchState.batches.find(b => b.id === (values.countedBatchId || batchId) && b.product_id === productId && b.warehouse_id === wh);
+    if (counting && !pending && !activeLot) return S.fn.toast('Hãy tải lại lô hàng', '', 'error');
+    const warehouses = (S.state.warehouses || []).filter(w => w.id === wh || (!assigning && !pending));
+    if (!warehouses.some(w => w.id === wh)) return S.fn.toast('Kho này không còn khả dụng', '', 'error');
+    const whOptions = warehouses.map(w => `<option value="${S.fn.esc(w.id)}" ${w.id === wh ? 'selected' : ''}>${S.fn.esc(w.name)}</option>`).join('');
+    const label = counting ? 'Kiểm lô' : assigning ? 'Gán lô' : 'Nhập lô mới';
+    const hint = pending ? 'Đang chờ đối chiếu. Thử lại phiếu này sẽ giữ nguyên mã giao dịch.'
+      : counting ? `${activeLot.warehouse_name} · ${activeLot.batch_code} · Đang có ${S.fn.number(Number(activeLot.quantity))} ${product.unit}`
+      : assigning ? 'Hàng đã có trong kho. Gán lô giữ nguyên tổng tồn.' : 'Số lượng này sẽ được cộng vào tồn kho.';
+    const form = `<form id="entity-form" data-form="product-batch-add" data-id="${S.fn.esc(productId)}"
+      data-mode="${counting ? 'count' : assigning ? 'assign' : 'receive'}" data-key="${S.fn.esc(pending?.key || '')}"
+      data-store="${S.fn.esc(S.state.store.id)}" data-user="${S.fn.esc(S.state.authSession.user.id)}">
+      <fieldset class="form-grid batch-fields" ${pending ? 'disabled' : ''}>
+      ${counting ? `
+      <input type="hidden" name="warehouseId" value="${S.fn.esc(wh)}">
+      <input type="hidden" name="batchId" value="${S.fn.esc(values.countedBatchId || activeLot.id)}">
+      <input type="hidden" name="version" value="${Number(values.expectedInventoryVersion || activeLot.inventory_version)}">
+      <div class="form-field full"><label class="input-label" for="batch-qty">Đếm thực tế lô ${S.fn.esc(pending?.lotCode || activeLot?.batch_code || '')} (${S.fn.esc(product.unit)})</label>
+      <input class="input" id="batch-qty" name="quantity" type="number" min="0" step="0.001" value="${S.fn.esc(values.count || '')}" required></div>
+      <div class="form-field full"><label class="input-label" for="batch-note">Lý do điều chỉnh</label>
+      <input class="input" id="batch-note" name="note" maxlength="300" value="${S.fn.esc(values.reason || '')}" required></div>
+      ` : `
+      <div class="form-field"><label class="input-label" for="batch-code">Mã lô</label><input class="input" id="batch-code" name="batchCode" maxlength="80" placeholder="Để trống để tự tạo" value="${S.fn.esc(values.batchCode || '')}"></div>
+      <div class="form-field"><label class="input-label" for="batch-expiry">Hạn sử dụng</label><input class="input" id="batch-expiry" name="expiryDate" type="date" value="${S.fn.esc(values.expiryDate || '')}"></div>
+      <div class="form-field"><label class="input-label" for="batch-qty">Số lượng (${S.fn.esc(product.unit)}) *</label>
+      <input class="input" id="batch-qty" name="quantity" type="number" min="0.001" step="0.001" ${assigning && !pending ? `max="${S.fn.esc(unassigned.quantity)}"` : ''}
+       value="${S.fn.esc(values.quantity || (assigning ? unassigned?.quantity : ''))}" required></div>
+      <div class="form-field"><label class="input-label" for="batch-wh">Kho</label><select class="input" id="batch-wh" name="warehouseId">${whOptions}</select></div>
+      <div class="form-field full"><label class="input-label" for="batch-note">Ghi chú</label><input class="input" id="batch-note" name="note" maxlength="300" value="${S.fn.esc(values.note || '')}"></div>
+      `}
+      </fieldset>
+    </form>`;
+    S.fn.showModal(`${label} · ${product.name}`, hint, form, `<button class="btn btn-secondary" type="button" data-action="close-modal">Đóng</button>
+      <button class="btn btn-primary" type="submit" form="entity-form">${pending ? 'Thử lại' : label}</button>`);
+  }
 
   S.fn.submitProductBatchForm = async function submitProductBatchForm(form) {
+    if (form.dataset.busy) return;
     const productId = form.dataset.id;
+    const storeId = S.state.store.id;
+    const session = S.state.authSession;
+    if (storeId !== form.dataset.store || session?.user?.id !== form.dataset.user) return;
+    const inScope = () => S.state.store.id === storeId && S.state.authSession === session;
     const fd = new FormData(form);
+    const legacyKey = `slink-pending-product-batch-v1:${storeId}:${productId}`;
+    let pending = pendingBatch(productId);
+    if ((pending?.key || '') !== form.dataset.key) {
+      return S.fn.toast('Phiếu vừa thay đổi', 'Đóng rồi mở lại để kiểm tra.', 'error');
+    }
+    if (!pending) {
+      const payload = form.dataset.mode === 'count' ? {
+        productId, countedBatchId: fd.get('batchId'), count: fd.get('quantity'), warehouseId: fd.get('warehouseId'),
+        expectedInventoryVersion: Number(fd.get('version')), reason: String(fd.get('note') || '').trim(),
+      } : {
+        mode: form.dataset.mode, warehouseId: fd.get('warehouseId'), quantity: fd.get('quantity'),
+        expiryDate: fd.get('expiryDate') || null, note: String(fd.get('note') || '').trim(),
+        batchCode: String(fd.get('batchCode') || '').trim(),
+      };
+      const lotCode = S.state.batchState.batches.find(b => b.id === payload.countedBatchId)?.batch_code;
+      pending = { key: S.fn.newIdempotencyKey(), payload, lotCode };
+      if (!S.fn.savePendingRecord('warehouse-product-batch', productId, pending, legacyKey)) return S.fn.pendingSaveFailed();
+      form.dataset.key = pending.key;
+    }
+    const { key, payload } = pending;
+    const fields = form.querySelector('fieldset');
+    const submit = S.dom.modal.querySelector('button[type="submit"]');
+    form.dataset.busy = '1';
+    fields.disabled = true;
+    submit.disabled = true;
+    let posted = false;
+    const clearPending = () => {
+      if (inScope() && pendingBatch(productId)?.key === key) S.fn.removePendingRecord('warehouse-product-batch', productId, legacyKey);
+    };
     try {
-      await S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/products/${encodeURIComponent(productId)}/batches`, {
-        method: 'POST',
-        body: {
-          batchCode: String(fd.get('batchCode') || '').trim(),
-          expiryDate: String(fd.get('expiryDate') || '').trim() || null,
-          quantity: String(fd.get('quantity') || '0').trim(),
-          warehouseId: String(fd.get('warehouseId') || '').trim() || null,
-          note: String(fd.get('note') || '').trim(),
-        },
+      const path = payload.countedBatchId ? 'stock-adjustments/batch' : `products/${encodeURIComponent(productId)}/batch-operations`;
+      const result = await S.fn.apiRequest(`/api/stores/${encodeURIComponent(storeId)}/${path}`, {
+        method: 'POST', headers: { 'idempotency-key': key }, body: payload,
       });
-      S.fn.closeModal();
-      S.fn.emitSyncDomains(['products', 'stock', 'dashboard'], { source: 'batch-add' });
-      S.fn.toast('Đã nhập lô hàng mới');
-      if (S.state.page === 'inventory' && S.state.inventoryTab === 'batches') await S.fn.loadInventoryBatches();
-      else if (S.state.page === 'products') await S.fn.loadProductsPage(S.state.searchTerms.products, S.state.productOffset);
+      if (!inScope()) return;
+      if (payload.countedBatchId ? result?.countedBatchId !== payload.countedBatchId : !result?.batch?.id || result.mode !== payload.mode) {
+        throw new Error('Cần kiểm tra lại phiếu.');
+      }
+      posted = true;
+      S.fn.emitSyncDomains(['products', 'stock', 'dashboard'], { source: 'batch-add', skipLocalReload: true });
+      const refresh = { preferFresh: true, requireNetwork: true, silentLoading: true };
+      if (S.state.page === 'products') {
+        await S.fn.loadProductsPage(S.state.searchTerms.products, S.state.productOffset, refresh);
+        if (S.state.productError || S.state.productLoading) throw new Error('Chưa tải lại được sản phẩm.');
+      } else {
+        await S.fn.loadInventoryPage(S.state.searchTerms.inventory, S.state.inventoryOffset, refresh);
+        if (S.state.inventoryError || S.state.inventoryLoading) throw new Error('Chưa tải lại được tồn kho.');
+      }
+      if (!inScope()) return;
+      if (!await S.fn.loadInventoryBatches()) throw new Error('Chưa tải lại được danh sách lô.');
+      if (!inScope()) return;
+      clearPending();
+      if (form.isConnected) S.fn.closeModal();
+      S.fn.toast(payload.countedBatchId ? 'Đã kiểm lô' : payload.mode === 'assign' ? 'Đã gán lô, giữ nguyên tồn kho' : 'Đã nhập lô hàng mới');
     } catch (error) {
-      S.fn.toast('Chưa nhập được lô hàng', error.message, 'error');
+      if (!inScope()) return;
+      const rejected = !posted && [400, 404, 409, 422].includes(error.status) &&
+        !['idempotency_conflict', 'request_in_progress'].includes(error.code);
+      if (rejected) {
+        clearPending();
+        form.dataset.key = '';
+        fields.disabled = false;
+        submit.textContent = payload.countedBatchId ? 'Kiểm lô' : payload.mode === 'assign' ? 'Gán lô' : 'Nhập lô mới';
+        if (error.code === 'inventory_version_conflict') await S.fn.loadInventoryBatches();
+      } else {
+        submit.textContent = 'Thử lại';
+      }
+      S.fn.toast(posted ? 'Đã ghi, cần tải lại kho' : rejected ? 'Chưa lưu lô' : 'Cần kiểm tra lại phiếu', error.message, 'error');
+    } finally {
+      delete form.dataset.busy;
+      submit.disabled = false;
     }
   }
 

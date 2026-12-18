@@ -64,8 +64,8 @@ test('ops extensions wave 20: periods, budgets, pnl, reconciliation, einvoice, t
   await api('/ops/bins', { warehouseId: warehouse, productId: prod.id, binCode: 'KE-A1-02', quantity: 10 }, 201);
 
   // Create 2 batches (auto-adds sellable stock in inventory_balances) -> test quarantine + FEFO
-  const b1 = (await api('/products/' + prod.id + '/batches', { warehouseId: warehouse, batchCode: 'LOT-SOON', expiryDate: '2027-01-15', quantity: 4 }, 200)).batch;
-  const b2 = (await api('/products/' + prod.id + '/batches', { warehouseId: warehouse, batchCode: 'LOT-LATER', expiryDate: '2027-06-30', quantity: 6 }, 200)).batch;
+  const b1 = (await api('/products/' + prod.id + '/batches', { warehouseId: warehouse, batchCode: 'LOT-SOON', expiryDate: new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10), quantity: 4 }, 200)).batch;
+  const b2 = (await api('/products/' + prod.id + '/batches', { warehouseId: warehouse, batchCode: 'LOT-LATER', expiryDate: new Date(Date.now() + 120 * 86400000).toISOString().slice(0, 10), quantity: 6 }, 200)).batch;
   await api('/ops/batches/' + b1.id + '/quarantine', { quarantined: true, reason: 'Kiểm tra ẩm' });
   const fefo = await api('/ops/batches/fefo-pick?productId=' + prod.id + '&warehouseId=' + warehouse);
   assert.equal(fefo.fefoBatches.length, 1);

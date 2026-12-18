@@ -3,7 +3,7 @@
 const { createHash, randomUUID } = require('node:crypto');
 const { authenticate, requireCsrf, ApiError } = require('./auth');
 const { UUID_PATTERN, withStore } = require('./db');
-const { canAccessWarehouse } = require('./warehouse-access');
+const { canAccessWarehouse, allowedWarehouseIds } = require('./warehouse-access');
 const { hasPermission } = require('./rbac');
 const { insertCashMovement } = require('./cashbook-ledger');
 const { lockActiveCashSession } = require('./cash-register');
@@ -320,26 +320,29 @@ function registerOpsExtensionsRoutes(app, { pool, env }) {
     return { code: 201, data: { bin: q.rows[0] } };
   }, 'inventory_write');
 
-  add('POST', '/batches/:id/quarantine', async (c, s, u, req) => {
-    const bid = id(req.params.id), quarantined = Boolean(req.body?.quarantined);
+  add('POST', '/batches/:id/quarantine', async (c, s, u, req, m) => {
+    const bid = id(req.params.id), quarantined = req.body?.quarantined;
+    if (typeof quarantined !== 'boolean') fail(400, 'validation_error', 'Chọn trạng thái cách ly lô.');
     const reason = txt(req.body?.reason || '', 0, 200, 'Lý do cách ly');
     const q = await c.query(
       `UPDATE product_batches SET quarantined=$3, quarantine_reason=$4, updated_at=now()
-       WHERE store_id=$1 AND id=$2 RETURNING id, batch_code, quarantined, quarantine_reason`,
-      [s, bid, quarantined, reason]
+       WHERE store_id=$1 AND id=$2 AND ($5::uuid[] IS NULL OR warehouse_id=ANY($5))
+       RETURNING id, batch_code, quarantined, quarantine_reason`,
+      [s, bid, quarantined, reason, allowedWarehouseIds(m)]
     );
     if (!q.rowCount) fail(404, 'batch_not_found', 'Không tìm thấy lô.');
     await audit(c, s, u, quarantined ? 'batch_quarantined' : 'batch_released', 'product_batch', bid, reason);
     return { data: { batch: q.rows[0] } };
   }, 'inventory_write');
 
-  add('GET', '/batches/fefo-pick', async (c, s, u, req) => {
+  add('GET', '/batches/fefo-pick', async (c, s, u, req, m) => {
     const pid = id(req.query?.productId), wid = id(req.query?.warehouseId);
+    if (!canAccessWarehouse(m, wid)) fail(403, 'warehouse_forbidden', 'Bạn không có quyền xem kho này.');
     const rows = (await c.query(
       `SELECT id, batch_code, expiry_date::text, quantity::text FROM product_batches
        WHERE store_id=$1 AND product_id=$2 AND warehouse_id=$3 AND quantity>0 AND quarantined=false
-       AND (expiry_date IS NULL OR expiry_date >= CURRENT_DATE)
-       ORDER BY expiry_date ASC NULLS LAST, received_at ASC`,
+       AND (expiry_date IS NULL OR expiry_date >= (now() AT TIME ZONE (SELECT timezone FROM stores WHERE id=$1))::date)
+       ORDER BY expiry_date ASC NULLS LAST, received_at ASC, id`,
       [s, pid, wid]
     )).rows;
     return { data: { fefoBatches: rows } };

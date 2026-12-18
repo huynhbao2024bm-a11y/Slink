@@ -641,10 +641,10 @@ async function insertResolvedOrderLinesAndStock(client, storeId, resolverUserId,
     );
     await client.query(
       `INSERT INTO inventory_movements (store_id, warehouse_id, product_id, movement_type, quantity_delta, quantity_after,
-                                         reason, source_type, source_id, actor_user_id)
-       VALUES ($1, $2, $3, 'sale', -$4::numeric, $5::numeric, $6, 'order', $7, $8)`,
+                                         reason, source_type, source_id, actor_user_id, selected_batch_id)
+       VALUES ($1, $2, $3, 'sale', -$4::numeric, $5::numeric, $6, 'order', $7, $8, $9)`,
       [storeId, warehouseId, line.product.id, quantityText(line.quantityMilli), updatedBal.rows[0].on_hand,
-        `Bán hàng (xử lý ngoại tuyến) ${order.order_number}`, order.id, resolverUserId]
+        `Bán hàng (xử lý ngoại tuyến) ${order.order_number}`, order.id, resolverUserId, line.batchId || null]
     );
   }
 }

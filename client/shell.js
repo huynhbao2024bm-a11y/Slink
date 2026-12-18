@@ -828,8 +828,8 @@
     }
     if (S.state.batchState) {
       S.state.batchState = {
-        ...S.state.batchState,
-        items: [], loading: false, error: '',
+        batches: [], unassigned: [], summary: null, expiringDays: 'all',
+        requestNumber: 0, loading: false, error: '',
       };
     }
     if (S.state.productCache?.clear) S.state.productCache.clear();

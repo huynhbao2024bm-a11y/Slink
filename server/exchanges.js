@@ -7,7 +7,6 @@ const { lockActiveCashSession } = require('./cash-register');
 const { insertCashMovement } = require('./cashbook-ledger');
 const { assertPeriodOpen } = require('./finance-period-lock');
 const { quantityMilli, quantityText, distributeDiscount } = require('./sales');
-const { deductBatchesFefo } = require('./batches');
 const { getPosMaxDiscountPct, requirePermission } = require('./rbac');
 
 const MAX_BIGINT = 9223372036854775807n;
@@ -528,15 +527,6 @@ async function createReplacementOrderHeader(client, storeId, actorUserId, req, r
        RETURNING on_hand::text AS on_hand`,
       [storeId, warehouseId, quantityText(l.quantityMilli), l.product.id]
     );
-    if (l.product.batch_tracked) {
-      await deductBatchesFefo(client, {
-        storeId,
-        productId: l.product.id,
-        warehouseId,
-        quantityMilli: l.quantityMilli,
-        preferredBatchId: null,
-      });
-    }
     await client.query(
       `INSERT INTO inventory_movements (store_id, warehouse_id, product_id, movement_type, quantity_delta, quantity_after,
                                          reason, source_type, source_id, actor_user_id)

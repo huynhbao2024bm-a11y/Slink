@@ -105,7 +105,7 @@
     const warehouseQuery = requestWarehouseId ? `&warehouseId=${encodeURIComponent(requestWarehouseId)}` : '';
     const url = `/api/stores/${encodeURIComponent(S.state.store.id)}/products?limit=100&offset=${Math.max(0, offset || 0)}&q=${encodeURIComponent(query || '')}${warehouseQuery}`;
     try {
-      const result = await S.fn.apiRequest(url, { preferFresh: options.keepSearch === true || options.preferFresh === true });
+      const result = await S.fn.apiRequest(url, { preferFresh: options.keepSearch === true || options.preferFresh === true, requireNetwork: options.requireNetwork });
       if (requestNumber !== S.state.productRequestNumber || S.state.store.id !== requestStoreId || S.state.authSession !== requestSession) return;
       if (!searchCurrent()) return;
       if (requestedForPos && (S.state.page !== 'pos' || S.state.selectedWarehouseId !== requestWarehouseId)) return;
@@ -2581,7 +2581,10 @@
         return `<tr>
           <td>${S.fn.humanDate(m.occurredAt, true)}</td>
           <td>${S.fn.esc(m.warehouseName || '—')}</td>
-          <td><strong>${S.fn.esc(S.fn.stockCardMovementLabel(m.movementType))}</strong>${m.reason ? `<div class='muted' style='font-size:11.5px'>${S.fn.esc(m.reason)}</div>` : ''}</td>
+          <td><strong>${S.fn.esc(S.fn.stockCardMovementLabel(m.movementType))}</strong>
+            ${m.reason ? `<div class="muted">${S.fn.esc(m.reason)}</div>` : ''}
+            ${(m.batchAllocations || []).map(lot => `<div>Lô ${S.fn.esc(lot.code)} · ${S.fn.number(Number(lot.quantity))}</div>`).join('')}
+          </td>
           <td class='text-right'><span class='badge ${deltaTone}'>${deltaText}</span></td>
           <td class='text-right'><strong>${S.fn.number(m.quantityAfter)}</strong></td>
           ${showCost ? `<td class='text-right'>${m.unitCostVnd != null ? S.fn.moneyVndText(m.unitCostVnd) : '—'}</td>` : ''}

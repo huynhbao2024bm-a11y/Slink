@@ -51,7 +51,7 @@ const { registerDiningRoutes } = require('./dining');
 const { registerHousekeepingRoutes } = require('./lodging-housekeeping');
 const { registerLodgingFolioRoutes } = require('./lodging-folio');
 const { registerLodgingRoutes } = require('./lodging');
-const { registerBatchRoutes } = require('./batches');
+const { registerBatchRoutes, batchPostingErrors } = require('./batches');
 const { registerShiftRoutes } = require('./shifts');
 const { registerOpsExtensionsRoutes } = require('./ops-extensions');
 const { registerOpsWave22Routes } = require('./ops-wave22');
@@ -747,6 +747,8 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
   });
 
   app.setErrorHandler((error, request, reply) => {
+    const batchError = batchPostingErrors.get(error?.code);
+    if (batchError) error = new ApiError(409, ...batchError);
     const isRateLimitError = error?.code === 'rate_limit';
     if (error?.code === 'email_unavailable') {
       request.log.warn({ code: error.code, ...(Number.isInteger(error.providerStatus) ? { providerStatus: error.providerStatus } : {}) }, 'Email delivery failed');
