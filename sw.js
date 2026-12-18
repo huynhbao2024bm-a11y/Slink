@@ -18,7 +18,6 @@ const STATIC_SHELL_ASSETS = [
   './assets/slink-icon-maskable-512.png',
 ];
 const APP_SHELL = ['./', './index.html'].concat(STATIC_SHELL_ASSETS);
-const STATIC_EXT_RE = /\.(?:js|css|woff2|svg|png|webp|ico|webmanifest)$/i;
 
 self.addEventListener('install', function (event) {
   event.waitUntil(
@@ -39,7 +38,7 @@ self.addEventListener('activate', function (event) {
     caches.keys().then(function (keys) {
       return Promise.all(
         keys
-          .filter(function (key) { return key.startsWith('slink-') && key !== CACHE_NAME && key !== IMAGE_CACHE_NAME; })
+          .filter(function (key) { return (key.startsWith('slink-offline-') || key.startsWith('slink-product-images-')) && key !== CACHE_NAME && key !== IMAGE_CACHE_NAME; })
           .map(function (key) { return caches.delete(key); })
       );
     }).then(function () { return self.clients.claim(); })
@@ -53,7 +52,14 @@ self.addEventListener('fetch', function (event) {
   if (productImage && event.request.method === 'GET' && requestUrl.origin === self.location.origin) {
     const network = fetch(event.request);
     event.waitUntil(network.then(async function (response) {
-      if (response.ok && response.headers.get('x-slink-offline-owner') === savedFor
+      const owner = response.headers.get('x-slink-offline-owner');
+      const noStore = /\bno-store\b/i.test(response.headers.get('cache-control') || '');
+      if ([401, 403, 404, 410].includes(response.status) || (response.ok && (owner !== savedFor || noStore || response.redirected))) {
+        const cache = await caches.open(IMAGE_CACHE_NAME);
+        await cache.delete(event.request);
+        return;
+      }
+      if (response.ok && owner === savedFor
         && (response.headers.get('content-type') || '').startsWith('image/')) {
         const copy = response.clone();
         const cache = await caches.open(IMAGE_CACHE_NAME);
@@ -97,47 +103,35 @@ self.addEventListener('fetch', function (event) {
   ) return;
 
   const cleanPathname = requestUrl.pathname;
-  if (event.request.mode === 'navigate' || cleanPathname === '/' || cleanPathname === '/index.html') {
-    event.respondWith(
-      fetch(event.request).then(function (response) {
-        if (response && response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then(function (cache) { cache.put('./index.html', copy); });
-        }
-        return response;
-      }).catch(async function () {
-        return (await caches.match(event.request)) || (await caches.match('./index.html')) || Response.error();
-      })
-    );
+  // Only an installed, matching shell may be used offline. Navigating to a
+  // different page must never replace index.html or mix two bundle versions.
+  if (cleanPathname === '/' || cleanPathname === '/index.html') {
+    event.respondWith((async function () {
+      let response;
+      try {
+        response = await fetch(event.request);
+        if (response.status < 500) return response;
+      } catch (_) { /* use the last installed release */ }
+      const cache = await caches.open(CACHE_NAME);
+      return (await cache.match('./index.html')) || response || Response.error();
+    })());
     return;
   }
 
   const isStaticShell = STATIC_SHELL_ASSETS.some(function (file) {
-    return new URL(file, self.location.href).pathname === cleanPathname;
-  }) || STATIC_EXT_RE.test(cleanPathname);
+    return new URL(file, self.location.href).href === requestUrl.href;
+  });
 
   if (isStaticShell) {
     event.respondWith(
       caches.open(CACHE_NAME).then(async function (cache) {
-        const cached = (await cache.match(event.request)) || (await cache.match(cleanPathname));
+        const cached = await cache.match(event.request);
         if (cached) return cached;
-        const response = await fetch(event.request);
-        if (response && response.ok) cache.put(event.request, response.clone());
-        return response;
+        return fetch(event.request);
       })
     );
     return;
   }
 
-  event.respondWith(
-    fetch(event.request).then(function (response) {
-      if (response && response.ok) {
-        const copy = response.clone();
-        caches.open(CACHE_NAME).then(function (cache) { cache.put(event.request, copy); });
-      }
-      return response;
-    }).catch(async function () {
-      return (await caches.match(event.request)) || Response.error();
-    })
-  );
+  // Everything outside the shell and scoped product images stays network-only.
 });

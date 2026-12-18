@@ -531,7 +531,7 @@ test('UI renders offline NAPAS VietQR and hides all third-party provider integra
   assert.doesNotMatch(orderHtml, /MoMo|VNPAY|Xuất HĐĐT|Tạo vận đơn/);
 
   const swSource = await readFile(path.join(rootDirectory, 'sw.js'), 'utf8');
-  assert.match(swSource, /new URL\(file, self\.location\.href\)\.pathname === cleanPathname/);
+  assert.match(swSource, /new URL\(file, self\.location\.href\)\.href === requestUrl\.href/);
 });
 
 test('receipt drafts retain ambiguous names, extra barcodes, duplicate lines and conflicting amounts', () => {
