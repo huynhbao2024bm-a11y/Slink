@@ -1,5 +1,15 @@
 # Slink — Delivery roadmap and evidence ledger
 
+## 2026-12-19 · Ghi nhận phát hành #125
+
+**Phạm vi** · [PR #125](https://github.com/huynhbao2024bm-a11y/Slink/pull/125) đã gộp vào `main` tại `4f33b22`. Nội dung sau khi gộp khớp với mã đã qua [kiểm tra API, PostgreSQL và Docker](https://github.com/huynhbao2024bm-a11y/Slink/actions/runs/50239228215).
+
+- **Dữ liệu** · [Bản sao mã hóa](https://github.com/huynhbao2024bm-a11y/Slink/actions/runs/50403209193) được [quy trình cập nhật](https://github.com/huynhbao2024bm-a11y/Slink/actions/runs/50448853690) xác minh. Cập nhật đến `20261218103000_inventory_batch_ledger.sql` và kiểm tra quyền đạt. Đã chạy truy vấn đối chiếu kho trước và sau. Chưa có mẫu lô thực để nghiệm thu. Chưa thử khôi phục bản sao này.
+- **Quay lui** · PGlite riêng với dữ liệu giả, bắt đầu trên cấu trúc ngày 14/12. Chạy `ace4707` → cập nhật dữ liệu và chạy `4f33b22` → quay lại `ace4707` → chạy lại bản mới. Tám đơn riêng, mỗi đơn gửi đồng thời hai lần cùng mã và thử lại đơn cuối qua các lần đổi bản. Tồn và lô cùng đi từ 100 xuống 99, 94, 93, 92. Mỗi phiên bản đọc 100 lần theo nhóm bốn yêu cầu đồng thời tới tổng quan, hàng hóa, kho và sổ quỹ. P95 lần lượt 31 và 32 ms qua Fastify inject, chưa tính mạng và tải thật.
+- **Nhà cung cấp** · Chạy lại 12/12 kiểm thử đạt với dữ liệu thử, gồm báo phí, tạo vận đơn, trạng thái lặp GHN, đối chiếu MoMo và payOS. Cần kiểm tra trọn vòng đời trên môi trường thử của nhà cung cấp, gồm giao thất bại, hoàn hàng và đối soát thu hộ. Không phát sinh đơn hoặc thanh toán thật.
+- **Điều kiện còn mở** · Thử tải và quay lui trên môi trường tương đương, kiểm chứng khôi phục riêng, nghiệm thu cửa hàng thử, nâng cấp ứng dụng và các yêu cầu trong [quy chuẩn bàn giao](BUILD_CHARTER.md). GitHub chưa có `RENDER_API_KEY` cho quy trình triển khai tự động.
+- **Web** · [CI trên main](https://github.com/huynhbao2024bm-a11y/Slink/actions/runs/50448759901) đạt. Render báo Live đúng `4f33b22` lúc 12 giờ 32 phút ngày 19/12 theo giờ Việt Nam. [Giám sát sau triển khai](https://github.com/huynhbao2024bm-a11y/Slink/actions/runs/50449439475) đạt. Hai tên miền trả HTTP 200 và `ready`, JavaScript và CSS phiên bản `5fe3d58ab1a38bfbc5db` khớp bản gộp sau chuẩn hóa xuống dòng. Chưa phát hành APK trong đợt này.
+
 ## 2026-12-18 — Giữ đúng tồn theo lô và chặn phát hành sai phiên bản
 
 **Trạng thái** · Đạt kiểm thử cục bộ trên nhánh `codex/production-integrity` từ `dffc9ea`. Chưa triển khai thay đổi lên dịch vụ thật.
