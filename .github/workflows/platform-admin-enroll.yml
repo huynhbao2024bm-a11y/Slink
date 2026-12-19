@@ -28,7 +28,7 @@ jobs:
       ADMIN_EMAIL: ${{ inputs.admin_email }}
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install pg driver
         run: npm install --no-save pg
