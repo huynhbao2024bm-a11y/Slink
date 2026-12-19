@@ -17,10 +17,13 @@ test('runtime rejects the pre-upgrade schema before accepting traffic and accept
       || name.includes('firebase_auth_identities') || name.includes('batches_staff_shifts_0100') || name.includes('platform_admin.sql')
       || name.includes('security_hardening_totp_killswitch') || name.includes('lodging_operations') || name.includes('dining_operations')
       || name.includes('wholesale_workflows') || name.includes('wave22_remaining_7_clusters') || name.includes('onboarding_wizard_lock_and_modules') || name.includes('subscription_plan_tiers') || name.includes('sik_pending_actions_and_circuit') || name.includes('sik_security_hardening_fixes') || name.includes('sik_automations_and_workflows') || name.includes('sik_chat_history')
-    ) await assert.rejects(() => assertRuntimeSchema(db), /Apply migrations through 20261214150000/);
+      || name.includes('inventory_batch_ledger')
+    ) await assert.rejects(() => assertRuntimeSchema(db), /Apply migrations through 20261218103000/);
     await db.exec(await fs.readFile(path.join(directory, name), 'utf8'));
   }
   await assert.doesNotReject(() => assertRuntimeSchema(db));
+  await db.exec('ALTER TABLE inventory_movements DISABLE TRIGGER slink_inventory_batch_posting');
+  await assert.rejects(() => assertRuntimeSchema(db), /inventory_batch_ledger/);
 });
 
 test('runtime schema check works for a least-privilege application role', async t => {

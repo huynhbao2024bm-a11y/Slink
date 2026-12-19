@@ -18,7 +18,9 @@ concurrency:
 
 jobs:
   migrate:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     environment: production
     permissions:
       contents: read
@@ -27,7 +29,6 @@ jobs:
       NODE_ENV: production
       PG_SSL: ca-file
       PG_SSL_CA_FILE: ${{ github.workspace }}/supabase-ca.crt
-      MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
       BACKUP_REFERENCE: ${{ inputs.verified_backup_reference }}
     steps:
       - name: Verify the backup run and its encrypted artifact
@@ -40,7 +41,7 @@ jobs:
           fi
           run_json=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${BACKUP_REFERENCE}")
           if ! jq -e --arg repo "$GITHUB_REPOSITORY" \
-            '.conclusion == "success" and (.path | split("@")[0]) == ".github/workflows/production-backup.yml" and .head_repository.full_name == $repo' \
+            '.conclusion == "success" and .head_branch == "main" and (.path | split("@")[0]) == ".github/workflows/production-backup.yml" and .head_repository.full_name == $repo' \
             <<< "$run_json" > /dev/null; then
             echo 'The reference is not a successful backup workflow run in this repository.' >&2
             exit 1
@@ -66,9 +67,25 @@ jobs:
           runtime: node@24.22.0
           require-lockfile: true
           cache: true
-      - name: Install production dependencies
-        run: pnpm install --prod --frozen-lockfile
+      - name: Check the release on a disposable database
+        env:
+          NODE_ENV: test
+        run: |
+          pnpm install --frozen-lockfile --prod=false
+          pnpm prod:preflight
+      - name: Confirm the migration still belongs to current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA" || {
+            echo 'main changed. Restart the migration from current main.' >&2
+            exit 1
+          }
       - name: Apply database migrations
+        env:
+          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
         run: node server/migrate.js
       - name: Verify application and migration role boundaries
+        env:
+          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
         run: node scripts/postgres-role-check.js

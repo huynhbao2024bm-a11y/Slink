@@ -1348,7 +1348,9 @@
       S.state.searchTerms.products = '';
       S.fn.loadProductsPage('', 0);
     }
-    else if (action === 'open-product-batches') S.fn.openProductBatchModal(id);
+    else if (action === 'open-product-batches') S.fn.openProductBatchModal(id, button.dataset.warehouse);
+    else if (action === 'assign-product-batch') S.fn.openProductBatchModal(id, button.dataset.warehouse, 'assign');
+    else if (action === 'count-product-batch') S.fn.openProductBatchModal(id, button.dataset.warehouse, 'count', button.dataset.batchId);
     else if (action === 'pos-pick-batch') S.fn.openPosBatchPicker(id);
     else if (action === 'pos-select-batch') {
       const item = S.state.cart.find(i => i.id === id);
@@ -2201,6 +2203,7 @@
     if (event.target.id === 'inventory-warehouse') {
       S.state.selectedWarehouseId = event.target.value;
       S.state.inventoryOffset = 0;
+      if (S.state.inventoryTab === 'batches') S.fn.loadInventoryBatches();
       S.fn.loadInventoryPage(S.state.searchTerms.inventory, 0);
       return;
     }

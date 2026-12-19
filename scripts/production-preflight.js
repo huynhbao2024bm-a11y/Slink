@@ -77,7 +77,7 @@ function checkMigrationsRls() {
   for (const name of files) {
     const content = fs.readFileSync(path.join(migDir, name), 'utf8');
     assert.ok(!content.includes('\uFFFD'), `Invalid UTF-8 replacement character in ${name}`);
-    if (/^202612(05|06|07|08|09)/.test(name) && /CREATE TABLE/i.test(content)) {
+    if (name >= '20261205' && /CREATE TABLE/i.test(content)) {
       assert.match(content, /ENABLE ROW LEVEL SECURITY/i, `${name} creates table(s) without enabling RLS`);
     }
   }

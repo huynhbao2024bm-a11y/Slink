@@ -326,7 +326,7 @@
   S.state.searchTerms = { products: '', orders: '', customers: '', inventory: '' };
   S.state.productFilters = { category: 'Tất cả', stock: 'all' };
   S.state.shiftScheduleState = { loading: false, error: '', month: new Date().toISOString().slice(0, 7), selectedDate: new Date().toISOString().slice(0, 10), shifts: [], staff: [], summary: null, requestNumber: 0 };
-  S.state.batchState = { loading: false, error: '', expiringDays: '30', batches: [], summary: { expired_count: 0, expiring_7_count: 0, expiring_30_count: 0 }, requestNumber: 0 };
+  S.state.batchState = { loading: false, error: '', expiringDays: 'all', batches: [], unassigned: [], summary: null, requestNumber: 0 };
   S.state.orderFilter = 'Tất cả';
   S.state.chartRange = '7 ngày';
   S.state.guidedTourState = { active: false, steps: [], index: 0, returnPage: 'dashboard', layer: null, lastFocused: null };
@@ -544,14 +544,16 @@
       if (set.has('me')) {
         jobs.push(S.fn.syncAfterMutation(['me']));
       }
-      if (set.has('products') && S.state.page === 'products') {
+      const refreshStock = !ev?.meta?.skipLocalReload || ev?.remote;
+      if (refreshStock && set.has('products') && S.state.page === 'products') {
         jobs.push(S.fn.loadProductsPage(S.state.searchTerms.products, S.state.productOffset).catch(function () {}));
       }
       if ((set.has('products') || set.has('stock')) && S.state.page === 'pos') {
         jobs.push(S.fn.loadProductsPage(S.state.posSearchTerm, 0, { silentLoading: true, preferFresh: true }).catch(function () {}));
       }
-      if (set.has('stock') && S.state.page === 'inventory') {
+      if (refreshStock && set.has('stock') && S.state.page === 'inventory') {
         jobs.push(S.fn.loadInventoryPage(S.state.searchTerms.inventory, S.state.inventoryOffset).catch(function () {}));
+        if (S.state.inventoryTab === 'batches') jobs.push(S.fn.loadInventoryBatches().catch(function () {}));
       }
       if (set.has('orders') && S.state.page === 'orders' && S.fn.canAccessRoute('orders')) {
         jobs.push(S.fn.loadOrdersPage(S.state.searchTerms.orders, S.state.orderOffset).catch(function () {}));
@@ -1409,7 +1411,10 @@
     if (S.dom.root.querySelector('form[data-dirty="true"]') || (S.dom.root.contains(document.activeElement) && document.activeElement.matches('input,textarea,select'))) return;
     S.state.offlineRefreshDue = false;
     if (S.state.page === 'pos' || S.state.page === 'products') await S.fn.loadProductsPage(S.state.page === 'pos' ? S.state.posSearchTerm : S.state.searchTerms.products, 0, { preferFresh: true });
-    else if (S.state.page === 'inventory') await S.fn.loadInventoryPage(S.state.searchTerms.inventory, S.state.inventoryOffset, { preferFresh: true });
+    else if (S.state.page === 'inventory') {
+      await S.fn.loadInventoryPage(S.state.searchTerms.inventory, S.state.inventoryOffset, { preferFresh: true });
+      if (S.state.page === 'inventory' && S.state.inventoryTab === 'batches') await S.fn.loadInventoryBatches();
+    }
     else if (S.state.page === 'finance') await S.fn.loadFinancePage();
     else if (S.state.page === 'orders') { await S.fn.loadOrdersPage(S.state.searchTerms.orders, 0); if (S.state.page === 'orders') S.fn.render(); }
     else if (S.state.page === 'customers') { await S.fn.loadCustomersPage(S.state.searchTerms.customers, S.state.customerOffset); if (S.state.page === 'customers') S.fn.render(); }
@@ -1584,7 +1589,9 @@
     const readGeneration=S.state.localWriteGeneration;
     const authGeneration = S.state.offlineAuthGeneration;
     const isSerialSale = S.fn.offlineKind(url) === 'sale' && Array.isArray(options?.body?.items) && options.body.items.some(line => (Array.isArray(line.serialCodes) && line.serialCodes.length > 0) || !S.fn.productById(line.productId) || Boolean(S.fn.productById(line.productId)?.serialTracked));
-    const isOnlineOnlySale = S.fn.offlineKind(url) === 'sale' && Boolean(options?.body?.promotionCode || isSerialSale || options?.body?.redeemPoints || Number(options?.body?.pointsToRedeem || 0) > 0 || options?.body?.settlePriorDebt);
+    const needsBatchCheck = S.fn.offlineKind(url) === 'sale' && options?.body?.items?.some(line => line.batchId || S.fn.productById(line.productId)?.batchTracked);
+    const isOnlineOnlySale = S.fn.offlineKind(url) === 'sale' && Boolean(options?.body?.promotionCode || isSerialSale || needsBatchCheck || options?.body?.redeemPoints || Number(options?.body?.pointsToRedeem || 0) > 0 || options?.body?.settlePriorDebt);
+    if (needsBatchCheck && !navigator.onLine) throw new Error('Cần mạng để kiểm tra hạn dùng và số lượng trong lô.');
     const activeScope = S.fn.activeOfflineScope();
     const storeId = S.state.store.id;
     const checkReadContext = () => {
@@ -1634,13 +1641,13 @@
         snapshot = null;
       }
     }
-    if (!navigator.onLine && scope && scope === S.state.cachedBootScope && snapshot) {
+    if (!options?.requireNetwork && !navigator.onLine && scope && scope === S.state.cachedBootScope && snapshot) {
       try {
         const saved = await S.fn.cachedOfflineRead(scope, url, snapshot);
         if (saved) return saved;
       } catch (_) {}
     }
-    if (!navigator.onLine && snapshot?.operations.some(row => row.state !== 'acknowledged')) {
+    if (!options?.requireNetwork && !navigator.onLine && snapshot?.operations.some(row => row.state !== 'acknowledged')) {
       if (method === 'GET') {
         try {
           const saved = await S.fn.cachedOfflineRead(scope, url, snapshot);
@@ -1675,7 +1682,7 @@
       checkReadContext();
       if ((error.status && error.status < 500) || error.name === 'AbortError') throw error;
       S.state.offlineState.mode = 'offline';
-      if (method === 'GET' && S.state.offlineDisk) {
+      if (method === 'GET' && S.state.offlineDisk && !options?.requireNetwork) {
         try {
           if (url === '/api/auth/me') {
             const userId = await S.state.offlineDisk.getMeta('active-user');

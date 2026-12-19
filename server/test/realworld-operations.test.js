@@ -725,7 +725,7 @@ test('Real-world Operations Suite: All 7 Business Models x All 5 Roles x RBAC, S
 
     // Add explicit batch + serials
     await owner.storeApi(storeId, 'POST', `/products/${batchProd.id}/batches`, {
-      warehouseId: whMain, batchCode: 'LO-2026-A', expiryDate: '2027-12-31', quantity: '4',
+      warehouseId: whMain, batchCode: 'LO-2026-A', expiryDate: new Date(Date.now() + 120 * 86400000).toISOString().slice(0, 10), quantity: '4',
     }, 200);
     await owner.storeApi(storeId, 'POST', `/products/${serialProd.id}/serials`, {
       warehouseId: whMain, codes: ['SCAN-001', 'SCAN-002'],
@@ -737,9 +737,19 @@ test('Real-world Operations Suite: All 7 Business Models x All 5 Roles x RBAC, S
     }, 201)).body.transfer;
     await owner.storeApi(storeId, 'POST', `/warehouse-transfers/${tr.id}/dispatch`, {}, 200);
     const trDetail = (await owner.storeApi(storeId, 'GET', '/warehouse-transfers', undefined, 200)).body.transfers.find((x) => x.id === tr.id);
-    await owner.storeApi(storeId, 'POST', `/warehouse-transfers/${tr.id}/receipts`, {
-      items: [{ transferLineId: trDetail.lines[0].id, quantity: 3 }],
-    }, 200);
+    const lots = async wh => (await owner.storeApi(storeId, 'GET',
+      `/batches?warehouseId=${wh}&productId=${batchProd.id}`, undefined, 200)).body;
+    assert.equal(Number((await lots(whMain)).unassigned[0].quantity), 6);
+    for (const quantity of [1, 2]) {
+      await owner.storeApi(storeId, 'POST', `/warehouse-transfers/${tr.id}/receipts`, {
+        items: [{ transferLineId: trDetail.lines[0].id, quantity }],
+      }, 200);
+    }
+    const destination = await lots(whSub);
+    assert.equal(destination.batches[0].batch_code, 'LO-2026-A');
+    assert.equal(Number(destination.batches[0].quantity), 3);
+    assert.equal(destination.unassigned.length, 0);
+    assert.equal(Number((await lots(whMain)).batches[0].quantity), 1);
     await owner.storeApi(storeId, 'POST', '/serials/transfer', {
       productId: serialProd.id, sourceWarehouseId: whMain, destinationWarehouseId: whSub, codes: ['SCAN-001'],
     }, 201);
@@ -761,6 +771,34 @@ test('Real-world Operations Suite: All 7 Business Models x All 5 Roles x RBAC, S
     assert.equal(Number(whSubProds.find((p) => p.id === batchProd.id).on_hand), 3);
     assert.equal(Number(whMainProds.find((p) => p.id === serialProd.id).on_hand), 1);
     assert.equal(Number(whSubProds.find((p) => p.id === serialProd.id).on_hand), 1);
+    const assignPath = `/products/${batchProd.id}/batch-operations`;
+    const assignment = { mode: 'assign', warehouseId: whMain, batchCode: 'OLD-STOCK', quantity: '4' };
+    const assignHeaders = { 'idempotency-key': randomUUID() };
+    assert.equal(Number((await lots(whMain)).unassigned[0].quantity), 4);
+    await owner.storeApi(storeId, 'POST', assignPath, { ...assignment, quantity: '4.001' }, 409);
+    await owner.storeApi(storeId, 'POST', assignPath, assignment, 200, assignHeaders);
+    await owner.storeApi(storeId, 'POST', assignPath, assignment, 200, assignHeaders);
+    const assigned = await lots(whMain);
+    assert.equal(assigned.unassigned.length, 0);
+    assert.equal(assigned.batches.reduce((sum, b) => sum + Number(b.quantity), 0), 5);
+    const counted = (await owner.storeApi(storeId, 'GET', `/products?warehouseId=${whMain}`, undefined, 200)).body;
+    assert.equal(Number(counted.products.find(p => p.id === batchProd.id).on_hand), 5);
+    const checkedLot = assigned.batches.find(b => b.batch_code === 'OLD-STOCK');
+    const count = { productId: batchProd.id, warehouseId: whMain, countedBatchId: checkedLot.id,
+      count: '2', reason: 'Kiểm tra lô bị thiếu', expectedInventoryVersion: Number(checkedLot.inventory_version) };
+    const countHeaders = { 'idempotency-key': randomUUID() };
+    await owner.storeApi(storeId, 'POST', '/stock-adjustments', count, 400);
+    await owner.storeApi(storeId, 'POST', '/stock-adjustments/batch', count, 201, countHeaders);
+    await owner.storeApi(storeId, 'POST', '/stock-adjustments/batch', count, 201, countHeaders);
+    await owner.storeApi(storeId, 'POST', '/stock-adjustments/batch', count, 409);
+    const adjusted = await lots(whMain);
+    assert.equal(Number(adjusted.batches.find(b => b.id === checkedLot.id).quantity), 2);
+    assert.equal(Number(adjusted.batches.find(b => b.id !== checkedLot.id).quantity), 1);
+    assert.equal(adjusted.unassigned.length, 0);
+    await owner.storeApi(storeId, 'POST', '/stock-adjustments/batch', {
+      ...count, count: '4', expectedInventoryVersion: Number(adjusted.batches[0].inventory_version),
+    }, 201);
+    assert.equal(Number((await lots(whMain)).batches.find(b => b.id === checkedLot.id).quantity), 4);
   });
 
   await t.test('8. Mô hình Bán lẻ tổng hợp & Bất biến bảo vệ dữ liệu: idempotency, âm kho, công nợ, quỹ, chốt ca, kỳ kế toán, TT152, offline sync', async () => {

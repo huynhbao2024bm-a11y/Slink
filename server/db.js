@@ -32,7 +32,7 @@ async function withContext(pool, userId, storeId, operation) {
   try {
     await client.query('BEGIN');
     if (storeId) {
-      await client.query("SELECT set_config('app.user_id', $1, true), set_config('app.store_id', $2, true)", [userId, storeId]);
+      await client.query("SELECT set_config('app.user_id', $1, true), set_config('app.store_id', $2, true), set_config('app.batch_ledger', '1', true)", [userId, storeId]);
     } else {
       await client.query("SELECT set_config('app.user_id', $1, true)", [userId]);
     }

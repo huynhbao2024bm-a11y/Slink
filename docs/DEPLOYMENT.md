@@ -4,6 +4,32 @@
 
 Tài liệu này đóng gói đường chạy của ứng dụng thành container có thể đưa lên máy chủ Node tương thích Docker. Container không tạo database, không chạy migration khi khởi động và không bao gồm dữ liệu cửa hàng. Đây là nền triển khai lặp lại được; nó chưa phải một lần phát hành production đã nghiệm thu.
 
+## Đưa sổ lô vào vận hành
+
+Áp dụng từ `20261218103000_inventory_batch_ledger.sql`. Trước khi mở bán, người vận hành kiểm tra bằng quyền đọc được cấp cho đợt phát hành. Truy vấn dưới đây chỉ trả số cặp hàng và kho cần đối chiếu. Tài khoản bị giới hạn theo cửa hàng chỉ thấy phạm vi được cấp.
+
+```sql
+WITH compared AS (
+  SELECT i.store_id, i.warehouse_id, i.product_id,
+         i.on_hand - coalesce(sum(b.quantity), 0) AS remaining
+  FROM inventory_balances i
+  JOIN products p ON p.store_id = i.store_id AND p.id = i.product_id
+  LEFT JOIN product_batches b ON b.store_id = i.store_id
+    AND b.product_id = i.product_id AND b.warehouse_id = i.warehouse_id
+  WHERE p.batch_tracked AND p.status = 'active'
+  GROUP BY i.store_id, i.warehouse_id, i.product_id, i.on_hand
+)
+SELECT count(*) AS tracked,
+       count(*) FILTER (WHERE remaining > 0) AS needs_assignment,
+       count(*) FILTER (WHERE remaining < 0) AS exceeds_stock
+FROM compared
+```
+
+1. Đối chiếu số cặp với danh sách kho thực tế. Nếu số lô vượt tồn, dừng bán mặt hàng đó và kiểm đếm, đối chiếu chứng từ cùng người phụ trách kho trước khi sửa. Không cộng bù tự động. Với hàng đã nhận còn thiếu lô, vào **Tồn kho → Lô & Hạn dùng → Tất cả lô còn tồn → Gán lô**. Nút **Nhập lô mới** chỉ dành cho hàng chưa cộng tồn. Nếu đã ghi phiếu nhập có tiền hàng hoặc công nợ, dùng **Gán lô**.
+2. Chạy CI và diễn tập với dữ liệu thử, xác nhận sao lưu mã hóa còn đọc được. Phát hành từ `main` bằng `production-release.yml`. Luồng chỉ cập nhật cơ sở dữ liệu dùng `production-migrate.yml` và bản sao hợp lệ trong vòng 24 giờ. Không bật tự triển khai Render. Kiểm tra lại mã phiên bản trước migration và trước khi triển khai.
+3. Giữ khoảng chuyển phiên bản ngắn, tạm ngừng ghi lô trong lúc các máy chủ cũ và mới cùng chạy. Bản cũ trừ lô trong ứng dụng. Bản mới bật xử lý tại cơ sở dữ liệu bằng `app.batch_ledger` trong từng giao dịch cửa hàng. Kiểm tra `/api/ready`, xác nhận đúng phiên bản trên Render, kiểm tra kho, hóa đơn và sổ quỹ của cửa hàng thử. Bản cũ thiếu mã chống gửi trùng phải tải lại trang hoặc cập nhật APK trước khi nhập lô.
+4. Nếu cần quay lui, dừng ghi mặt hàng theo lô và giữ nguyên các cột lịch sử. Đối chiếu các phiếu đang chờ trước khi gửi tiếp. Máy chủ cũ không hiểu các đường dẫn mới cho gán lô và kiểm lô. Không nhập lại bằng phiếu khác khi chưa xác minh kết quả lần đầu. Chỉ mở lại sau khi đối chiếu tồn và xác nhận mỗi lần xuất trừ đúng một lần. Diễn tập việc này trước đợt phát hành thật.
+
 ## Phiên bản và đầu ra
 
 - Node.js được ghim tại `.nvmrc` và trong ảnh nền container để máy phát triển, CI và runtime dùng cùng nhánh LTS.

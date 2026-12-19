@@ -308,7 +308,9 @@ function registerStockRoutes(app, { pool, env }) {
     return reply.code(outcome.status).send(outcome.body);
   });
 
-  app.post('/api/stores/:storeId/stock-adjustments', async (request, reply) => {
+  app.post('/api/stores/:storeId/stock-adjustments', (request, reply) => adjustStock(request, reply, false));
+  app.post('/api/stores/:storeId/stock-adjustments/batch', (request, reply) => adjustStock(request, reply, true));
+  async function adjustStock(request, reply, byBatch) {
     const auth = await authenticate(pool, request);
     requireCsrf(request, env);
     const { storeId } = request.params;
@@ -323,12 +325,17 @@ function registerStockRoutes(app, { pool, env }) {
     const warehouseInput = body.warehouseId;
     if (warehouseInput !== undefined && (typeof warehouseInput !== 'string' || !UUID_PATTERN.test(warehouseInput))) throw new ApiError(400, 'validation_error', 'Kho không hợp lệ.');
     const requestedWarehouseId = warehouseInput?.toLowerCase() || null;
-    const countMilli = quantityMilli(body.count, 'Số lượng kiểm kê');
+    const enteredMilli = quantityMilli(body.count, 'Số lượng kiểm kê');
+    const countedBatchId = body.countedBatchId ?? null;
+    if (byBatch !== (countedBatchId !== null) || (byBatch && (typeof countedBatchId !== 'string' || !UUID_PATTERN.test(countedBatchId) || !requestedWarehouseId || offline))) {
+      throw new ApiError(400, 'validation_error', 'Kiểm lô cần chọn đúng lô và kho khi có mạng.');
+    }
     const expectedInventoryVersion = body.expectedInventoryVersion;
     if (!Number.isSafeInteger(expectedInventoryVersion) || expectedInventoryVersion < 1) throw new ApiError(400, 'validation_error', 'Phiên bản tồn kho không hợp lệ. Hãy tải lại danh sách.');
     const reason = typeof body.reason === 'string' ? body.reason.trim() : 'Kiểm kê thực tế';
     if (!reason || reason.length > 500) throw new ApiError(400, 'validation_error', 'Lý do điều chỉnh cần từ 1 đến 500 ký tự.');
-    const value = { productId: body.productId, countMilli: countMilli.toString(), expectedInventoryVersion, reason };
+    const value = { productId: body.productId, countMilli: enteredMilli.toString(), expectedInventoryVersion, reason };
+    if (countedBatchId) value.countedBatchId = countedBatchId;
     if (requestedWarehouseId) value.warehouseId = requestedWarehouseId;
     if (offline) value.offline = offline;
     const digest = createHash('sha256').update(JSON.stringify(value)).digest();
@@ -369,6 +376,16 @@ function registerStockRoutes(app, { pool, env }) {
       if (!product.inventory_tracked) throw new ApiError(409, 'inventory_not_tracked', 'Sản phẩm này không theo dõi tồn kho.');
       const previousMilli = quantityMilli(product.on_hand, 'Tồn kho hiện tại');
       const reservedMilli = quantityMilli(product.reserved, 'Số lượng đã giữ');
+      let countMilli = enteredMilli;
+      if (countedBatchId) {
+        const current = await client.query(
+          `SELECT quantity::text FROM product_batches WHERE store_id=$1 AND warehouse_id=$2 AND product_id=$3 AND id=$4 FOR UPDATE`,
+          [storeId, warehouseId, body.productId, countedBatchId]
+        );
+        if (!current.rowCount) throw new ApiError(404, 'batch_not_found', 'Không tìm thấy lô trong kho này.');
+        countMilli = previousMilli + enteredMilli - quantityMilli(current.rows[0].quantity, 'Tồn lô');
+        if (countMilli < 0n || countMilli > 9999999999999n) throw new ApiError(409, 'batch_balance_mismatch', 'Số lượng sau khi kiểm lô không hợp lệ.');
+      }
       if (countMilli < reservedMilli) throw new ApiError(409, 'reserved_stock', 'Số tồn mới không thể thấp hơn số lượng đã được giữ cho đơn hàng.');
       const deltaMilli = countMilli - previousMilli;
       if (deltaMilli === 0n) throw new ApiError(400, 'no_stock_change', 'Số tồn không thay đổi.');
@@ -381,9 +398,9 @@ function registerStockRoutes(app, { pool, env }) {
       );
       await client.query(
         `INSERT INTO inventory_movements (store_id, warehouse_id, product_id, movement_type, quantity_delta, quantity_after,
-                                           reason, source_type, actor_user_id)
-         VALUES ($1, $2, $3, $4, $5::numeric, $6::numeric, $7, 'stock_adjustment', $8)`,
-        [storeId, warehouseId, body.productId, reason === 'Kiểm kê thực tế' ? 'count' : 'adjustment', delta, count, reason, auth.userId]
+                                           reason, source_type, actor_user_id, selected_batch_id)
+         VALUES ($1, $2, $3, $4, $5::numeric, $6::numeric, $7, 'stock_adjustment', $8, $9)`,
+        [storeId, warehouseId, body.productId, reason === 'Kiểm kê thực tế' || countedBatchId ? 'count' : 'adjustment', delta, count, reason, auth.userId, countedBatchId]
       );
       await client.query(
         `INSERT INTO audit_events (store_id, actor_user_id, action, entity_type, entity_id, reason, metadata)
@@ -391,6 +408,7 @@ function registerStockRoutes(app, { pool, env }) {
         [storeId, auth.userId, body.productId, reason, quantityText(previousMilli), count]
       );
       const response = { product: { id: body.productId, onHand: count, delta, version: Number(updatedBalance.rows[0].version) } };
+      if (countedBatchId) response.countedBatchId = countedBatchId;
       await recordOffline(client, { storeId, userId: auth.userId, key: idempotencyKey, kind: 'stock-count', entityId: body.productId, metadata: offline });
       await client.query(
         `UPDATE idempotency_records SET response_status = 201, response_body = $4::jsonb, completed_at = now()
@@ -401,7 +419,7 @@ function registerStockRoutes(app, { pool, env }) {
     });
     if (outcome.replayed) reply.header('idempotent-replayed', 'true');
     return reply.code(outcome.status).send(outcome.body);
-  });
+  }
 
   app.get('/api/stores/:storeId/products/:productId/stock-card', async (request) => {
     const auth = await authenticate(pool, request);
@@ -436,7 +454,7 @@ function registerStockRoutes(app, { pool, env }) {
       const movementsResult = await client.query(
         `SELECT m.id, m.warehouse_id, w.name AS warehouse_name, m.movement_type,
                 m.quantity_delta::text AS quantity_delta, m.quantity_after::text AS quantity_after,
-                m.reason, m.source_type, m.source_id, m.occurred_at,
+                m.reason, m.source_type, m.source_id, m.occurred_at, m.batch_allocations,
                 u.display_name AS actor_name
          FROM inventory_movements m
          JOIN warehouses w ON w.store_id = m.store_id AND w.id = m.warehouse_id
@@ -489,6 +507,7 @@ function registerStockRoutes(app, { pool, env }) {
           warehouseId: m.warehouse_id,
           warehouseName: m.warehouse_name,
           movementType: m.movement_type,
+          batchAllocations: m.batch_allocations || [],
           quantityDelta: m.quantity_delta,
           quantityAfter: m.quantity_after,
           unitCostVnd: canViewCost ? productRow.cost_vnd : null,

@@ -9,7 +9,6 @@ const { assertPeriodOpen } = require('./finance-period-lock');
 const { normalizeOffline, beginOffline, recordOffline, expectedPrices } = require('./offline-operations');
 const { calculatePromotion, consumePromotion, promotionCode } = require('./promotions');
 const { normalizeSerialCodeList } = require('./serials');
-const { deductBatchesFefo } = require('./batches');
 const { getPosMaxDiscountPct } = require('./rbac');
 const {
   parseInlineCustomerInput,
@@ -81,6 +80,10 @@ function normalizeSale(body) {
       if (seenSerials.has(k)) throw new ApiError(400, 'duplicate_serial_code', `Mã “${sc}” bị quét trùng trong cùng đơn hàng.`);
       seenSerials.add(k);
     }
+    const batchId = line.batchId == null || line.batchId === '' ? null : line.batchId;
+    if (batchId !== null && (typeof batchId !== 'string' || !UUID_PATTERN.test(batchId))) {
+      throw new ApiError(400, 'validation_error', 'Lô hàng đã chọn không hợp lệ.');
+    }
     if (indices.has(line.productId)) {
       const index = indices.get(line.productId);
       if ((items[index].serialCodes.length > 0) !== (lineSerials.length > 0)) {
@@ -91,12 +94,11 @@ function normalizeSale(body) {
       items[index].lineDiscountVnd += lineDiscountVnd;
       if (items[index].lineDiscountVnd > MAX_BIGINT) throw new ApiError(400, 'validation_error', 'Giảm giá dòng hàng vượt giới hạn lưu trữ.');
       items[index].serialCodes.push(...lineSerials);
-      if (!items[index].batchId && typeof line.batchId === 'string' && UUID_PATTERN.test(line.batchId)) {
-        items[index].batchId = line.batchId;
+      if (items[index].batchId !== batchId) {
+        throw new ApiError(400, 'validation_error', 'Chọn cùng một lô hoặc để tự động cho mặt hàng này.');
       }
     } else {
       indices.set(line.productId, items.length);
-      const batchId = typeof line.batchId === 'string' && UUID_PATTERN.test(line.batchId) ? line.batchId : null;
       items.push({ productId: line.productId, quantityMilli: milli, lineDiscountVnd, serialCodes: lineSerials, batchId });
     }
   }
@@ -438,6 +440,9 @@ function registerSalesRoutes(app, { pool, env }) {
 
       const lines = sale.items.map((line) => {
         const product = productMap.get(line.productId);
+        if (line.batchId && (!product.batch_tracked || !product.inventory_tracked)) {
+          throw new ApiError(409, 'batch_tracking_disabled', 'Sản phẩm không theo dõi lô. Hãy chọn lại mặt hàng.');
+        }
         const price = BigInt(wholesale ? wholesale.remaining.get(line.productId).unit_vnd : product.sale_price_vnd);
         const cost = BigInt(product.cost_vnd);
         const grossVnd = (price * BigInt(line.quantityMilli) + 500n) / 1000n;
@@ -661,20 +666,11 @@ function registerSalesRoutes(app, { pool, env }) {
           );
           await client.query(
             `INSERT INTO inventory_movements (store_id, warehouse_id, product_id, movement_type, quantity_delta, quantity_after,
-                                               reason, source_type, source_id, actor_user_id)
-             VALUES ($1, $2, $3, 'sale', -$4::numeric, $5::numeric, $6, 'order', $7, $8)`,
+                                               reason, source_type, source_id, actor_user_id, selected_batch_id)
+             VALUES ($1, $2, $3, 'sale', -$4::numeric, $5::numeric, $6, 'order', $7, $8, $9)`,
             [storeId, warehouseId, line.product.id, quantityText(line.quantityMilli), after.rows[0].on_hand,
-              `Bán hàng ${orderNumber}`, order.id, auth.userId]
+              `Bán hàng ${orderNumber}`, order.id, auth.userId, line.batchId]
           );
-          if (line.product.batch_tracked) {
-            await deductBatchesFefo(client, {
-              storeId,
-              productId: line.product.id,
-              warehouseId,
-              quantityMilli: line.quantityMilli,
-              preferredBatchId: line.batchId || null,
-            });
-          }
           const serialLock = reservedSerialMap.get(line.product.id);
           if (serialLock && serialLock.ids.length) {
             const warrantyMonths = Number(line.product.warranty_months || 0);

@@ -1506,6 +1506,19 @@ async function assertBarcodeAllowed(client, storeId, barcode, excludeProductId =
           next.name = `${old.variant_group_name} · ${Object.values(nextVariantAttributes).join(' · ')}`;
           if (next.name.length > 240) throw new ApiError(400, 'validation_error', 'Tên hiển thị được ghép từ nhóm và thuộc tính vượt quá 240 ký tự.');
         }
+        if (next.batchTracked && !next.inventoryTracked) {
+          throw new ApiError(409, 'batch_requires_inventory', 'Cần theo dõi tồn kho khi quản lý theo lô.');
+        }
+        if (old.batch_tracked && !next.batchTracked) {
+          if (allowedWarehouseIds(membership) !== null) {
+            throw new ApiError(403, 'warehouse_forbidden', 'Cần quyền kiểm tra toàn bộ kho để tắt theo dõi lô.');
+          }
+          const lots = await client.query(
+            'SELECT 1 FROM product_batches WHERE store_id = $1 AND product_id = $2 AND quantity > 0 LIMIT 1',
+            [storeId, productId]
+          );
+          if (lots.rowCount) throw new ApiError(409, 'batches_in_stock', 'Còn hàng trong lô. Hãy kiểm tra tồn trước khi tắt theo dõi lô.');
+        }
         if (old.inventory_tracked && !next.inventoryTracked) {
           if (old.serial_tracked) {
             throw new ApiError(409, 'serial_tracking_requires_inventory', 'Sản phẩm quản lý theo từng mã riêng bắt buộc bật theo dõi tồn kho.');

@@ -84,6 +84,7 @@ test('offline image storage requires an account match and cache write failures p
   let cached;
   let serverOwner = randomUUID();
   let networkAvailable = true;
+  let status = 200;
   let storageFull = false;
   let writes = 0;
   runInNewContext(script, {
@@ -91,6 +92,7 @@ test('offline image storage requires an account match and cache write failures p
     URL, Headers, Response,
     fetch: async () => {
       if (!networkAvailable) throw new Error('Offline fixture');
+      if (status !== 200) return new Response('', { status });
       return new Response('image fixture', { headers: { 'content-type': 'image/jpeg', 'x-slink-offline-owner': serverOwner } });
     },
     caches: {
@@ -128,4 +130,36 @@ test('offline image storage requires an account match and cache write failures p
   assert.equal(writes, 1);
   networkAvailable = false;
   assert.equal(await (await requestImage()).text(), 'image fixture');
+  networkAvailable = true;
+  status = 403;
+  assert.equal((await requestImage()).status, 403);
+  networkAvailable = false;
+  assert.equal((await requestImage()).status, 503, 'revoked image cannot resurface offline');
+});
+
+test('offline navigation keeps the installed release separate from other versions and private pages', async () => {
+  const script = await fs.readFile(path.join(__dirname, '../../sw.js'), 'utf8');
+  const origin = 'https://shop.test';
+  let onFetch;
+  const lookups = [];
+  runInNewContext(script.replaceAll('__SLINK_ASSET_VERSION__', 'installed'), {
+    self: { location: { origin, href: origin + '/sw.js' }, addEventListener(kind, listener) { if (kind === 'fetch') onFetch = listener; } },
+    URL, Headers, Response,
+    fetch: async () => { throw new Error('Offline'); },
+    caches: { async open(name) {
+      assert.equal(name, 'slink-offline-installed');
+      return { async match(key) { lookups.push(key.url || key); return new Response('installed'); } };
+    } },
+  });
+  const visit = (path, mode = 'navigate') => {
+    let response;
+    onFetch({ request: { url: origin + path, mode, method: 'GET' }, respondWith(promise) { response = promise; } });
+    return response;
+  };
+  for (const path of ['/lien-he', '/api/auth/me', '/private.csv', '/?token=example', '/slink-app.js?v=other', '/orders-export.js']) {
+    assert.equal(visit(path), undefined, path);
+  }
+  assert.equal(await (await visit('/?platform=android')).text(), 'installed');
+  assert.equal(await (await visit('/slink-app.js?v=installed', 'cors')).text(), 'installed');
+  assert.deepEqual(lookups, ['./index.html', origin + '/slink-app.js?v=installed']);
 });
