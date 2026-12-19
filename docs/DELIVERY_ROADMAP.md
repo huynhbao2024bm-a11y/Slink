@@ -1,5 +1,13 @@
 # Slink — Delivery roadmap and evidence ledger
 
+## 2026-12-19 · Nghiệm thu vận hành sau #125
+
+**Mục tiêu** · Đối chiếu bán lẻ, kho, thu chi, công nợ, giao hàng GHN và duyệt thao tác SIK trên mã `4f33b22`. [Báo cáo, số liệu và cách chạy lại](MERCHANT_ACCEPTANCE_20261219.md).
+
+**Kết quả** · Máy chủ đạt 203/203. Chín trong 19 kịch bản trình duyệt cũ hoàn tất, mười kịch bản còn vướng thao tác giao diện. Bài đối chiếu mới đạt 14/21. Hai bài trình duyệt mới xác nhận lỗi lưu lại chế độ GHN và phát hiện duyệt 12 khoản chi khi chỉ thấy chi tiết 10 khoản. Tổng cộng tám tiêu chí chưa đạt. Đã chốt quỹ thử đúng 51.000 đ. Giá trị tồn dùng giá gần nhất cho cả hàng cũ và nhập qua SIK chưa sinh phiếu mua.
+
+**Chưa duyệt tự động hóa** · Cần giữ đúng môi trường, địa chỉ, thu hộ, trạng thái và phí GHN. SIK cần giới hạn duyệt theo danh sách có thể xem, kiểm tra thay đổi khi duyệt và hoàn tác giá. Chạy lại các bài thất bại, sau đó nghiệm thu với cửa hàng thử riêng, trạng thái và đối soát từ GHN thử nghiệm, phản hồi Gemini thực và dữ liệu sau khi tải lại. Chưa ghi dữ liệu vào cửa hàng đang hoạt động hoặc thay đổi cấu hình dịch vụ.
+
 ## 2026-12-19 · Ghi nhận phát hành #125
 
 **Phạm vi** · [PR #125](https://github.com/huynhbao2024bm-a11y/Slink/pull/125) đã gộp vào `main` tại `4f33b22`. Nội dung sau khi gộp khớp với mã đã qua [kiểm tra API, PostgreSQL và Docker](https://github.com/huynhbao2024bm-a11y/Slink/actions/runs/50239228215).

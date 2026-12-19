@@ -96,7 +96,7 @@ async function completeSequentialOnboarding(page, { model = 'fashion', phone = '
   await page.waitForTimeout(200);
 }
 
-async function registerOwnerInBrowser(page, origin) {
+async function registerOwnerInBrowser(page, origin, model = 'fashion') {
   await page.goto(origin, { waitUntil: 'networkidle' });
   await assertNoHorizontalOverflow(page, 'auth-login');
 
@@ -116,8 +116,23 @@ async function registerOwnerInBrowser(page, origin) {
   await page.check("form[data-auth-form='register'] input[name='acceptTerms']");
   await page.click("form[data-auth-form='register'] button[type='submit']");
 
-  await completeSequentialOnboarding(page, { model: 'fashion' });
+  await completeSequentialOnboarding(page, { model });
   return { email };
+}
+
+async function enterBusinessWorkspace(page, origin, model, { registered = false } = {}) {
+  if (registered) {
+    await page.goto(origin, { waitUntil: 'networkidle' });
+    await completeSequentialOnboarding(page, { model });
+  } else {
+    await registerOwnerInBrowser(page, origin, model);
+  }
+  const tour = page.locator("[data-action='guided-tour-skip']:visible").first();
+  await tour.waitFor({ state: 'visible', timeout: 2500 }).catch(() => {});
+  if (await tour.isVisible()) await tour.click();
+  const profile = await page.evaluate(() => window.Slink.state.store.workspaceWorkflow);
+  assert.equal(profile?.model, model, 'The selected business model must be active');
+  assert.equal(profile?.locked, true, 'Onboarding must persist and lock the chosen model');
 }
 
 async function seedProductsAndCashViaBrowserSession(page) {
@@ -928,7 +943,7 @@ async function run() {
   }
 }
 
-module.exports = { bootTempApp, registerOwnerInBrowser, completeSequentialOnboarding, assertNoHorizontalOverflow, loadPlaywright, launchBrowser };
+module.exports = { enterBusinessWorkspace, bootTempApp, registerOwnerInBrowser, completeSequentialOnboarding, assertNoHorizontalOverflow, loadPlaywright, launchBrowser };
 
 if (require.main === module) run().catch((err) => {
   console.error(err);
