@@ -321,7 +321,7 @@
         mergePendingAction(result.action);
         var title = verb === 'confirm' ? 'Đã áp dụng' : 'Đã hoàn tác';
         S.fn.toast?.(title, result.action.resultSummary || '', 'success');
-        if (typeof S.fn.emitSyncDomains === 'function') S.fn.emitSyncDomains('products', 'inventory', 'finance', 'purchases', 'orders');
+        if (typeof S.fn.emitSyncDomains === 'function') S.fn.emitSyncDomains(['products', 'stock', 'cashbook', 'debts', 'suppliers', 'dashboard', 'reports']);
       }
     } catch (err) {
       if (state.storeId === reqStoreId) S.fn.toast?.('Không thực hiện được', err?.message || 'Vui lòng thử lại.', 'error');
@@ -331,9 +331,53 @@
     }
   }
 
+  async function convertStockProposal(id) {
+    var action = state.pendingActions.find(function (a) { return a.id === id && a.status === 'pending'; });
+    if (action?.action_type !== 'receive_stock' || state.inFlightActions.has(id)) return;
+    if (S.fn.loadPendingPurchase() || !S.dom.modal.hidden) {
+      S.fn.toast('Đang có phiếu nhập', 'Hoàn thành phiếu đang mở trước.', 'info');
+      return;
+    }
+    var storeId = state.storeId;
+    var payload = action.payload;
+    state.inFlightActions.add(id);
+    renderPane();
+    try {
+      var session = S.state.authSession, generation = S.state.modalGeneration;
+      var current = function () {
+        return storeId === state.storeId && S.state.authSession === session && S.state.modalGeneration === generation && S.dom.modal.hidden;
+      };
+      if (!S.state.warehouses.length) await S.fn.loadWarehouses({ includeTransfers: false });
+      if (!current()) return;
+      if (!S.state.warehouses.some(function (wh) { return wh.id === payload.warehouseId; })) throw new Error('Kiểm tra lại kho đã chọn.');
+      var data = await S.fn.networkRequest('/api/stores/' + encodeURIComponent(storeId) + '/products?limit=1&productId=' + encodeURIComponent(payload.productId) + '&warehouseId=' + encodeURIComponent(payload.warehouseId));
+      if (!current()) return;
+      var product = data.products.find(function (p) { return p.id === payload.productId; });
+      if (!product || product.unit !== payload.unit || !product.inventory_tracked) throw new Error('Mặt hàng đã thay đổi. Tạo lại đề xuất.');
+      S.fn.mapProduct(product);
+      // Retire the quantity-only action before opening the purchase form.
+      // No stock change until the usual purchase confirmation succeeds.
+      var res = await S.fn.apiRequest('/api/stores/' + encodeURIComponent(storeId) + '/sik/actions/' + encodeURIComponent(id) + '/cancel', { method: 'POST', body: {} });
+      if (state.storeId !== storeId || res.status !== 'cancelled') return;
+      state.pendingActions = state.pendingActions.filter(function (a) { return a.id !== id; });
+      if (!current()) return;
+      if (isMobileViewport()) state.mobileMode = 'work';
+      else state.desktopMode = 'closed';
+      await S.fn.openReceive(payload.productId, payload);
+    } catch (err) {
+      if (state.storeId === storeId) S.fn.toast('Chưa nhập hàng', err.message || 'Vui lòng thử lại.', 'error');
+    } finally {
+      state.inFlightActions.delete(id);
+      if (state.storeId === storeId) renderPane();
+    }
+  }
+
   async function handleConfirmBatch(button) {
     var reqStoreId = state.storeId;
-    var pendingIds = state.pendingActions.filter(function (a) { return a.status === 'pending'; }).map(function (a) { return a.id; }).slice(0, 20);
+    var zone = button?.closest('.sik-pending-zone');
+    if (!zone || button.disabled) return;
+    var pendingIds = Array.from(zone.querySelectorAll('[data-sik-pick]:checked:enabled'), function (el) { return el.dataset.sikPick; });
+    if (pendingIds.length > 10 || pendingIds.some(function (id) { return state.inFlightActions.has(id); })) return;
     if (!reqStoreId || !pendingIds.length) return;
     if (button) button.disabled = true;
     pendingIds.forEach(function (id) { state.inFlightActions.add(id); });
@@ -346,7 +390,7 @@
       if (state.storeId !== reqStoreId) return;
       if (Array.isArray(res?.actions)) res.actions.forEach(mergePendingAction);
       S.fn.toast?.('Đã duyệt ' + (res?.confirmedCount || 0) + ' đề xuất', '', 'success');
-      if (typeof S.fn.emitSyncDomains === 'function') S.fn.emitSyncDomains('products', 'inventory', 'finance', 'purchases', 'orders');
+      if (typeof S.fn.emitSyncDomains === 'function') S.fn.emitSyncDomains(['products', 'stock', 'cashbook', 'debts', 'suppliers', 'dashboard', 'reports']);
     } catch (err) {
       if (state.storeId === reqStoreId) S.fn.toast?.('Duyệt hàng loạt thất bại', err?.message || 'Thử lại từng thẻ.', 'error');
     } finally {
@@ -437,10 +481,13 @@
     if (action.status === 'pending') {
       return [
         "<article class='sik-action-card' data-sik-action-id='" + esc(action.id) + "'>",
-        "<div class='sik-action-head'><span class='badge badge-warning'>Chờ duyệt</span><small>" + esc(formatRemaining(action.expires_at)) + '</small></div>',
+        "<div class='sik-action-head'><label class='sik-pick'><input type='checkbox' data-sik-pick='" + esc(action.id) + "' aria-label='" + esc('Chọn ' + action.summary_text) + "'" + (busy ? ' disabled' : '') + "> Chọn</label><small>" + esc(formatRemaining(action.expires_at)) + '</small></div>',
         "<p class='sik-action-summary'>" + esc(action.summary_text) + '</p>',
+        action.action_type === 'receive_stock' ? "<p class='sik-action-summary'>Chỉ chỉnh số lượng. Nếu có tiền hàng, hãy lập phiếu nhập.</p>" : '',
+        action.action_type === 'record_expense' ? "<p class='sik-action-summary'>" + esc(action.payload?.method === 'cash' ? 'Tiền mặt' : action.payload?.method === 'bank_transfer' ? 'Chuyển khoản' : action.payload?.method || '') + '</p>' : '',
         "<div class='sik-action-btns'>",
-        "<button type='button' class='btn btn-primary btn-sm' data-sik-confirm='" + esc(action.id) + "'" + (busy ? ' disabled' : '') + ">Xác nhận</button>",
+        action.action_type === 'receive_stock' ? "<button type='button' class='btn btn-primary btn-sm' data-sik-purchase='" + esc(action.id) + "'" + (busy ? ' disabled' : '') + ">Lập phiếu nhập</button>" : '',
+        "<button type='button' class='btn btn-sm " + (action.action_type === 'receive_stock' ? 'btn-secondary' : 'btn-primary') + "' data-sik-confirm='" + esc(action.id) + "'" + (busy ? ' disabled' : '') + ">" + (action.action_type === 'receive_stock' ? 'Chỉ tăng tồn' : 'Xác nhận') + "</button>",
         "<button type='button' class='btn btn-secondary btn-sm' data-sik-cancel='" + esc(action.id) + "'" + (busy ? ' disabled' : '') + ">Hủy</button>",
         '</div></article>',
       ].join('');
@@ -572,22 +619,41 @@
     if (shouldScroll) msgsEl.scrollTop = msgsEl.scrollHeight;
   }
 
+  function updateSelection(zone) {
+    var button = zone.querySelector('[data-sik-confirm-batch]');
+    if (!button) return;
+    var count = zone.querySelectorAll('[data-sik-pick]:checked:enabled').length;
+    button.disabled = !count || count > 10;
+    button.textContent = count > 10 ? 'Chọn tối đa 10' : count ? 'Duyệt ' + count + ' đã chọn' : 'Duyệt đã chọn';
+  }
+
   function updatePendingDom(pane) {
     var zone = pane.querySelector('.sik-pending-zone');
     if (!zone) return;
     var pendingOnly = state.pendingActions.filter(function (a) { return a.status === 'pending'; });
-    var visibleCards = state.pendingActions.slice(0, 10);
+    var visibleCards = pendingOnly.concat(state.pendingActions.filter(function (a) { return a.status === 'confirmed'; }));
     var key = visibleCards.map(function (a) {
       return a.id + ':' + a.status + ':' + (state.inFlightActions.has(a.id) ? '1' : '0');
     }).join('|') + '#' + pendingOnly.length;
     if (zone.dataset.key === key) return;
     zone.dataset.key = key;
 
+    var oldList = zone.querySelector('.sik-pending-list');
+    var scroll = oldList?.scrollTop || 0;
+    var checked = new Set(Array.from(zone.querySelectorAll('[data-sik-pick]:checked'), function (el) { return el.dataset.sikPick; }));
     var batchBar = pendingOnly.length >= 2
-      ? "<div class='sik-batch-bar'><span><strong>" + pendingOnly.length + "</strong> đề xuất</span><button type='button' class='btn btn-primary btn-sm' data-sik-confirm-batch>Duyệt tất cả</button></div>"
+      ? "<div class='sik-batch-bar'><span><strong>" + pendingOnly.length + "</strong> đề xuất</span><button type='button' class='btn btn-primary btn-sm' data-sik-confirm-batch disabled>Duyệt đã chọn</button></div>"
       : '';
     var cardsHtml = visibleCards.map(renderActionCard).join('');
     zone.innerHTML = batchBar + (cardsHtml ? "<div class='sik-pending-list'>" + cardsHtml + '</div>' : '');
+    var list = zone.querySelector('.sik-pending-list');
+    if (list) list.scrollTop = scroll;
+    zone.querySelectorAll('[data-sik-pick]').forEach(function (el) {
+      el.checked = !el.disabled && checked.has(el.dataset.sikPick);
+      el.closest('label').hidden = pendingOnly.length < 2;
+      el.onchange = function () { updateSelection(zone); };
+    });
+    updateSelection(zone);
   }
 
   function updateInputStateDom(pane) {
@@ -715,6 +781,10 @@
     }
     if (btn.hasAttribute('data-sik-slash-cmd')) {
       applySlashSelection(btn.dataset.sikSlashCmd, btn.dataset.autoSend === '1');
+      return;
+    }
+    if (btn.hasAttribute('data-sik-purchase')) {
+      convertStockProposal(btn.dataset.sikPurchase);
       return;
     }
     if (btn.hasAttribute('data-sik-confirm')) {

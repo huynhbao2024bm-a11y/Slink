@@ -55,6 +55,19 @@ async function run() {
         console.log({ width, reloaded, resent });
         // Omitting an unchanged setting is also valid.
         if (reloaded !== 'true' || (resent !== undefined && String(resent) !== 'true')) failures.push(width);
+        await environment.selectOption('false');
+        const dismissed = page.waitForEvent('dialog').then(dialog => dialog.dismiss());
+        await Promise.all([dismissed, page.locator('#integration-settings-form button[type=submit]').click()]);
+        await page.reload({ waitUntil: 'networkidle' });
+        await openPaymentSettings(page);
+        assert.equal(await environment.inputValue(), 'true');
+        await environment.selectOption('false');
+        page.once('dialog', dialog => dialog.accept());
+        assert.equal(await save(page), 'false');
+        await page.reload({ waitUntil: 'networkidle' });
+        await openPaymentSettings(page);
+        assert.equal(await environment.inputValue(), 'false');
+        assert.equal(await save(page), undefined);
       } finally {
         await page.close();
       }

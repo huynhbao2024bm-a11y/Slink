@@ -156,9 +156,9 @@
     const ghnTokenStatus = credentials.GHN_TOKEN?.set
       ? `<span class='partner-status-pill is-ok'>Đã lưu ${esc(credentials.GHN_TOKEN.masked || '')}</span>`
       : `<span class='partner-status-pill'>Chưa kết nối</span>`;
-    const ghnEnvironment = credentials.GHN_SANDBOX?.set
-      ? (credentials.GHN_SANDBOX.masked?.endsWith('true') ? 'true' : 'false')
-      : 'true';
+    const savedMode = credentials.GHN_SANDBOX?.sandbox;
+    const ghnEnvironment = typeof savedMode === 'boolean' ? String(savedMode)
+      : credentials.GHN_TOKEN?.set || credentials.GHN_SANDBOX?.set ? '' : 'true';
 
     return `<section class='panel settings-panel settings-card integrations-panel' id='integrations-panel'>
       <div class='settings-card-head'>
@@ -206,9 +206,14 @@
             <div class='form-field'>
               <label class='input-label' for='int-ghn-environment'>Môi trường GHN</label>
               <div class='select-wrap'><select class='input' id='int-ghn-environment' name='cred:GHN_SANDBOX' ${disabled}>
+                <option value='' disabled ${ghnEnvironment === '' ? 'selected' : ''}>Chọn môi trường GHN</option>
                 <option value='true' ${ghnEnvironment === 'true' ? 'selected' : ''}>Thử nghiệm (staging)</option>
                 <option value='false' ${ghnEnvironment === 'false' ? 'selected' : ''}>Thật (production)</option>
               </select></div>
+            </div>
+            <div class='form-field'>
+              <label class='input-label' for='int-ghn-webhook'>Khóa nhận trạng thái GHN</label>
+              <input class='input' id='int-ghn-webhook' type='password' autocomplete='new-password' name='cred:GHN_WEBHOOK_SECRET' maxlength='512' placeholder='${credentials.GHN_WEBHOOK_SECRET?.set ? 'Đã lưu' : 'Dùng khi nhận trạng thái'}' ${disabled}/>
             </div>
             <div class='form-field'>
               <label class='input-label' for='int-shipping-provider'>Đơn vị giao hàng mặc định</label>

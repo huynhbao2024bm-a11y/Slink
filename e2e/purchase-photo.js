@@ -62,10 +62,12 @@ async function exerciseReceipt(page, setFixture) {
   assert.equal(packed.purchase.totalVnd, '200000');
   const paperStock = await page.evaluate(async ({ base, warehouseId, paper }) => {
     const stock = await window.Slink.fn.apiRequest(base + '/inventory?warehouseId=' + warehouseId);
-    return stock.products.find(row => row.id === paper);
+    return { ...stock.products.find(row => row.id === paper), valueVnd: stock.summary.stockValueVnd };
   }, seed);
   assert.equal(Number(paperStock.on_hand), 101);
-  assert.equal(paperStock.cost_vnd, '2000');
+  // The original sheet cost 1,000 VND. The receipt adds 100 sheets for 200,000 VND.
+  assert.equal(paperStock.valueVnd, '201000');
+  assert.equal(paperStock.cost_vnd, String(Math.round(201000 / 101)));
 
   const newProduct = { product_name: 'Bút mới', unit: 'cây', quantity: '2', line_total_vnd: '25000' };
   await startReceipt({ supplier_name: supplier, total_vnd: '25000', paid_vnd: '10000', items: [newProduct] });

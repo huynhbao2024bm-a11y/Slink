@@ -147,6 +147,13 @@
         if (trimmed) credentials[key.slice(5)] = trimmed;
       }
     }
+    const savedMode = S.state.integrationState.data.credentials?.GHN_SANDBOX?.sandbox;
+    const mode = credentials.GHN_SANDBOX;
+    const switchingToLive = mode === 'false' && savedMode !== false;
+    if (switchingToLive && !window.confirm('Chuyển sang GHN thật? Vận đơn tạo sau khi lưu có thể được lấy hàng và tính phí.')) return;
+    if (mode === String(savedMode) || (savedMode == null && !credentials.GHN_TOKEN && !credentials.GHN_SHOP_ID && !S.state.integrationState.data.credentials?.GHN_TOKEN?.set)) {
+      delete credentials.GHN_SANDBOX;
+    }
     const current = S.state.integrationState.data.settings || {};
     const payload = {
       bankBin: String(data.has('bankBin') ? data.get('bankBin') : (current.bankBin || '')).trim(),
@@ -159,6 +166,7 @@
       einvoiceSerial: String(data.has('einvoiceSerial') ? data.get('einvoiceSerial') : (current.einvoiceSerial || '')).trim(),
       shippingProvider: String(data.has('shippingProvider') ? data.get('shippingProvider') : (current.shippingProvider || 'none')).trim(),
       credentials,
+      confirmGhnProduction: switchingToLive,
     };
     if (submit) submit.disabled = true;
     try {

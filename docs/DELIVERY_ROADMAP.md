@@ -1,6 +1,16 @@
 # Slink — Delivery roadmap and evidence ledger
 
-## 2026-12-19 · Nghiệm thu vận hành sau #125
+## 2026-12-19 · Kiểm tra lại kho, tiền, GHN và SIK sau sửa
+
+**Mục tiêu** · Khắc phục tám lỗi đã tái hiện ở #125, giữ giá trị hàng cũ khi nhập hàng giá khác và phân biệt tăng tồn với mua hàng có thanh toán.
+
+**Thay đổi** · Bảo toàn môi trường GHN, kiểm tra địa chỉ và số còn phải thu, tách cập nhật phí và trạng thái theo thời gian. SIK chỉ duyệt nhóm có lựa chọn rõ ràng, kiểm tra phiên bản mặt hàng trước khi đổi giá và hoàn tác, cho mở phiếu mua từ đề xuất. Kho tính bình quân cả cửa hàng cho phiếu nhập trực tiếp và đơn mua nhận từng phần. Xem [báo cáo đối chiếu và cách chạy lại](MERCHANT_ACCEPTANCE_20261219.md).
+
+**Bằng chứng tại máy** · Máy chủ 204/204, chạy lại nhóm tích hợp và SIK 15/15. Đối chiếu 27/27 trên PGlite và 27/27 trên PostgreSQL 18.6 tạm với quyền ứng dụng. Kiểm tra quyền, các luồng PostgreSQL có sẵn, kiểm tra trước phát hành và 11 bài trình duyệt đã chạy lại đều đạt. Mười bài cũ khác về quán ăn, lưu trú, bán sỉ chưa nghiệm thu lại.
+
+**Điều kiện phát hành** · Cần xác minh bản sao lưu, áp dụng `20261219140000_merchant_reconciliation.sql`, kiểm tra quyền và cấu trúc trước khi triển khai. Chưa thay đổi dịch vụ đang chạy. Nghiệm thu bên ngoài cần cửa hàng thử riêng, vận đơn và đối soát GHN thử nghiệm cùng hội thoại và ảnh phiếu nhập gửi Gemini thực. Dữ liệu giá vốn sai từ trước cần đối chiếu riêng.
+
+## 2026-12-19 · Nghiệm thu ban đầu sau #125
 
 **Mục tiêu** · Đối chiếu bán lẻ, kho, thu chi, công nợ, giao hàng GHN và duyệt thao tác SIK trên mã `4f33b22`. [Báo cáo, số liệu và cách chạy lại](MERCHANT_ACCEPTANCE_20261219.md).
 

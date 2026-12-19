@@ -1,5 +1,5 @@
 'use strict';
-// Offline audit. Only loopback GHN and scripted SIK. Never load store settings or secrets from the host.
+// Only loopback GHN and scripted SIK. The optional native DB must be a local acceptance database.
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const fs = require('node:fs/promises');
@@ -10,6 +10,21 @@ const {buildServer} = require('../server');
 const {openPGliteRuntime} = require('../server/pglite-runtime');
 const {renderIntegrationSettingsSection} = require('../integrations-ui');
 const {summarizeCredentialStatus} = require('../server/providers/credentials');
+
+function nativeAcceptancePool() {
+  const db = process.env.SLINK_ACCEPTANCE_DATABASE || '';
+  const target = new URL(process.env.APP_DATABASE_URL || '');
+  if (process.env.NODE_ENV !== 'test' || !/^slink_accept_[a-f0-9]{12}$/.test(db)
+      || !['postgres:', 'postgresql:'].includes(target.protocol) || target.hostname !== '127.0.0.1'
+      || target.port !== '5433' || target.username !== 'slink_app' || target.pathname !== '/' + db
+      || target.search || target.hash) {
+    throw new Error('Native acceptance requires an isolated local slink_accept database on port 5433.');
+  }
+  return new (require('pg').Pool)({
+    host: '127.0.0.1', port: 5433, user: 'slink_app', password: decodeURIComponent(target.password),
+    database: db, connectionTimeoutMillis: 5000, statement_timeout: 15000,
+  });
+}
 
 async function run() {
   const dataDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'slink-acceptance-'));
@@ -33,7 +48,8 @@ async function run() {
   }
   try {
     const mock = 'http://127.0.0.1:' + provider.address().port;
-    runtime = await openPGliteRuntime({dataDirectory,migrationsDirectory:path.resolve(__dirname,'../server/migrations')});
+    runtime = process.argv.includes('--native') ? {pool: nativeAcceptancePool()}
+      : await openPGliteRuntime({dataDirectory,migrationsDirectory:path.resolve(__dirname,'../server/migrations')});
     const env = {
       NODE_ENV:'test',DEMO_DISABLE_EMAIL_VERIFICATION:'true',DISABLE_CAPTCHA_FOR_TESTS:'true',
       ALLOW_SHARED_HOST_INTEGRATIONS:'true',GHN_SANDBOX:'true',GHN_ENDPOINT:mock,
@@ -90,8 +106,9 @@ async function run() {
     const source = calls.at(-1).payload;
     check('No invented sender phone or pickup address', !source.from_phone && !source.from_address,{phoneFilled:!!source.from_phone,addressFilled:!!source.from_address});
     check('Preview fee',Number(priced.feeVnd)===19000,priced.feeVnd);
+    const callsBefore = calls.length;
     const create = await request(route,{...full,codAmountVnd:50000});
-    check('Confirm excessive COD before sending',create.statusCode>=400,{http:create.statusCode,total:order.totalVnd,sent:calls.at(-1).payload.cod_amount});
+    check('Confirm excessive COD before sending',create.statusCode===409 && calls.length===callsBefore,{http:create.statusCode,total:order.totalVnd,requests:calls.length-callsBefore});
     if(create.statusCode>=400) await ok(route,full);
     const creations = () => calls.filter(c => c.url.endsWith('/create')).length;
     const beforeRetry = creations();
@@ -161,15 +178,24 @@ async function run() {
     const inventory = async()=> (await ok('/products')).products.find(p=>p.id===paper.id);
     const initial = await inventory();
     const gain = (await value()) - valueBefore;
+    check('Whole pack retains its exact value',gain===200000,gain);
     console.log('OBSERVE pack',{invoice:purchase.totalVnd,inventoryDelta:gain});
     check('Whole pack purchase',purchase.totalVnd==='200000' && Number(initial.on_hand)===1500 &&
       (await ok('/finance')).summary.supplierPayableVnd==='150000',
       {units:initial.on_hand,invoice:purchase.totalVnd,roundedUnit:initial.cost_vnd});
     const paperSale = (await twice('/sales',{customerId:buyer.id,items:[{productId:paper.id,quantity:10}],
       tenders:[{method:'cash',amountReceivedVnd:'5000'}]})).order;
+    const partialPreview = '/orders/'+paperSale.id+'/shipping/preview';
+    const tooMuch = await request(partialPreview,{...full,codAmountVnd:15001});
+    const exact = await request(partialPreview,{...full,codAmountVnd:15000});
+    check('Partial payment caps COD at the unpaid amount',tooMuch.statusCode===409 && exact.statusCode===200,
+      {over:tooMuch.statusCode,exact:exact.statusCode});
     const receipt = (await twice('/customers/'+buyer.id+'/payments',{amountVnd:'15000',method:'bank_transfer'})).payment;
     check('Customer settlement',paperSale.dueVnd==='15000' && receipt.customerBalanceVnd==='0' &&
       receipt.allocations[0]?.orderId===paperSale.id,receipt.customerBalanceVnd);
+    const billRoute='/orders/'+paperSale.id+'/shipping/preview';
+    const paidPreview=await request(billRoute,{...full,codAmountVnd:1});
+    check('Fully paid order no longer accepts COD', paidPreview.statusCode===409,paidPreview.statusCode);
     const supplier = await one('SELECT supplier_id FROM purchases WHERE store_id=$1 AND total_vnd=200000');
     await twice('/suppliers/'+supplier.supplier_id+'/payments',{amountVnd:'20000',method:'bank_transfer'});
     const pathToSale='/orders/'+paperSale.id;
@@ -191,11 +217,30 @@ async function run() {
       items:[{productId:paper.id,quantity:1,unitCostVnd:300}]});
     const delta = (await value()) - prev;
     const payable = (await ok('/finance')).summary.supplierPayableVnd;
+    check('Receipt increases value by its invoice alone',delta===300,delta);
     console.log('OBSERVE new price',{purchase:300,inventoryDelta:delta,payable});
     check('Payable after a different purchase price',payable==='130300',payable);
+
+    const warehouseId = (await ok('/warehouses')).warehouses[0].id;
+    const purchaseOrder = (await twice('/purchase-orders',{
+      warehouseId, supplierId:supplier.supplier_id, items:[{productId:paper.id,quantity:'4',unitCostVnd:'1000'}]
+    })).purchaseOrder;
+    const poUrl='/purchase-orders/'+purchaseOrder.id;
+    await twice(poUrl+'/place',{});
+    const lineId=(await ok('/finance')).purchaseOrders.find(po=>po.id===purchaseOrder.id).lines[0].id;
+    const startValue=await value();
+    for (const [qty,received] of [[1,1],[3,4]]) {
+      const recorded=await twice(poUrl+'/receipts',{items:[{purchaseOrderLineId:lineId,quantity:String(qty)}],amountPaidVnd:0});
+      const growth=(await value())-startValue;
+      const outstanding=Number((await ok('/finance')).summary.supplierPayableVnd);
+      const status=recorded.purchaseOrder.status;
+      check('PO receipt '+received+' of 4 preserves cost and payable',
+        growth===1000*received && outstanding===130300+growth && Number((await inventory()).on_hand)===1493+received,
+        {growth,outstanding,status});
+    }
   } finally {
     if(app)await app.close();
-    if(runtime)await runtime.pool.end();
+    else if(runtime)await runtime.pool.end();
     await new Promise(resolve=>provider.close(resolve));
     await fs.rm(dataDirectory,{recursive:true,force:true});
     for(const r of results)console.log(r.pass?'PASS':'REVIEW',r.name,JSON.stringify(r.evidence));

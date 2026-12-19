@@ -1,10 +1,42 @@
 # Nghiệm thu vận hành cửa hàng ngày 19/12/2026
 
+## Kết quả sau sửa trên cửa hàng thử
+
+**Tám lỗi tái hiện ở bản #125 đã qua kiểm tra lại trên máy.** Chưa triển khai lên cửa hàng đang hoạt động. GHN trả lời qua máy chủ mô phỏng, SIK và đọc ảnh dùng kết quả dựng sẵn. Các thay đổi tồn, công nợ, thanh toán và sổ quỹ đều chạy qua API Slink và cơ sở dữ liệu thử.
+
+| Mục | Kiểm tra và kết quả |
+|---|---|
+| GHN-01 | Trên màn hình rộng 390 và 1.440 px, mở lại vẫn đúng môi trường. Lưu thông tin khác giữ nguyên môi trường. Đã thử hủy và đồng ý chuyển sang chế độ thật trong bản thử cách ly. Máy chủ từ chối lệnh chuyển thiếu xác nhận. |
+| GHN-02, GHN-03 | Địa chỉ nhận thiếu thông tin bị chặn. Nếu hồ sơ lấy hàng thiếu, yêu cầu gửi đi chỉ định cửa hàng đã đăng ký qua ShopId, bỏ các trường lấy hàng giả. Xem [mẫu tạo đơn GHN](https://api.ghn.vn/home/docs/detail?id=63). Vẫn cần kiểm tra nơi lấy thực tế với hãng. |
+| GHN-04 | Đơn 20.000 đ trả trước 5.000 đ được báo phí với mức thu hộ 15.000 đ. Yêu cầu 15.001 đ bị chặn. Sau khi thu đủ, yêu cầu thu hộ thêm 1 đ cũng bị chặn. |
+| GHN-05 | Đã giao với phí 22.000 đ, bản tin cũ phí 19.000 đ đến sau không làm lùi trạng thái hay phí. Kiểm tra bản tin trùng, thiếu giờ và cập nhật phí riêng, kể cả về 0 đ. Sử dụng thời điểm và loại sự kiện theo [tài liệu thông báo GHN](https://api.ghn.vn/home/docs/detail?id=84). Giao thành công chưa ghi nhận hãng đã chuyển tiền. |
+| SIK-01 | Xem được 12 đề xuất chi. Chọn 11 thì nút duyệt bị khóa. Chọn 10, máy chủ ghi đúng 10 và còn 2 chờ. |
+| SIK-02, SIK-03 | Sau khi giá tăng từ 2.000 đ lên 2.500 đ, đề xuất cũ bị từ chối. Sau khi sửa tiếp thành 3.000 đ, hoàn tác lần trước bị chặn và giá vẫn là 3.000 đ. Đề xuất đổi giá cũ thiếu phiên bản cần tạo lại. |
+
+### Kho và dòng tiền
+
+- Nhập 1.500 tờ với tổng 200.000 đ làm giá trị tồn tăng đủ 200.000 đ, dù giá vốn hiển thị làm tròn là 133 đ/tờ. Phiếu mua mới giá khác thêm 300 đ làm tổng giá trị tăng 300 đ. Đơn mua 4 đơn vị nhận hai lần, lần đầu 1 và lần sau 3, làm tiền phải trả tăng đúng 4.000 đ. Gửi lại cùng yêu cầu giữ nguyên số liệu.
+- Bán chịu, thu nợ, trả nhà cung cấp, nhận trả hàng rồi chốt ca cho số tiền mặt 51.000 đ, doanh thu thuần 26.000 đ. Sau các lần nhập thêm, phải trả nhà cung cấp 134.300 đ.
+- Nhập ảnh trên điện thoại và máy tính mô phỏng với tồn cũ 1 tờ trị giá 1.000 đ, nhập thêm 100 tờ trị giá 200.000 đ. Tồn mới 101 tờ trị giá 201.000 đ, giá vốn bình quân làm tròn 1.990 đ/tờ.
+- Từ đề xuất SIK có thể chọn **Chỉ tăng tồn** hoặc **Lập phiếu nhập**. Mở phiếu nháp 7 tờ của hàng có quy đổi 100 tờ/ram giữ đúng 7 tờ và chưa cộng kho. Chỉ khi xác nhận phiếu mua mới ghi tiền và công nợ.
+- Giá trị tồn là ước tính theo giá vốn bình quân toàn cửa hàng, làm tròn đến đồng ở từng dòng tồn kho. Khi ngoại tuyến, số ước tính dựa trên các kho đã lưu trên máy. Giá vốn xuất bán vẫn tính theo đơn giá làm tròn. Cần đối chiếu số liệu lịch sử bị nhập sai trước khi sử dụng, vì bản sửa giữ nguyên dữ liệu cũ.
+
+### Bằng chứng và điều kiện trước khi triển khai
+
+- Máy chủ đạt 204/204. Chạy lại riêng 15 kiểm tra tích hợp và SIK sau chỉnh sửa cuối, đều đạt. Kiểm tra trước phát hành trên máy đạt. Bài đối chiếu nghiệp vụ đạt 27/27 trên cả PGlite và PostgreSQL 18.6 cục bộ với tài khoản ứng dụng giới hạn quyền.
+- Cụm PostgreSQL thử được tạo riêng và dừng sau khi chạy. Đã áp dụng các bản cập nhật từ đầu, kiểm tra quyền và chạy bộ nghiệm thu PostgreSQL có sẵn, gồm cả bán đồng thời đơn vị cuối, hoàn tác khi gặp hàng hết hạn và phân tách dữ liệu.
+- Hai bài trình duyệt GHN và SIK, cùng 9 bài cũ đã chạy lại đều đạt, gồm bố cục, 7 mô hình và 5 vai trò, nhập ảnh, thiết lập, bộ nhớ đệm, gói dịch vụ và một số nghiệp vụ quán ăn, lưu trú và bán sỉ. Mười bài trình duyệt cũ còn vướng thao tác ở ba ngành này chưa được nghiệm thu lại.
+- Trước khi triển khai cần sao lưu và xác minh, áp dụng [bản cập nhật dữ liệu](../server/migrations/20261219140000_merchant_reconciliation.sql), kiểm tra quyền và cấu trúc rồi mới đưa mã mới lên. Chưa thử vận đơn trên GHN thử nghiệm, đối soát tiền từ hãng, nhận dạng ảnh hay hội thoại Gemini thực. Các bước thử bên ngoài được ghi ở cuối báo cáo.
+
+---
+
+## Bản ghi trước khi sửa, giữ để đối chiếu
+
 **Kết luận — Chưa duyệt vận hành tự động GHN và SIK với tiền, hàng thật.** Bán lẻ cơ bản đã qua một vòng đối chiếu trên cửa hàng tạm. Có thể tiếp tục thử có giám sát. Cần xử lý việc tự đổi môi trường GHN và duyệt khoản chi chưa được xem trước khi cho phép thử tích hợp trên cửa hàng có dữ liệu thật.
 
 Bản đối chiếu là `main` tại `4f33b22` (#125). Nhánh nghiệm thu xuất phát từ `57d7d42`, chỉ thêm tài liệu so với bản đó. Lần này chỉ thay đổi bài thử và tài liệu. Không triển khai, sửa cấu hình hay tạo dữ liệu trên cửa hàng đang hoạt động.
 
-## Quyết định cho từng việc
+### Quyết định ban đầu cho từng việc
 
 | Việc của cửa hàng | Kết luận | Cách dùng trong lúc chờ |
 |---|---|---|
@@ -14,7 +46,7 @@ Bản đối chiếu là `main` tại `4f33b22` (#125). Nhánh nghiệm thu xu�
 | SIK ghi chi, sửa giá, nhập hàng | Chưa đạt duyệt hàng loạt và xử lý thay đổi chồng nhau | Duyệt từng khoản đã đọc. Kiểm tra giá hiện tại trước khi đổi. Mua hàng có tiền hoặc công nợ phải dùng phiếu nhập. |
 | Quán ăn, lưu trú, bán sỉ | Đạt một số tác vụ, còn luồng chưa kiểm chứng | Chạy hết kịch bản mỗi ngành trước khi bàn giao cho khách của ngành đó. |
 
-## Tám tiêu chí chưa đạt
+### Tám tiêu chí chưa đạt ở bản #125
 
 Hai mục đầu cần xử lý trước khi cho nhân viên giao hàng hay duyệt nhiều phiếu chi. Các mục còn lại cần đạt trước khi mở chức năng tương ứng cho khách.
 
@@ -34,7 +66,7 @@ Hai mục đầu cần xử lý trước khi cho nhân viên giao hàng hay duy�
 - [Thông tin lấy và giao hàng](../server/providers/shipping.js#L142), [tạo vận đơn](../server/integrations.js#L432) và [cập nhật trạng thái, phí](../server/integrations.js#L1003).
 - [Các mã được gửi](../client/sik-chat.js#L336), [giới hạn 10 thẻ](../client/sik-chat.js#L578), [xác nhận giá](../server/sik-agent.js#L924) và [hoàn tác](../server/sik-agent.js#L1153).
 
-## Đối chiếu một ngày bán giấy
+### Đối chiếu một ngày bán giấy trước khi sửa
 
 Cửa hàng tạm có hai khách riêng biệt. Khách thứ nhất mua chịu 10.000 đ để thử giao hàng. Khoản này vẫn còn nguyên suốt vòng thử. Khách thứ hai mua giấy A4.
 
@@ -48,12 +80,12 @@ Cửa hàng tạm có hai khách riêng biệt. Khách thứ nhất mua chịu 1
 
 Đã gửi lại cùng nội dung và mã giao dịch cho các lần nhập, bán, thu nợ, trả nhà cung cấp, trả hàng và chốt quỹ. Kết quả đối chiếu không bị nhân đôi.
 
-### Hai giới hạn liên quan đến kho
+#### Hai giới hạn liên quan đến kho
 
 1. **Giá trị tồn ước tính.** Giá một tờ làm tròn còn 133 đ, nên giá trị tồn tăng 199.500 đ cho phiếu 200.000 đ. Khi còn 1.492 tờ, nhập chịu thêm một tờ giá 300 đ. Nợ tăng đúng 300 đ thành 130.300 đ, nhưng giá trị tồn tăng **249.464 đ** vì 1.493 × 300 − 1.492 × 133 = 249.464. [Giá mới nhất](../server/purchases.js#L223) được dùng cho [toàn bộ số lượng](../server/stock.js#L83). Chênh lệch nằm ở cách ước tính. Nếu cần giá trị tồn theo chi phí thực, cần chốt phương pháp theo lô hoặc bình quân, giữ phần lẻ và thử cả trả hàng.
 2. **Nhập bằng SIK.** Đề xuất chưa duyệt giữ tồn 95. Duyệt và gửi lại chỉ cộng một lần thành 105. Hoàn tác về 95. Trong lúc tồn là 105, số phiếu mua vẫn bằng 0. [Thao tác này](../server/sik-agent.js#L850) chỉ tăng số lượng và lưu biến động. Cần tách rõ điều chỉnh số lượng và mua từ nhà cung cấp có giá vốn, thanh toán, công nợ.
 
-## Phạm vi và độ tin cậy
+### Phạm vi và độ tin cậy của lần kiểm tra ban đầu
 
 | Lớp kiểm tra | Kết quả |
 |---|---|
@@ -77,13 +109,17 @@ Không có cửa hàng thử riêng trên dịch vụ đang chạy. Các kịch 
 
 ## Chạy lại trên máy
 
-Dùng Node 24, các phụ thuộc dự án, Playwright và Chromium. Từ gốc dự án chạy từng lệnh riêng. Ba lệnh cuối trả mã khác 0 khi còn tái hiện lỗi. Không cấu hình khóa thật cho bài thử.
+Dùng Node 24, các phụ thuộc dự án, Playwright và Chromium. Từ gốc dự án chạy từng lệnh riêng. Kiểm tra từng mã thoát và các dòng báo lỗi. Không cấu hình khóa thật cho bài thử.
 
 ```powershell
 node --test --test-concurrency=2 "server/test/*.test.js"
 node e2e/merchant-acceptance.js
 node e2e/ghn-environment-browser.js
 node e2e/sik-approval-browser.js
+node e2e/purchase-photo.js
+node scripts/production-preflight.js
 ```
+
+Để kiểm tra trên PostgreSQL 18 tạm, dùng `node e2e/merchant-acceptance.js --native` trong phiên thử có `NODE_ENV=test`, `SLINK_ACCEPTANCE_DATABASE` dạng `slink_accept_` kèm 12 ký tự thập lục phân và `APP_DATABASE_URL` của `slink_app` trên `127.0.0.1:5433` trỏ đúng cơ sở dữ liệu tạm đã cập nhật. Tránh dùng dữ liệu của cửa hàng thật.
 
 Bài thử nằm tại [nghiệp vụ liên sổ](../e2e/merchant-acceptance.js), [lưu cấu hình GHN](../e2e/ghn-environment-browser.js) và [duyệt chi SIK](../e2e/sik-approval-browser.js).

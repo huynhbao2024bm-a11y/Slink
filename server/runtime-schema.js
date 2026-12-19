@@ -5,6 +5,10 @@
 // pg_catalog metadata lets readiness validate the installed schema without
 // granting access to customer data.
 const REQUIRED_COLUMNS = [
+  ['products', 'cost_basis_vnd'],
+  ['products', 'cost_basis_qty'],
+  ['orders', 'ghn_status_at'],
+  ['orders', 'ghn_fee_at'],
   ['inventory_movements', 'selected_batch_id'],
   ['inventory_movements', 'batch_allocations'],
   ['product_batches', 'quarantined'],
@@ -109,7 +113,7 @@ async function assertRuntimeSchema(pool) {
   ]);
 
   if (result.rows[0]?.compatible !== true) {
-    throw new Error('Database schema is behind this application. Apply migrations through 20261218103000_inventory_batch_ledger.sql before deploying.');
+    throw new Error('Database schema is behind this application. Apply migrations through 20261219140000_merchant_reconciliation.sql before deploying.');
   }
 }
 

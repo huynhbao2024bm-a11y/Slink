@@ -3808,6 +3808,17 @@ test('a receipt entered by total keeps exact VND and an independent sale price',
   assert.equal(sale.statusCode, 201, sale.body);
   assert.equal(sale.json().order.totalVnd, '2000');
   assert.equal(Number((await read('/products?productId=' + productId)).products[0].on_hand), 1499);
+  const stockValue = async () => (await read('/inventory')).summary.stockValueVnd;
+  assert.equal(await stockValue(), '199867');
+  const second = { ...payload, amountPaidVnd: 0, items: [{ productId, quantity: '1', unitCostVnd: '300' }] };
+  assert.equal((await post('/purchases', second, 'receipt-total-record-02')).statusCode, 201);
+  assert.equal(await stockValue(), '200167');
+  await post('/purchases', second, 'receipt-total-record-02');
+  assert.equal(await stockValue(), '200167');
+  assert.equal((await read('/finance')).summary.supplierPayableVnd, '150300');
+  const current = (await read('/products?productId=' + productId)).products[0];
+  assert.equal(current.cost_vnd, '133');
+  assert.equal(current.sale_price_vnd, '2000');
 });
 
 test('product pack defaults persist without rewriting stock or previous receipts', async t => {

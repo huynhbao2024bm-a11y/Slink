@@ -416,6 +416,7 @@ async function resolveActionPayloadFromStep(client, storeId, membership, step, h
       payload: {
         productId: resolved.product.id,
         productName: resolved.product.name,
+        productVersion: resolved.product.version,
         oldSalePriceVnd: String(resolved.product.sale_price_vnd),
         newSalePriceVnd: newPrice.toString(),
         note: String(params.note || 'Đổi giá qua quy tắc SIK').slice(0, 240),

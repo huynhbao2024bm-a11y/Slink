@@ -12,6 +12,16 @@ const responses = [
 const operation = (kind, payload, sequence) => ({ userId, storeId, key: 'offline-operation-' + sequence, kind, payload, sequence, state: 'ready', queuedAt: '2026-11-03T10:10:00Z' });
 const sale = (quantity = '1') => ({ warehouseId, items: [{ productId, quantity, expectedUnitPriceVnd: '80000' }], totalVnd: String(Number(quantity) * 80000), discountVnd: '0', tenders: [{ method: 'cash', amountReceivedVnd: '100000' }] });
 
+test('offline receipt keeps the remaining paper value, including pack rounding', () => {
+  const url = '/api/stores/store/inventory?warehouseId=warehouse';
+  const value = { products: [{ ...responses[1].value.products[0], on_hand: '1492', cost_vnd: '133', cost_rate_e12: '133333333333333' }] };
+  const receipt = operation('purchase', { warehouseId, items: [{ productId, quantity: '1', unitCostVnd: '300' }],
+    supplierName: 'Giấy', amountPaidVnd: '0', method: 'bank_transfer' }, 1);
+  const result = ledger.projectResponse(url, value, [responses[0], { ...responses[1], url, value }], [receipt], userId);
+  assert.equal(result.summary.stockValueVnd, '199233');
+  assert.equal(Number(result.products[0].on_hand), 1493);
+});
+
 test('offline ledger keeps sale, change, receipt, count, expense and shift arithmetic aligned', () => {
   const queue = [];
   let state = ledger.validateEnqueue(responses, queue, operation('sale', sale(), 1), session);

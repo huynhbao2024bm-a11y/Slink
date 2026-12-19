@@ -1074,7 +1074,7 @@
   }
 
 
-  S.fn.openReceive = async function openReceive(productId) {
+  S.fn.openReceive = async function openReceive(productId, proposed) {
     const pending = S.fn.loadPendingPurchase();
     if (!S.state.warehouses.length && !pending?.payload.warehouseId) {
       const generation = S.state.modalGeneration, session = S.state.authSession, openedOn = S.state.page;
@@ -1086,10 +1086,13 @@
       ? (Array.isArray(pending.payload.items) ? pending.payload.items : [{ productId: pending.payload.productId, quantity: pending.payload.quantity, unitCostVnd: pending.payload.unitCostVnd }])
       : null;
     const product = S.fn.productById(productId);
-    const initialItems = pendingItems || [{ productId: product?.id || '', quantity: '1' }];
+    if (proposed && !pending && !S.state.warehouses.some(wh => wh.id === proposed.warehouseId)) {
+      return S.fn.toast('Không tìm thấy kho đã chọn', 'Kiểm tra lại kho trước khi nhập.', 'error');
+    }
+    const initialItems = pendingItems || [{ productId: product?.id || proposed?.productId || '', quantity: proposed?.quantity || '1', packMode: proposed ? false : undefined }];
     const disabled = pending ? 'disabled' : '';
     const defaultWarehouseId = (S.state.warehouses.find(function (item) { return item.is_default; }) || {}).id || '';
-    const receiveWarehouseId = pending ? (pending.payload.warehouseId || defaultWarehouseId) : (S.state.selectedWarehouseId || defaultWarehouseId);
+    const receiveWarehouseId = pending ? (pending.payload.warehouseId || defaultWarehouseId) : (proposed?.warehouseId || S.state.selectedWarehouseId || defaultWarehouseId);
     const receiveWarehouseOptions = S.state.warehouses.map(function (warehouse) { return `<option value='${S.fn.esc(warehouse.id)}' ${warehouse.id === receiveWarehouseId ? 'selected' : ''}>${S.fn.esc(S.fn.warehouseOptionName(warehouse))}</option>`; }).join('');
     const warehouseField = S.state.warehouses.length > 1
       ? `<div class='form-field full'><label class='input-label' for='purchase-warehouse'>Kho nhận hàng *</label><div class='select-wrap'><select class='input' id='purchase-warehouse' name='warehouseId' required ${disabled}>${receiveWarehouseOptions}</select></div></div>`

@@ -458,7 +458,7 @@ test('GHN auto-shop discovery, fee preview, shipment creation, GHN status webhoo
         return res.end(JSON.stringify({
           code: 200,
           message: 'Success',
-          data: { shops: [{ _id: 6790898, name: '0797385112', phone: '0797385112', address: '' }] },
+          data: { shops: [{ _id: 6790898, name: '0797385112', phone: '0797385112', address: '15 Đường Thử, Phường Thử, Quận Thử, Hà Nội' }] },
         }));
       }
       if (req.url === '/shiip/public-api/v2/shipping-order/preview') {
@@ -603,6 +603,18 @@ test('GHN auto-shop discovery, fee preview, shipment creation, GHN status webhoo
   });
   assert.equal(ghnHookDup.statusCode, 200);
   assert.equal(ghnHookDup.json().status, 'duplicate');
+  const notifyCarrier = async (Type, Status, Time, TotalFee) => {
+    const res = await app.inject({ method: 'POST', url: `/api/webhooks/shipping/ghn/${owner.storeId}`,
+      payload: { OrderCode: 'GHN889900VN', Status, Time, Type, TotalFee } });
+    assert.equal(res.statusCode, 200, res.body);
+    return res.json();
+  };
+  assert.equal((await notifyCarrier('Switch_status', 'delivered', '2026-11-18T15:00:00Z', 22000)).status, 'processed');
+  assert.equal((await notifyCarrier('Switch_status', 'delivering', '2026-11-18T14:30:00Z', 23000)).status, 'ignored');
+  assert.equal((await notifyCarrier('Switch_status', 'delivering', undefined, 24000)).status, 'ignored');
+  const feeOnly = await notifyCarrier('Update_fee', 'delivering', '2026-11-18T16:00:00Z', 0);
+  assert.equal(feeOnly.status, 'processed');
+  assert.equal(feeOnly.shippingStatus, 'delivered');
 
   // 6) Create MoMo payment session for the unpaid order
   const momoCreateRes = await app.inject({
@@ -825,6 +837,15 @@ test('per-store encrypted integration credentials isolate tenants, mask secrets,
   });
   assert.equal(saveA.statusCode, 200, saveA.body);
   assert.equal(saveA.json().ghnShopId, '123456');
+  const changeMode = (mode, confirmGhnProduction) => app.inject({
+    method: 'PUT', url: `/api/stores/${ownerA.storeId}/integrations/settings`, headers: ownerA.headers,
+    payload: { bankBin: '970407', bankAccountNumber: '1903668899', bankAccountName: 'SHOP A',
+      shippingProvider: 'ghn', bankWebhookProvider: 'sepay', credentials: { GHN_SANDBOX: mode }, confirmGhnProduction },
+  });
+  assert.equal((await changeMode('true')).json().credentials.GHN_SANDBOX.sandbox, true);
+  assert.equal((await changeMode('false')).statusCode, 409);
+  assert.equal((await changeMode('false', true)).json().credentials.GHN_SANDBOX.sandbox, false);
+  assert.equal((await changeMode('true')).json().credentials.GHN_SANDBOX.sandbox, true);
   assert.equal(saveA.json().credentials.SEPAY_WEBHOOK_TOKEN.set, true);
   assert.equal(saveA.json().credentials.SEPAY_WEBHOOK_TOKEN.masked, '••••9876');
   assert.equal(JSON.stringify(saveA.json()).includes('store_a_secret_9876'), false);
