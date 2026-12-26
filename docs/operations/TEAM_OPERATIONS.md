@@ -10,7 +10,7 @@
 | Phát hành và hạ tầng | `.github/workflows/`, `deploy/`, `docs/DEPLOYMENT.md` |
 | Tài liệu và thiết kế | `docs/README.md`, `design-system/`, `pitch/` |
 
-Các tệp JavaScript ở thư mục gốc hiện được web, PWA hoặc máy chủ tham chiếu trực tiếp. Mỗi lần chuyển vị trí cần kiểm tra đường tải, service worker và Android trên cùng một PR. Dùng worktree từ `origin/main` cho thay đổi mới. Kiểm kê branch/worktree cũ theo ba trạng thái đã gộp, có công việc đang làm và cần lưu trữ trước khi dọn.
+[Danh sách tài nguyên công khai](../../server/public-assets.js) giữ đường dẫn ổn định khi di chuyển mã nguồn. Đối chiếu thứ tự tải trong `index.html`, chạy `pnpm prod:preflight` và `node scripts/android-assets.js` trước khi bàn giao thay đổi giao diện dùng chung. Dùng worktree từ `origin/main` cho thay đổi mới. Kiểm kê branch/worktree cũ theo ba trạng thái đã gộp, có công việc đang làm và cần lưu trữ trước khi dọn.
 
 ## Quy trình đội
 
@@ -27,7 +27,7 @@ Các tệp JavaScript ở thư mục gốc hiện được web, PWA hoặc máy 
 
 ## Mã nguồn công khai và bàn giao nội bộ
 
-Repo công khai chứa mã, cấu hình mẫu, hướng dẫn đóng góp và bản phát hành đã duyệt. Tài liệu bàn giao đã điền, chi tiết hạ tầng, danh sách người có quyền và báo cáo điều tra được đặt trong nơi lưu nội bộ. Dùng [mẫu bàn giao](HANDOFF_TEMPLATE.md) và [kênh báo cáo bảo mật](../SECURITY.md).
+Repo công khai chứa mã, cấu hình mẫu, hướng dẫn đóng góp và bản phát hành đã duyệt. Tài liệu bàn giao đã điền, chi tiết hạ tầng, danh sách người có quyền và báo cáo điều tra được đặt trong nơi lưu nội bộ. Dùng [mẫu bàn giao](HANDOFF_TEMPLATE.md) và [kênh báo cáo bảo mật](../../SECURITY.md).
 
 Workflow PR chạy bằng quyền đọc, kiểm tra tệp riêng bị đưa vào Git và dò khóa trong commit mới. Chỉ chạy thao tác cơ sở dữ liệu hoặc phát hành production từ `main` với môi trường GitHub được bảo vệ. Mọi PR từ bên ngoài cần được duyệt trước khi cấp quyền ghi hoặc dùng bí mật.
 

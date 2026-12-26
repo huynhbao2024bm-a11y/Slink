@@ -60,7 +60,7 @@ Vì vậy, Slink phù hợp để tiếp tục thử nghiệm có kiểm soát c
 - “Có trong mã” không đồng nghĩa với “đang có trên bản production”.
 - “Có API” không chứng minh đầy đủ quy trình, giao diện hoặc khả năng phục hồi khi lỗi.
 - Các hướng dẫn KiotViet là căn cứ để so sánh phạm vi nghiệp vụ công khai, không phải đánh giá chất lượng toàn bộ sản phẩm KiotViet.
-- Cập nhật trạng thái từng khoảng trống trong [`DELIVERY_ROADMAP.md`](DELIVERY_ROADMAP.md) khi có bằng chứng mới.
+- Cập nhật trạng thái từng khoảng trống trong [`DELIVERY_ROADMAP.md`](../DELIVERY_ROADMAP.md) khi có bằng chứng mới.
 
 ## Nguồn tham khảo
 

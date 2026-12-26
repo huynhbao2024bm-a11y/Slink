@@ -492,7 +492,7 @@ test('Gemini AI returns 503 ai_unavailable when GEMINI_API_KEY is not configured
 });
 
 test('UI renders offline NAPAS VietQR and hides all third-party provider integrations', async () => {
-  const uiModule = require('../../integrations-ui.js');
+  const uiModule = require('../../client/ui/integrations-ui.js');
   const settingsHtml = uiModule.renderIntegrationSettingsSection({
     loading: false,
     error: '',

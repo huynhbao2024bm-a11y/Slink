@@ -2,9 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const banks = require('../../banks-vn');
-const vietqr = require('../../vietqr-tools');
-const escpos = require('../../escpos-printer');
+const banks = require('../../client/shared/banks-vn');
+const vietqr = require('../../client/shared/vietqr-tools');
+const escpos = require('../../client/devices/escpos-printer');
 
 test('VN banks registry contains official NAPAS BIN codes', () => {
   assert.ok(banks.VN_BANKS.length >= 40);

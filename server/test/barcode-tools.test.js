@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const barcode = require('../../barcode-tools');
+const barcode = require('../../client/shared/barcode-tools');
 
 test('barcode tools generate valid EAN-13 check digits and verify GS1 sample', () => {
   assert.equal(barcode.computeEan13CheckDigit('400638133393'), '1');

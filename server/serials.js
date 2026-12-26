@@ -4,7 +4,7 @@ const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const { ApiError, authenticate, requireCsrf } = require('./auth');
 const { UUID_PATTERN, withStore } = require('./db');
 const { allowedWarehouseIds, canAccessWarehouse, findAccessibleWarehouse } = require('./warehouse-access');
-const { generateUniqueEan13 } = require('../barcode-tools');
+const { generateUniqueEan13 } = require('../client/shared/barcode-tools');
 const { hasPermission, requirePermission } = require('./rbac');
 
 function computeWarrantyStatus(row, nowMs = Date.now()) {

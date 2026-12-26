@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const ledger = require('../../offline-ledger');
+const ledger = require('../../client/data/offline-ledger');
 const userId = 'user', storeId = 'store', warehouseId = 'warehouse', productId = 'product';
 const session = { user: { id: userId }, stores: [{ id: storeId, role: 'owner' }] };
 const responses = [

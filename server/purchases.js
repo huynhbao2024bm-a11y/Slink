@@ -9,7 +9,7 @@ const { lockActiveCashSession } = require('./cash-register');
 const { insertCashMovement } = require('./cashbook-ledger');
 const { assertPeriodOpen } = require('./finance-period-lock');
 const { normalizeOffline, beginOffline, recordOffline } = require('./offline-operations');
-const { fromPack, unitCostFromTotal, isPackName } = require('../purchase-units');
+const { fromPack, unitCostFromTotal, isPackName } = require('../client/data/purchase-units');
 const { hasPermission } = require('./rbac');
 
 const METHODS = new Set(['cash', 'bank_transfer', 'bank_qr', 'card', 'other']);

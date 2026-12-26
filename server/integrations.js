@@ -3,7 +3,7 @@
 const { createHash, randomUUID, timingSafeEqual } = require('node:crypto');
 const { ApiError, authenticate, requireCsrf } = require('./auth');
 const { UUID_PATTERN, withStore } = require('./db');
-const { findBankByBin } = require('../banks-vn');
+const { findBankByBin } = require('../client/shared/banks-vn');
 const { getIntegrationCatalog } = require('./providers');
 const {
   buildStoreEnv,

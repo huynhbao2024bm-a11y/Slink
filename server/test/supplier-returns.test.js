@@ -7,7 +7,7 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { buildServer } = require('../index');
 const { createPGlitePool } = require('../pglite-test-pool');
-const returnsUi = require('../../supplier-returns-ui');
+const returnsUi = require('../../client/ui/supplier-returns-ui');
 
 const migrationsDirectory = path.join(__dirname, '..', 'migrations');
 const origin = 'http://slink.test';

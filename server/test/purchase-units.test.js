@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { fromPack } = require('../../purchase-units');
+const { fromPack } = require('../../client/data/purchase-units');
 
 test('pack conversion preserves base quantity and exact invoice money', () => {
   const paper = fromPack({ name: 'lô', size: '100', quantity: '1', unitCostVnd: '10000' });

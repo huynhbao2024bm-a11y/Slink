@@ -8,7 +8,7 @@ const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const {buildServer} = require('../server');
 const {openPGliteRuntime} = require('../server/pglite-runtime');
-const {renderIntegrationSettingsSection} = require('../integrations-ui');
+const {renderIntegrationSettingsSection} = require('../client/ui/integrations-ui');
 const {summarizeCredentialStatus} = require('../server/providers/credentials');
 
 function nativeAcceptancePool() {

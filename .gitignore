@@ -37,3 +37,10 @@ supabase/.temp/
 *.slinkbackup.manifest.json
 id_rsa
 id_ed25519
+
+# Local analysis, test reports and editor state
+/graphify-out/
+/doctor-*.json
+/playwright-report/
+/test-results/
+/.idea/

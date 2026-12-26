@@ -26,7 +26,7 @@
 - Máy chủ đạt 204/204. Chạy lại riêng 15 kiểm tra tích hợp và SIK sau chỉnh sửa cuối, đều đạt. Kiểm tra trước phát hành trên máy đạt. Bài đối chiếu nghiệp vụ đạt 27/27 trên cả PGlite và PostgreSQL 18.6 cục bộ với tài khoản ứng dụng giới hạn quyền.
 - Cụm PostgreSQL thử được tạo riêng và dừng sau khi chạy. Đã áp dụng các bản cập nhật từ đầu, kiểm tra quyền và chạy bộ nghiệm thu PostgreSQL có sẵn, gồm cả bán đồng thời đơn vị cuối, hoàn tác khi gặp hàng hết hạn và phân tách dữ liệu.
 - Hai bài trình duyệt GHN và SIK, cùng 9 bài cũ đã chạy lại đều đạt, gồm bố cục, 7 mô hình và 5 vai trò, nhập ảnh, thiết lập, bộ nhớ đệm, gói dịch vụ và một số nghiệp vụ quán ăn, lưu trú và bán sỉ. Mười bài trình duyệt cũ còn vướng thao tác ở ba ngành này chưa được nghiệm thu lại.
-- Trước khi triển khai cần sao lưu và xác minh, áp dụng [bản cập nhật dữ liệu](../server/migrations/20261219140000_merchant_reconciliation.sql), kiểm tra quyền và cấu trúc rồi mới đưa mã mới lên. Chưa thử vận đơn trên GHN thử nghiệm, đối soát tiền từ hãng, nhận dạng ảnh hay hội thoại Gemini thực. Các bước thử bên ngoài được ghi ở cuối báo cáo.
+- Trước khi triển khai cần sao lưu và xác minh, áp dụng [bản cập nhật dữ liệu](../../server/migrations/20261219140000_merchant_reconciliation.sql), kiểm tra quyền và cấu trúc rồi mới đưa mã mới lên. Chưa thử vận đơn trên GHN thử nghiệm, đối soát tiền từ hãng, nhận dạng ảnh hay hội thoại Gemini thực. Các bước thử bên ngoài được ghi ở cuối báo cáo.
 
 ---
 
@@ -62,9 +62,9 @@ Hai mục đầu cần xử lý trước khi cho nhân viên giao hàng hay duy�
 | SIK-03 | Sau hai lần đổi trên, hoàn tác lần đầu kéo giá từ 3.000 đ về 2.000 đ, mất lần sửa mới hơn. | Chỉ hoàn tác khi dữ liệu hiện tại còn khớp kết quả của lần muốn hoàn tác. Nếu có thay đổi mới hơn thì giữ nguyên và báo lý do. |
 
 **Đường dẫn đối chiếu mã**
-- [Ẩn giá trị cấu hình](../server/providers/credentials.js#L150), [xác định chế độ từ chuỗi bị che](../integrations-ui.js#L159) và [lưu biểu mẫu](../client/settings.js#L145). Chuỗi `true` bị che, giao diện lại kiểm tra phần đuôi để chọn môi trường. Chưa xác định chế độ thực tế của cửa hàng đang dùng.
-- [Thông tin lấy và giao hàng](../server/providers/shipping.js#L142), [tạo vận đơn](../server/integrations.js#L432) và [cập nhật trạng thái, phí](../server/integrations.js#L1003).
-- [Các mã được gửi](../client/sik-chat.js#L336), [giới hạn 10 thẻ](../client/sik-chat.js#L578), [xác nhận giá](../server/sik-agent.js#L924) và [hoàn tác](../server/sik-agent.js#L1153).
+- [Ẩn giá trị cấu hình](../../server/providers/credentials.js#L150), [xác định chế độ từ chuỗi bị che](../../client/ui/integrations-ui.js#L159) và [lưu biểu mẫu](../../client/settings.js#L145). Chuỗi `true` bị che, giao diện lại kiểm tra phần đuôi để chọn môi trường. Chưa xác định chế độ thực tế của cửa hàng đang dùng.
+- [Thông tin lấy và giao hàng](../../server/providers/shipping.js#L142), [tạo vận đơn](../../server/integrations.js#L432) và [cập nhật trạng thái, phí](../../server/integrations.js#L1003).
+- [Các mã được gửi](../../client/sik-chat.js#L336), [giới hạn 10 thẻ](../../client/sik-chat.js#L578), [xác nhận giá](../../server/sik-agent.js#L924) và [hoàn tác](../../server/sik-agent.js#L1153).
 
 ### Đối chiếu một ngày bán giấy trước khi sửa
 
@@ -82,8 +82,8 @@ Cửa hàng tạm có hai khách riêng biệt. Khách thứ nhất mua chịu 1
 
 #### Hai giới hạn liên quan đến kho
 
-1. **Giá trị tồn ước tính.** Giá một tờ làm tròn còn 133 đ, nên giá trị tồn tăng 199.500 đ cho phiếu 200.000 đ. Khi còn 1.492 tờ, nhập chịu thêm một tờ giá 300 đ. Nợ tăng đúng 300 đ thành 130.300 đ, nhưng giá trị tồn tăng **249.464 đ** vì 1.493 × 300 − 1.492 × 133 = 249.464. [Giá mới nhất](../server/purchases.js#L223) được dùng cho [toàn bộ số lượng](../server/stock.js#L83). Chênh lệch nằm ở cách ước tính. Nếu cần giá trị tồn theo chi phí thực, cần chốt phương pháp theo lô hoặc bình quân, giữ phần lẻ và thử cả trả hàng.
-2. **Nhập bằng SIK.** Đề xuất chưa duyệt giữ tồn 95. Duyệt và gửi lại chỉ cộng một lần thành 105. Hoàn tác về 95. Trong lúc tồn là 105, số phiếu mua vẫn bằng 0. [Thao tác này](../server/sik-agent.js#L850) chỉ tăng số lượng và lưu biến động. Cần tách rõ điều chỉnh số lượng và mua từ nhà cung cấp có giá vốn, thanh toán, công nợ.
+1. **Giá trị tồn ước tính.** Giá một tờ làm tròn còn 133 đ, nên giá trị tồn tăng 199.500 đ cho phiếu 200.000 đ. Khi còn 1.492 tờ, nhập chịu thêm một tờ giá 300 đ. Nợ tăng đúng 300 đ thành 130.300 đ, nhưng giá trị tồn tăng **249.464 đ** vì 1.493 × 300 − 1.492 × 133 = 249.464. [Giá mới nhất](../../server/purchases.js#L223) được dùng cho [toàn bộ số lượng](../../server/stock.js#L83). Chênh lệch nằm ở cách ước tính. Nếu cần giá trị tồn theo chi phí thực, cần chốt phương pháp theo lô hoặc bình quân, giữ phần lẻ và thử cả trả hàng.
+2. **Nhập bằng SIK.** Đề xuất chưa duyệt giữ tồn 95. Duyệt và gửi lại chỉ cộng một lần thành 105. Hoàn tác về 95. Trong lúc tồn là 105, số phiếu mua vẫn bằng 0. [Thao tác này](../../server/sik-agent.js#L850) chỉ tăng số lượng và lưu biến động. Cần tách rõ điều chỉnh số lượng và mua từ nhà cung cấp có giá vốn, thanh toán, công nợ.
 
 ### Phạm vi và độ tin cậy của lần kiểm tra ban đầu
 
@@ -103,8 +103,8 @@ Cửa hàng tạm có hai khách riêng biệt. Khách thứ nhất mua chịu 1
 
 Không có cửa hàng thử riêng trên dịch vụ đang chạy. Các kịch bản dùng máy chủ Slink cùng dữ liệu tạm, GHN mô phỏng trên máy và câu trả lời SIK soạn sẵn. Không gọi tạo vận đơn thật, không dùng khóa trong hội thoại, không tiêu hạn mức Gemini. Mã 200 trong các bài này chỉ mô tả cách Slink xử lý. Chưa có cơ sở kết luận hãng sẽ nhận đơn, AI hiểu đúng tiếng Việt hoặc cửa hàng hiện tại bị ảnh hưởng.
 
-1. **GHN.** Sau khi sửa các mục trên, tạo cửa hàng thử tách biệt và xác nhận đúng đầu thử nghiệm trước khi gửi dữ liệu giả. Khi có mã cửa hàng, [kiểm tra kết nối](../server/providers/shipping.js#L75) chỉ gọi danh sách tỉnh thành. Cần xác nhận thông tin nơi lấy, báo phí, tạo vận đơn, nhận mã và thử gửi lại khi mất phản hồi. Sau khi đã lưu mã, bài thử hiện tại chặn tạo lần nữa với HTTP 409, phía mô phỏng chỉ nhận một yêu cầu.
-2. **Đối soát giao hàng.** Đăng ký nhận trạng thái đúng môi trường theo [hướng dẫn GHN](https://api.ghn.vn/home/docs/detail?id=84). Xác nhận [cấu hình nhận thông báo của Slink](../server/integrations.js#L978) trên cửa hàng thử. Thông báo trùng được bỏ qua và giao thành công chưa tự ghi tiền vào quỹ. Cần thử giao thất bại, hoàn hàng, đổi phí, sửa tiền thu hộ, hãng chuyển tiền, đối soát chênh lệch và kiểm tra từng khoản chỉ ghi nhận một lần.
+1. **GHN.** Sau khi sửa các mục trên, tạo cửa hàng thử tách biệt và xác nhận đúng đầu thử nghiệm trước khi gửi dữ liệu giả. Khi có mã cửa hàng, [kiểm tra kết nối](../../server/providers/shipping.js#L75) chỉ gọi danh sách tỉnh thành. Cần xác nhận thông tin nơi lấy, báo phí, tạo vận đơn, nhận mã và thử gửi lại khi mất phản hồi. Sau khi đã lưu mã, bài thử hiện tại chặn tạo lần nữa với HTTP 409, phía mô phỏng chỉ nhận một yêu cầu.
+2. **Đối soát giao hàng.** Đăng ký nhận trạng thái đúng môi trường theo [hướng dẫn GHN](https://api.ghn.vn/home/docs/detail?id=84). Xác nhận [cấu hình nhận thông báo của Slink](../../server/integrations.js#L978) trên cửa hàng thử. Thông báo trùng được bỏ qua và giao thành công chưa tự ghi tiền vào quỹ. Cần thử giao thất bại, hoàn hàng, đổi phí, sửa tiền thu hộ, hãng chuyển tiền, đối soát chênh lệch và kiểm tra từng khoản chỉ ghi nhận một lần.
 3. **SIK và Gemini.** Chạy yêu cầu tiếng Việt với số tiền, tên hàng gần giống, đơn vị quy đổi, thông tin thiếu và hai nhân viên cùng sửa. Kiểm tra đề xuất, từ chối, xác nhận, hoàn tác và số dư sau khi đăng nhập lại. Ghi độ trễ, số dòng phải sửa và cách xử lý khi mất mạng hoặc hết hạn mức. Đo đọc ảnh phiếu nhập riêng với bộ ảnh mẫu đã bỏ thông tin riêng tư.
 
 ## Chạy lại trên máy
@@ -122,4 +122,4 @@ node scripts/production-preflight.js
 
 Để kiểm tra trên PostgreSQL 18 tạm, dùng `node e2e/merchant-acceptance.js --native` trong phiên thử có `NODE_ENV=test`, `SLINK_ACCEPTANCE_DATABASE` dạng `slink_accept_` kèm 12 ký tự thập lục phân và `APP_DATABASE_URL` của `slink_app` trên `127.0.0.1:5433` trỏ đúng cơ sở dữ liệu tạm đã cập nhật. Tránh dùng dữ liệu của cửa hàng thật.
 
-Bài thử nằm tại [nghiệp vụ liên sổ](../e2e/merchant-acceptance.js), [lưu cấu hình GHN](../e2e/ghn-environment-browser.js) và [duyệt chi SIK](../e2e/sik-approval-browser.js).
+Bài thử nằm tại [nghiệp vụ liên sổ](../../e2e/merchant-acceptance.js), [lưu cấu hình GHN](../../e2e/ghn-environment-browser.js) và [duyệt chi SIK](../../e2e/sik-approval-browser.js).

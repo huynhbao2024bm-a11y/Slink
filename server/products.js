@@ -6,7 +6,7 @@ const { ApiError, authenticate, requireCsrf } = require('./auth');
 const { UUID_PATTERN, withStore } = require('./db');
 const { prepareProductImage, writeProductImage } = require('./product-images');
 const { allowedWarehouseIds, findAccessibleWarehouse } = require('./warehouse-access');
-const { fromPack, isPackName } = require('../purchase-units');
+const { fromPack, isPackName } = require('../client/data/purchase-units');
 const { normalizeSerialCodeList } = require('./serials');
 const { hasPermission, requirePermission } = require('./rbac');
 
