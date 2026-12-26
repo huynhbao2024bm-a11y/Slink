@@ -615,6 +615,7 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
     registerExchangeRoutes(app, { pool, env });
     registerOfflineConflictRoutes(app, { pool, env });
     registerRecordRoutes(app, { pool, env });
+    require('./store-sync').registerStoreSync(app, { pool });
     registerStockRoutes(app, { pool, env });
     registerPaymentRoutes(app, { pool, env });
     registerPurchaseRoutes(app, { pool, env });

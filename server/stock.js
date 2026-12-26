@@ -1,4 +1,5 @@
 'use strict';
+const { storeRevision } = require('./store-sync');
 const { stockValueSql, costRateSql } = require('./stock-cost');
 const { normalizeOffline, beginOffline, recordOffline } = require('./offline-operations');
 
@@ -75,6 +76,7 @@ function registerStockRoutes(app, { pool, env }) {
     }
     return withStore(pool, auth.userId, storeId, async (client, membership) => {
       const canViewCost = hasPermission(membership, 'view_cost_price');
+      const syncRevision = await storeRevision(client, storeId, membership);
       const warehouse = await findAccessibleWarehouse(client, storeId, membership, requestedWarehouseId || null);
       if (!warehouse) throw new ApiError(404, 'warehouse_not_found', 'Không tìm thấy kho đang hoạt động.');
       const summaryResult = await client.query(
@@ -114,6 +116,7 @@ function registerStockRoutes(app, { pool, env }) {
       );
       const hasMore = rows.rows.length > limit;
       return {
+        syncRevision,
         products: rows.rows.slice(0, limit),
         productPackDefaultsSupported: true, purchasePacksSupported: true,
         total: Number(rows.rows[0]?.total_count || 0),

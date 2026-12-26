@@ -6,7 +6,7 @@
 
 | Việc | Phạm vi và điều kiện | Bằng chứng cần có |
 | --- | --- | --- |
-| 1. Giữ đúng tiền và hàng | Đối chiếu phiếu nhập, thanh toán một phần, công nợ, hoàn hàng, kiểm quỹ và gửi lại. | [Bài kiểm tra ngày 19/12](acceptance/MERCHANT_ACCEPTANCE_20261219.md) đạt 27/27 trên PGlite và PostgreSQL 18.6 tạm. Cần lặp lại trên bản triển khai thử, kiểm tra số liệu cũ và nhiều thiết bị. |
+| 1. Giữ đúng tiền và hàng | Đã đối chiếu hai phiên đăng nhập độc lập trên máy. Tiếp theo kiểm tra nhiều nhân viên khác quyền, hai kho và xung đột khi bán cùng mặt hàng cuối. | [Bài kiểm tra ngày 19/12](acceptance/MERCHANT_ACCEPTANCE_20261219.md) đạt 27/27 trên PGlite và PostgreSQL 18.6 tạm. Cần lặp lại trên bản triển khai thử, kiểm tra số liệu cũ và nhiều thiết bị. |
 | 2. Kiểm tra thao tác từng ngành | Đã chạy xong 10 luồng quán ăn, lưu trú và bán sỉ từng bị kẹt. Dùng cửa hàng thử để kiểm tra chéo giữa hai tài khoản. | Cùng một chứng từ, số dư và tồn kho phải khớp sau khi đổi máy, mở lại trang hoặc đăng nhập lại. |
 | 3. Xác nhận tích hợp | Cần cửa hàng thử tách biệt, GHN thử nghiệm và Gemini với ảnh đã che thông tin riêng. | Xác nhận gửi đơn, cập nhật phí, hoàn hàng, đối soát thu hộ và chất lượng nhận dạng ảnh. Phản hồi mô phỏng chỉ chứng minh cách Slink xử lý. |
 | 4. Kiểm soát phát hành | Xác minh bản sao lưu, cập nhật đến [20261219140000](../server/migrations/20261219140000_merchant_reconciliation.sql), kiểm tra quyền và cấu trúc trước khi triển khai. | [Quy trình phát hành](DEPLOYMENT.md), kiểm tra sau triển khai, diễn tập khôi phục và quay lui, kiểm tra nâng cấp ứng dụng. |
@@ -22,6 +22,15 @@
 - **Nghiệm thu cửa hàng** — chủ và nhân viên tự thiết lập, bán, nhập kho và chốt ngày trên dữ liệu đại diện.
 
 ## Nhật ký gần nhất
+
+### 26/12 · Đồng bộ thu chi và kho giữa hai phiên đăng nhập
+
+**Mục đích.** Người giữ kho và người xem sổ quỹ nhìn thấy thay đổi khi vẫn đang ở màn hình hiện tại. Tập trung vào Thu chi, Tồn kho và Nhập hàng. Không đổi cấu trúc cơ sở dữ liệu.
+
+- Khi màn hình đang mở và có mạng, ứng dụng hỏi máy chủ mỗi 10 giây. [Máy chủ](../server/store-sync.js) xác nhận phiên, quyền thành viên và trả một mã so sánh dựa trên phạm vi truy cập cùng 32 sự kiện gần nhất. Khi mã thay đổi, máy nhận đọc lại dữ liệu từ API theo quyền của mình. Mất mạng, đang gửi thao tác hoặc có dữ liệu chờ gửi thì hoãn kiểm tra.
+- Mã so sánh là tín hiệu để tải lại. Giao dịch ghi muộn ngoài 32 sự kiện hoặc thao tác thiếu nhật ký có thể chưa được phát hiện ngay. Sau 3 phút, lượt kiểm tra thành công tiếp theo tải lại dù mã không đổi. Cần đo tải trên PostgreSQL khi nhiều máy cùng mở và thử các trường hợp ghi đồng thời trước phát hành.
+- [Bài thử hai phiên](../e2e/store-sync-browser.js) dùng Chrome, hai kho lưu trình duyệt tách biệt của cùng chủ cửa hàng và PGlite tạm. Một phiên ghi qua API, phiên kia xem giao diện di động. Kiểm tra mất mạng, chặn kiểm kê theo số liệu cũ, giữ ghi chú phiếu chi và gửi lại phiếu nhập, khoản trả nhà cung cấp cùng mã. Không sử dụng dữ liệu thật.
+- Kết quả trên máy đạt 204/204 kiểm thử máy chủ, 27/27 tình huống đối soát và kiểm tra trước phát hành. Hai phiên cùng thấy kết quả nhập hai ram 10 tờ và bán 2 tờ. Đối chiếu cuối trên API còn 18 tờ trị giá 18.000 đ, thu 11.000 đ, chi 13.000 đ, còn phải trả 10.000 đ. Khi mã không đổi, bài thử không ghi nhận yêu cầu tải lại danh sách tồn.
 
 ### 26/12 · Bán sỉ và kiểm tra theo ngành
 

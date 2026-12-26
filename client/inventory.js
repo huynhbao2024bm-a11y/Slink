@@ -7,6 +7,7 @@
     const requestSession = S.state.authSession;
     const requestStoreId = S.state.store.id;
     const requestWarehouseId = S.state.selectedWarehouseId;
+    const writeGeneration = S.state.localWriteGeneration;
     const requestedForInventory = S.state.page === 'inventory';
     const stockFilter = requestedForInventory ? S.state.inventoryStockFilter : 'all';
     const isCurrent = () => requestNumber === S.state.inventoryRequestNumber && S.state.authSession === requestSession && S.state.store.id === requestStoreId && S.state.selectedWarehouseId === requestWarehouseId &&
@@ -29,6 +30,11 @@
       if (!result.summary || !Array.isArray(result.movements) || (requestWarehouseId && result.warehouse?.id !== requestWarehouseId)) {
         throw new Error('Chưa có đủ dữ liệu của kho này. Thử lại khi có mạng.');
       }
+      if (options.background && (writeGeneration !== S.state.localWriteGeneration || S.state.inventoryTab !== 'stock')) {
+        S.state.inventoryLoading = false;
+        return;
+      }
+      S.fn.markStoreRead('inventory', result);
       S.state.inventoryWarehouseId = requestWarehouseId;
       S.state.inventoryLoadedFilter = stockFilter;
       S.state.inventoryLoadedQuery = query || '';
@@ -46,6 +52,7 @@
     } catch (error) {
       if (!isCurrent()) return;
       S.state.inventoryLoading = false;
+      if (options.background && error.status !== 401) return;
       S.state.inventoryError = error.message;
       if (error.status === 401) return S.fn.showSignedOut('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.', 'error');
       S.fn.toast('Chưa tải được tồn kho', error.message, 'error');
@@ -142,6 +149,13 @@
   }
 
 
+  S.fn.refreshInventoryPurchases = function () {
+    const panel = S.dom.root.querySelector('[data-inventory-purchases]');
+    if (!panel || S.state.page !== 'inventory' || S.state.inventoryTab !== 'purchases') return;
+    panel.innerHTML = S.fn.renderInventoryPurchases();
+    S.fn.enhanceRecordLists(panel);
+  };
+
   S.fn.renderInventoryPurchases = function renderInventoryPurchases() {
     const caps = S.fn.modelCaps ? S.fn.modelCaps() : { supportsBarcodePrimary: true };
     const canReceive = S.fn.hasPerm('manageInventory') || S.fn.hasPerm('recordCashbook');
@@ -198,7 +212,7 @@
       return `<button type='button' role='tab' class='inventory-subtab ${activeTab === t[0] ? 'active' : ''}' data-action='inventory-tab' data-tab='${t[0]}' aria-selected='${activeTab === t[0]}'>${t[1]}</button>`;
     }).join('')}</div>`;
     let tabBody = '';
-    if (activeTab === 'purchases') tabBody = S.fn.renderInventoryPurchases();
+    if (activeTab === 'purchases') tabBody = "<div data-inventory-purchases>" + S.fn.renderInventoryPurchases() + "</div>";
     else if (activeTab === 'batches') tabBody = S.fn.renderInventoryBatches();
     else if (activeTab === 'supplier-returns') tabBody = S.fn.renderInventorySupplierReturns();
     else if (activeTab === 'stock-count') tabBody = S.fn.renderInventoryStockCount();

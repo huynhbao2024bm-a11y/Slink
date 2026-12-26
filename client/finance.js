@@ -1,7 +1,9 @@
 (function (S) {
   'use strict';
 
-  S.fn.loadFinancePage = async function loadFinancePage() {
+  S.fn.loadFinancePage = async function loadFinancePage(options = {}) {
+    const writeGeneration = S.state.localWriteGeneration;
+    const read = options.background ? { requireNetwork: true } : {};
     if (!S.state.authSession || !S.state.store.id) return;
     const requestNumber = ++S.state.financeRequestNumber;
     const requestSession = S.state.authSession;
@@ -12,12 +14,16 @@
     if (S.state.page === 'finance' && !S.state.financeDataReady) S.fn.refreshFinanceBody();
     try {
       const [result, register] = await Promise.all([
-        S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/finance`),
+        S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/finance`, read),
         (S.fn.hasPerm('operateCashShift') || S.fn.hasPerm('posSell'))
-          ? S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/cash-register`)
+          ? S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/cash-register`, read)
           : Promise.resolve({ session: null, lastClosed: null, recentClosed: [], canOperate: false, canOpen: false, canClose: false }),
       ]);
       if (!current()) return;
+      if (options.background && writeGeneration !== S.state.localWriteGeneration) {
+        S.state.financeLoading = false;
+        return;
+      }
       S.state.store.cashbook = result.movements.map(function (row) {
         return { id: row.source_id, movementId: row.movement_id || [row.source_id, row.method, row.direction].join(':'), voucherNumber: row.voucher_number || '', fundType: row.fund_type || '', movementKind: row.movement_kind || 'standard', includeInPnl: row.include_in_pnl === true, voidReason: row.void_reason || '', reversedByMovementId: row.reversed_by_movement_id || null, orderId: row.order_id, orderNumber: row.order_number, counterparty: row.counterparty, sourceType: row.source_type, local: row.offline_pending === true, type: row.direction, category: row.category, amountVnd: row.amount_vnd, note: row.note, method: row.method, actorName: row.actor_name, cashSessionId: row.cash_session_id, cashSessionOpenedAt: row.cash_session_opened_at, createdAt: row.occurred_at };
       });
@@ -53,6 +59,7 @@
       S.state.cashRegisterError = '';
       S.state.financeLoading = false;
       S.state.financeDataReady = true;
+      S.fn.markStoreRead('finance', result);
       if (S.state.page === 'finance') S.fn.refreshFinanceBody();
       if (S.state.page === 'finance' && S.state.financeTab === 'receivables') S.fn.loadFinanceReceivables(S.state.financeReceivables.offset);
       if (S.state.page === 'finance' && ['cashbook', 'vouchers'].includes(S.state.financeTab) && (S.fn.hasPerm('viewReports') || S.fn.hasPerm('recordCashbook') || S.fn.hasPerm('operateCashShift'))) S.fn.loadFinanceCashbook(S.state.financeCashbook.offset || 0);
@@ -61,6 +68,7 @@
     } catch (error) {
       if (!current()) return;
       S.state.financeLoading = false;
+      if (options.background && error.status !== 401) return;
       S.state.financeError = error.message;
       S.state.cashRegisterError = error.message;
       if (error.status === 401) return S.fn.showSignedOut('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.', 'error');
