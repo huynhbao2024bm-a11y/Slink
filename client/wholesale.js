@@ -34,7 +34,7 @@
         quoteFilter: 'all',
         fulfillFilter: 'all',
         selectedId: '',
-        composerOpen: false,
+        composerOpen: null,
       };
     }
     return cache;
@@ -53,16 +53,17 @@
   }
 
   async function ensureCustomerDetail(s, customerId) {
-    if (!customerId || s.customerDetails[customerId]) return;
-    s.customerDetails[customerId] = { loading: true };
+    const details = s.customerDetails;
+    if (!customerId || details[customerId]) return;
+    details[customerId] = { loading: true };
     try {
       const r = await S.fn.apiRequest(base(s) + '/customers/' + encodeURIComponent(customerId));
-      if (state() !== s) return;
-      s.customerDetails[customerId] = r.customer || { error: true };
-      if (S.state.page === 'wholesale') S.fn.render();
+      details[customerId] = r.customer?.balance_vnd != null ? r.customer : { error: true };
     } catch (_err) {
-      if (state() === s) s.customerDetails[customerId] = { error: true };
+      details[customerId] = { error: true };
     }
+    // A late response can only update the cache it started with.
+    if (state() === s && details === s.customerDetails && S.state.page === 'wholesale') refreshCredit(s);
   }
 
   S.fn.loadWholesale = async (offset = 0) => {
@@ -81,20 +82,40 @@
     finally {
       if (state() === s && seq === s.seq) {
         s.loading = false;
-        if (S.state.page === 'wholesale') S.fn.render();
-        const selected = s.data?.quotes?.find(q => q.id === s.selectedId);
-        if (selected) ensureCustomerDetail(s, selected.customer_id);
+        // A delivery, collection or manual refresh can change both visible balances.
+        s.customerDetails = {};
+        if (S.state.page === 'wholesale') {
+          S.fn.render();
+          if (s.metadata.customerId) ensureCustomerDetail(s, s.metadata.customerId);
+        }
       }
     }
   };
 
   function opt(row, display, sel) { return `<option value='${e(row.id)}'${row.id === sel ? ' selected' : ''}>${e(display)}</option>`; }
 
+  // Refresh just the balances. Replacing the page here loses input, focus and open drawers.
+  function refreshCredit(s) {
+    const form = S.dom.root.querySelector("form[data-ws='quote']");
+    const draft = form?.querySelector('[data-ws-draft-credit]');
+    if (draft) {
+      let total = 0n;
+      for (const line of s.lines) {
+        const qty = form.elements.namedItem('qty.' + line.id)?.value;
+        const price = form.elements.namedItem('unit.' + line.id)?.value;
+        if (/^\d+$/.test(qty) && /^\d+$/.test(price)) total += BigInt(qty) * BigInt(price);
+      }
+      draft.innerHTML = creditSummaryHtml(s, form.elements.namedItem('customerId')?.value, total);
+    }
+    const detail = S.dom.root.querySelector('[data-ws-credit]');
+    if (detail) detail.innerHTML = creditSummaryHtml(s, detail.dataset.wsCredit, BigInt(detail.dataset.pendingVnd));
+  }
+
   function creditSummaryHtml(s, customerId, pendingVnd = 0n) {
     const info = s.customerDetails[customerId];
     if (!customerId) return '';
     if (!info || info.loading) return '';
-    if (info.error) return '';
+    if (info.error) return "<span role='status'>Chưa tải được công nợ.</span>";
     const bal = BigInt(info.balance_vnd || '0');
     const lim = BigInt(info.credit_limit_vnd || '0');
     const projected = bal + pendingVnd;
@@ -188,6 +209,7 @@
   }
 
   document.addEventListener('toggle', ev => {
+    if (ev.target?.matches?.('[data-ws-composer]') && ev.target.isConnected && S.state.page === 'wholesale') state().composerOpen = ev.target.open;
     if (ev.target?.matches?.('[data-ws-pricing]') && ev.target.isConnected && S.state.page === 'wholesale') state().policyOpen = ev.target.open;
   }, true);
 
@@ -218,8 +240,15 @@
     const toggleComposer = ev.target?.closest?.('[data-ws-toggle-composer]');
     if (toggleComposer) {
       const s = state();
-      s.composerOpen = !s.composerOpen;
-      S.fn.render();
+      const drawer = S.dom.root.querySelector('[data-ws-composer]');
+      if (!drawer) {
+        S.state.verticalSubtab = '';
+        s.composerOpen = true;
+        S.fn.render();
+      } else {
+        drawer.open = s.composerOpen = true;
+      }
+      S.dom.root.querySelector("[data-ws-composer] [name='search']")?.focus();
       return;
     }
     const applyDisc = ev.target?.closest?.('[data-ws-apply-discount]');
@@ -249,14 +278,17 @@
     }
   });
 
+  document.addEventListener('input', ev => {
+    if (S.state.page !== 'wholesale' || !ev.target?.closest?.("form[data-ws='quote']")) return;
+    const s = state();
+    if (ev.target.name === 'customerId' || /^(qty|unit)\./.test(ev.target.name)) refreshCredit(s);
+  });
+
   document.addEventListener('change', ev => {
-    if (S.state.page !== 'wholesale') return;
-    const f = ev.target?.closest?.("form[data-ws='quote']");
-    if (f && ev.target.name === 'customerId' && ev.target.value) {
-      const s = state();
-      saveDraft(s);
-      ensureCustomerDetail(s, ev.target.value);
-    }
+    if (S.state.page !== 'wholesale' || !ev.target?.closest?.("form[data-ws='quote']")) return;
+    const s = state();
+    saveDraft(s);
+    if (ev.target.name === 'customerId' && ev.target.value) ensureCustomerDetail(s, ev.target.value);
   });
 
   function renderSubtabBar(tab) {
@@ -272,7 +304,7 @@
 
   function renderComposerPanel(s, d, openByDefault = false) {
     const data = s.metadata;
-    const isOpen = openByDefault || s.composerOpen || Boolean(s.revision) || s.lines.length > 0 || Boolean(data.reference);
+    const isOpen = s.composerOpen ?? openByDefault;
     let draftTotal = 0n;
     for (const l of s.lines) {
       try { draftTotal += BigInt(l.quantity || 0) * BigInt(l.unit || 0); } catch (_err) { /* ignore partial input */ }
@@ -284,7 +316,7 @@
       <label>Kho xuất<select name='warehouseId' required>${s.warehouses.map(x => opt(x, x.name, data.warehouseId)).join('')}</select></label>
       <label>Hạn nợ (ngày)<input type='number' name='paymentTermsDays' min='0' max='365' step='1' value='${e(data.paymentTermsDays ?? 0)}'></label>
       <label>Ghi chú<input name='note' maxlength='240' value='${e(data.note || '')}'></label>
-      ${data.customerId ? `<div style='width:100%'>${creditSummaryHtml(s, data.customerId, draftTotal)}</div>` : ''}
+      <div data-ws-draft-credit style='width:100%'>${creditSummaryHtml(s, data.customerId, draftTotal)}</div>
       ${s.lines.length ? `<div style='width:100%;display:flex;gap:8px;align-items:end;flex-wrap:wrap'>
         <label>Chiết khấu (%)<input type='number' data-ws-discount-pct min='0' max='90' step='1' value='0'></label>
         <button type='button' class='btn btn-secondary' data-ws-apply-discount>Áp dụng CK</button>
@@ -298,7 +330,7 @@
       }).join('')}
       ${s.lines.length && s.customers.length && s.warehouses.length ? `<button type='submit' formnovalidate value='preview' class='btn btn-secondary'>Tính giá bán sỉ</button>` + btn('Lưu báo giá', true) : ''}`;
 
-    return `<section class='panel slink-action-drawer'><details${isOpen ? ' open' : ''}><summary>+ Tạo đơn sỉ / báo giá</summary>
+    return `<section class='panel slink-action-drawer'><details data-ws-composer${isOpen ? ' open' : ''}><summary>+ Tạo đơn sỉ / báo giá</summary>
       <div style='margin-top:8px;display:grid;gap:8px'>
         ${fm('customer', '', "<label>Tìm khách sỉ<input name='search' required maxlength='80'></label>" + btn('Tìm khách sỉ'))}
         ${s.customerSearched && !s.customers.length ? `<span class='badge badge-danger'>Chưa có khách sỉ/đại lý</span>` : ''}
@@ -354,7 +386,7 @@
       </div>
       ${q.previous_reference ? `<div class='badge badge-neutral' style='margin-top:6px'>Sửa từ ${e(q.previous_reference)}</div>` : ''}
       ${q.cancel_reason ? `<div class='badge badge-danger' style='margin-top:6px'>${e(q.cancel_reason)}</div>` : ''}
-      ${creditSummaryHtml(s, q.customer_id, q.state === 'issued' ? total : 0n)}
+      <div data-ws-credit='${e(q.customer_id)}' data-pending-vnd='${q.state === 'issued' ? total : 0n}'>${creditSummaryHtml(s, q.customer_id, q.state === 'issued' ? total : 0n)}</div>
       ${pickChecklist}
       <div class='lodging-scroll' style='margin:8px 0'>
         <table class='data-table'>
@@ -515,6 +547,8 @@
     if (f.dataset.pending) return;
     const s = state(), k = f.dataset.ws, key = f.dataset.key, d = Object.fromEntries(new FormData(f));
     saveDraft(s);
+    const composer = f.closest('[data-ws-composer]');
+    if (composer) s.composerOpen = composer.open;
     if (k === 'reload' || k === 'page') return S.fn.loadWholesale(Number(key) || 0);
     f.dataset.pending = 'yes';
     const button = ev.submitter || f.querySelector('button[type=submit]'); button.disabled = true;
@@ -657,7 +691,6 @@
         s.lines = []; s.metadata = {}; s.revision = null; s.composerOpen = false;
         if (r.quote?.id) s.selectedId = r.quote.id;
       }
-      if (k === 'pay' || k === 'advance-apply' || k === 'ws-return') s.customerDetails = {};
       S.fn.toast('Đã lưu', k === 'ship' ? 'Chứng từ ' + r.order.number : 'Đã cập nhật bán sỉ.', 'success');
       await S.fn.loadWholesale(k === 'quote' ? 0 : s.data.offset);
     } catch (err) { showError(f, err); }

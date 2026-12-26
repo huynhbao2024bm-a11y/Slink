@@ -60,7 +60,7 @@ async function run(){
       await api('/cash-register/open',{openingFloatVnd:100000});
       return {base,today,a,b,c,stay:stay.id,folio};
     });
-    const nav=p.locator(".sidebar [data-route='lodging']").first();
+    const nav=p.locator(".sidebar [data-route='lodging'][data-subtab='reservations']").first();
     if(!await nav.isVisible())await nav.locator('xpath=ancestor::details[1]/summary').click();
     await nav.click();
     const stay=p.locator('#lodging-reservation-'+setup.stay);
@@ -69,7 +69,7 @@ async function run(){
     await stay.getByRole('button',{name:'Mở sổ phòng'}).click();
     await p.getByRole('heading',{name:'Sổ phòng · Khách An'}).waitFor();
     await stay.getByText('Thao tác',{exact:true}).click();
-    await stay.getByText('Chuyển phòng đang ở',{exact:true}).click();
+    await stay.getByText('Đổi phòng',{exact:true}).click();
     const move=stay.locator('form[data-lodging="room-move"]');
     const submit=move.getByRole('button',{name:'Xác nhận chuyển phòng'});
     await move.locator('[name=roomId]').selectOption(setup.c.id);
@@ -86,8 +86,11 @@ async function run(){
     await stay.getByText('250.000 ₫/đêm',{exact:true}).waitFor();
     await p.getByText('Lịch sử chuyển phòng',{exact:true}).waitFor();
     await p.getByText('A101 → B201',{exact:true}).waitFor();
+    await p.locator(".sidebar [data-route='lodging'][data-subtab='housekeeping']").click();
     const buong=p.locator('section').filter({has:p.getByRole('heading',{name:'Tình trạng buồng',exact:true})});
     assert.equal(await buong.locator('.lodging-room').filter({hasText:'A101'}).locator('[name=condition]').inputValue(),'dirty');
+    await nav.click();
+    await stay.getByRole('button',{name:'Mở sổ phòng'}).click();
     const snap=()=>p.evaluate(async s=>{
       const fetchJSON=async route=>await (await fetch(s.base+route)).json();
       const [state,folio,cash]=await Promise.all([fetchJSON('/lodging'),fetchJSON(s.folio),fetchJSON('/cash-register')]);

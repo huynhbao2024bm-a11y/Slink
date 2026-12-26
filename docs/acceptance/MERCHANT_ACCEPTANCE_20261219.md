@@ -1,5 +1,7 @@
 # Nghiệm thu vận hành cửa hàng ngày 19/12/2026
 
+> Cập nhật ngày 26/12. Đã chạy xong 10 luồng trình duyệt còn dở trong báo cáo này. Xem [kết quả mới và giới hạn kiểm thử](../DELIVERY_ROADMAP.md).
+
 ## Kết quả sau sửa trên cửa hàng thử
 
 **Tám lỗi tái hiện ở bản #125 đã qua kiểm tra lại trên máy.** Chưa triển khai lên cửa hàng đang hoạt động. GHN trả lời qua máy chủ mô phỏng, SIK và đọc ảnh dùng kết quả dựng sẵn. Các thay đổi tồn, công nợ, thanh toán và sổ quỹ đều chạy qua API Slink và cơ sở dữ liệu thử.

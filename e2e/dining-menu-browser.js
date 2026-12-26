@@ -1,4 +1,5 @@
 'use strict';
+const {diningSteps}=require('./dining-steps');
 
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
@@ -36,7 +37,7 @@ async function run(){
       email:'menu-browser-'+randomUUID()+'@example.com',password:'Password12345!',displayName:'Chủ QA',storeName:'Nhà hàng kiểm thử QA',
     }});
     assert.equal(registered.status(),201,await registered.text());
-    await enterBusinessWorkspace(p, app.origin, 'cafe', { registered: true });
+    await enterBusinessWorkspace(p, app.origin, 'restaurant', { registered: true });
 
     const setup=await p.evaluate(async()=>{
       const me=await (await fetch('/api/auth/me')).json();
@@ -66,15 +67,16 @@ async function run(){
     const nav=p.locator(".sidebar [data-route='dining']").first();
     if(!await nav.isVisible())await nav.locator('xpath=ancestor::details[1]/summary').click();
     await nav.click();
-    await p.getByText('Cấu hình kích cỡ, đường/đá và topping',{exact:true}).click();
+    const steps=diningSteps(p);
+    await steps.recipeTab('menu');
     const find=p.locator("[data-dining='menu-find']");
     await find.locator('[name=query]').fill('Opt Trà');
-    await find.getByRole('button',{name:'Tìm món gốc'}).click();
+    await find.getByRole('button',{name:'Tìm món'}).click();
     await p.locator("[data-dining='menu-open'] [name=productId]").selectOption(setup.root);
-    await p.getByRole('button',{name:'Mở cấu hình món'}).click();
+    await p.getByRole('button',{name:'Mở cấu hình'}).click();
     const editor=p.locator("[data-dining='menu-save']");
     await editor.locator('[name=skuQuery]').fill('Opt');
-    await editor.getByRole('button',{name:'Tìm SKU liên kết'}).click();
+    await editor.getByRole('button',{name:'Tìm SKU'}).click();
     await editor.getByText('4 SKU phù hợp.').waitFor();
     const groups=[
       ['Kích cỡ','size',1,1,[['M',setup.root],['L',setup.large]]],
@@ -83,77 +85,67 @@ async function run(){
       ['Topping','multiple',0,2,[['Trân châu',setup.pearl],['Thạch',setup.jelly]]],
     ];
     for(const [i,[title,kind,min,max,choices]] of groups.entries()){
-      await editor.getByRole('button',{name:'Thêm nhóm tùy chọn'}).click();
+      await editor.getByRole('button',{name:'+ Nhóm tùy chọn'}).click();
       const g=editor.locator('[data-menu-group]').nth(i);
       await g.locator('[data-group-label]').fill(title);
       await g.locator('[data-group-kind]').selectOption(kind);
       await g.locator('[data-group-min]').fill(String(min));await g.locator('[data-group-max]').fill(String(max));
       for(const [j,[label,product]] of choices.entries()){
-        if(j)await g.getByRole('button',{name:'Thêm lựa chọn'}).click();
+        if(j)await g.getByRole('button',{name:'+ Lựa chọn'}).click();
         const row=g.locator('[data-menu-choice]').nth(j);
         await row.locator('[data-choice-label]').fill(label);
         if(product)await row.locator('[data-choice-product]').selectOption(product);
       }
     }
     const [saved]=await Promise.all([p.waitForResponse(r=>r.url().includes('/dining/menu/')&&r.request().method()==='PUT'),
-      editor.getByRole('button',{name:'Lưu cấu hình món'}).click()]);
+      editor.getByRole('button',{name:'Lưu cấu hình'}).click()]);
     assert.equal(saved.status(),200,await saved.text());
-    await p.getByRole('heading',{name:'Opt Trà M · cấu hình v1'}).waitFor();
+    await p.getByRole('heading',{name:'Opt Trà M · v1'}).waitFor();
     await screenshots('25-tuy-chinh-mon-cau-hinh');
-    await p.getByText('Cấu hình kích cỡ, đường/đá và topping',{exact:true}).click();
-    const table=p.locator("form[data-dining='table']");
-    await table.locator('[name=area]').fill('Quầy');await table.locator('[name=label]').fill('T1');
-    await table.getByRole('button',{name:'Thêm bàn',exact:true}).click();
-    const card=p.locator('article').filter({has:p.getByRole('heading',{name:'Quầy · T1',exact:true})});
-    await card.getByRole('button',{name:'Mở bàn',exact:true}).click();
-    await card.locator('[name=query]').fill('Opt Trà M');
-    await card.getByRole('button',{name:'Tìm món',exact:true}).click();
-    const add=card.locator("[data-dining='line-add']");
+    await steps.subtab('');
+    await steps.addTable('Quầy','T1');
+    const card=steps.ticket;
+    const add=await steps.openTable('T1','Opt Trà M');
     async function choose(size,sugar,ice,qty,addons){
       await add.locator('[name=productId]').selectOption(setup.root);
-      await add.getByLabel('Kích cỡ · bắt buộc',{exact:true}).selectOption({label:size});
-      await add.getByLabel('Đường · bắt buộc',{exact:true}).selectOption({label:sugar});
-      await add.getByLabel('Đá · bắt buộc',{exact:true}).selectOption({label:ice});
+      await add.getByLabel('Kích cỡ *',{exact:true}).selectOption({label:size});
+      await add.getByLabel('Đường *',{exact:true}).selectOption({label:sugar});
+      await add.getByLabel('Đá *',{exact:true}).selectOption({label:ice});
       for(const topping of addons)await add.getByRole('checkbox',{name:topping}).check();
       await add.locator('[name=quantity]').fill(String(qty));await add.locator('[name=station]').selectOption('bar');
     }
     await choose('L · 40.000 ₫','Ít đường','Không đá',2,[/Trân châu/,/Thạch/]);
-    await add.getByText('Giá dự kiến mỗi phần: 52.000 ₫',{exact:true}).waitFor();
+    await add.getByText('Đơn giá: 52.000 ₫',{exact:true}).waitFor();
     await screenshots('26-tuy-chinh-mon-goi-size-topping');
     await add.getByRole('button',{name:'Thêm món',exact:true}).click();
     await card.getByText(/Kích cỡ: L · Đường: Ít đường · Đá: Không đá · Topping: Trân châu, Thạch/).waitFor();
     await choose('M · 30.000 ₫','Vừa','Bình thường',1,[]);
     await add.getByRole('button',{name:'Thêm món',exact:true}).click();
-    await card.getByText('Còn phải thu: 134.000 ₫',{exact:true}).waitFor();
-    await card.getByRole('button',{name:'Gửi món mới'}).click();
-    const bar=p.locator('section.lodging-room').filter({has:p.getByRole('heading',{name:'Bar',exact:true})});
+    await card.locator('.dining-total-main').getByText('134.000 ₫',{exact:true}).waitFor();
+    await steps.send();
+    await steps.subtab('kds');
+    const bar=p.locator('.dining-kds-grid');
     await bar.getByText(/Topping: Trân châu, Thạch/).waitFor();
     await screenshots('27-tuy-chinh-mon-phieu-bar');
-    for(const name of ['Bắt đầu','Báo xong','Đã phục vụ']){
-      for(const sku of ['Opt Trà L','Opt Trà M']){
-        await bar.locator('li').filter({hasText:sku}).getByRole('button',{name,exact:true}).click();
-      }
-    }
+    for(const sku of ['Opt Trà L','Opt Trà M'])await steps.serve(steps.kitchenLine(sku,'Bar'));
+    await steps.subtab('');
     const stocks=()=>p.evaluate(async s=>{
       const products=(await (await fetch(s.base+'/products?warehouseId='+s.warehouse)).json()).products;
       return [s.milk,s.rawPearls,s.rawJelly].map(id=>Number(products.find(x=>x.id===id).on_hand));
     },setup);
     assert.deepEqual(await stocks(),[1,0.2,0.2]);
-    await card.getByText('Tách hóa đơn theo món').click();
-    const split=card.locator("[data-dining='pay-split']");
+    const split=await steps.split();
     await split.getByLabel(/Opt Trà L/).fill('1');
-    await split.getByText('Tổng phần chọn: 52.000 ₫',{exact:true}).waitFor();
+    await split.getByText('52.000 ₫',{exact:true}).waitFor();
     await split.locator('[name=cashReceived]').fill('52000');
-    const [part]=await Promise.all([p.waitForResponse(r=>r.url().endsWith('/sales')&&r.request().method()==='POST'),split.getByRole('button',{name:'Thu phần món đã chọn'}).click()]);
+    const [part]=await Promise.all([p.waitForResponse(r=>r.url().endsWith('/sales')&&r.request().method()==='POST'),split.getByRole('button',{name:'Thu phần đã chọn'}).click()]);
     assert.equal(part.status(),201,await part.text());const one=await part.json();
-    await card.getByText('Còn phải thu: 82.000 ₫',{exact:true}).waitFor();
+    await card.locator('.dining-total-main').getByText('82.000 ₫',{exact:true}).waitFor();
     assert.deepEqual(await stocks(),[0.8,0.165,0.175]);
-    const final=card.locator("[data-dining='pay']");
-    const [last]=await Promise.all([p.waitForResponse(r=>r.url().endsWith('/sales')&&r.request().method()==='POST'),final.getByRole('button',{name:'Thu tiền và đóng bàn'}).click()]);
+    const final=await steps.payment();
+    const [last]=await Promise.all([p.waitForResponse(r=>r.url().endsWith('/sales')&&r.request().method()==='POST'),final.getByRole('button',{name:'Xác nhận thu tiền'}).click()]);
     assert.equal(last.status(),201,await last.text());const two=await last.json();
-    await p.getByText('T1 · '+one.order.number,{exact:true}).waitFor();
-    await p.getByText('T1 · '+two.order.number,{exact:true}).waitFor();
-    await card.getByRole('button',{name:'Mở bàn',exact:true}).waitFor();
+    await steps.history('T1',one.order,two.order);
     assert.deepEqual(await stocks(),[0.475,0.13,0.15]);
     await screenshots('28-tuy-chinh-mon-hai-hoa-don');
     assert.deepEqual(errors,[]);

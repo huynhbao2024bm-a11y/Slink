@@ -1,4 +1,5 @@
 'use strict';
+const {diningSteps}=require('./dining-steps');
 
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
@@ -56,55 +57,47 @@ async function run(){
     const nav=p.locator(".sidebar [data-route='dining']").first();
     if(!await nav.isVisible())await nav.locator('xpath=ancestor::details[1]/summary').click();
     await nav.click();
-    const form=p.locator("form[data-dining='table']");
-    for(const label of ['A1','A2']){
-      await form.locator('[name=area]').fill('Tầng 1');await form.locator('[name=label]').fill(label);await form.locator('[name=capacity]').fill('6');
-      const [created]=await Promise.all([p.waitForResponse(r=>r.url().endsWith('/dining/tables')&&r.request().method()==='POST'),form.getByRole('button',{name:'Thêm bàn',exact:true}).click()]);
-      assert.equal(created.status(),201,await created.text());
-      await p.getByRole('heading',{name:'Tầng 1 · '+label,exact:true}).waitFor();
+    const steps=diningSteps(p);
+    for(const label of ['A1','A2'])await steps.addTable('Tầng 1',label,6);
+    async function fillTable(label,party,name,product,quantity,station){
+      const add=await steps.openTable(label,name,party);
+      await add.locator('[name=productId]').selectOption(product);
+      await add.locator('[name=quantity]').fill(String(quantity));
+      await add.locator('[name=station]').selectOption(station);
+      await add.getByRole('button',{name:'Thêm món',exact:true}).click();
+      await steps.send();
     }
-    const card=(n)=>p.locator('article').filter({has:p.getByRole('heading',{name:'Tầng 1 · '+n,exact:true})});
-    const a1=card('A1'),a2=card('A2');
-    async function fillTable(card,party,name,product,quantity,station){
-      await card.locator('[name=partySize]').fill(String(party));
-      await card.getByRole('button',{name:'Mở bàn',exact:true}).click();
-      await card.locator('[name=query]').fill(name);
-      await card.getByRole('button',{name:'Tìm món',exact:true}).click();
-      await card.locator('[name=productId]').selectOption(product);
-      await card.locator('[name=quantity]').fill(String(quantity));
-      await card.locator('[name=station]').selectOption(station);
-      await card.getByRole('button',{name:'Thêm món',exact:true}).click();
-      await card.getByRole('button',{name:'Gửi món mới',exact:true}).click();
-      await card.getByText('Đã gửi',{exact:false}).first().waitFor();
-    }
-    await fillTable(a1,2,'Trà sen QA',setup.tea,3,'bar');
-    await fillTable(a2,1,'Cơm QA',setup.food,2,'kitchen');
-    await a1.getByRole('button',{name:'Gộp bàn',exact:true}).click();
-    await a1.getByRole('button',{name:'Mở bàn',exact:true}).waitFor();
-    await a2.getByText('3 khách · Đang phục vụ',{exact:true}).waitFor();
-    const bar=p.locator('section.lodging-room').filter({has:p.getByRole('heading',{name:'Bar',exact:true})});
-    const kitchen=p.locator('section.lodging-room').filter({has:p.getByRole('heading',{name:'Bếp',exact:true})});
-    await bar.getByText('A2 · Trà sen QA × 3',{exact:true}).waitFor();
-    await kitchen.getByText('A2 · Cơm QA × 2',{exact:true}).waitFor();
+    await fillTable('A1',2,'Trà sen QA',setup.tea,3,'bar');
+    await fillTable('A2',1,'Cơm QA',setup.food,2,'kitchen');
+    await steps.table('A1').click();
+    await steps.ticket.locator('[data-dining-action="open-move-merge"]').click();
+    await p.locator('[data-dining="merge"]').getByRole('button',{name:'Gộp bàn',exact:true}).click();
+    await steps.table('A1').getByText('Trống',{exact:true}).waitFor();
+    await steps.table('A2').click();
+    const a2=steps.ticket;
+    await a2.getByText('3 khách',{exact:true}).waitFor();
+    await steps.subtab('kds');
+    const bar=steps.kitchenLine('Trà sen QA × 3','Bar');
+    const kitchen=steps.kitchenLine('Cơm QA × 2','Bếp');
+    await bar.getByText('Tầng 1 · A2',{exact:true}).waitFor();
+    await kitchen.getByText('Tầng 1 · A2',{exact:true}).waitFor();
     await screenshots('16-dining-merged-existing-tickets');
-    async function serve(q){
-      for(const name of ['Bắt đầu','Báo xong','Đã phục vụ'])await q.getByRole('button',{name,exact:true}).click();
-    }
-    await serve(bar);
-    await a2.getByText('Tách hóa đơn theo món',{exact:true}).click();
-    const split=a2.locator("form[data-dining='pay-split']");
+    await steps.serve(bar);
+    await steps.subtab('');
+    const split=await steps.split();
     await split.locator('[name^=portion]').fill('1');
     await split.locator('[name=cashReceived]').fill('30000');
-    await split.getByText('Tổng phần chọn: 30.000 ₫',{exact:true}).waitFor();
+    await split.getByText('30.000 ₫',{exact:true}).waitFor();
     await screenshots('17-dining-split-selection');
     const [first]=await Promise.all([p.waitForResponse(r=>r.url().endsWith('/sales')&&r.request().method()==='POST'),
-      split.getByRole('button',{name:'Thu phần món đã chọn',exact:true}).click()]);
+      split.getByRole('button',{name:'Thu phần đã chọn',exact:true}).click()]);
     assert.equal(first.status(),201,await first.text());
     const one=await first.json();
     assert.equal(one.order.totalVnd,'30000');assert.equal(one.diningSettlement.closed,false);
-    await a2.getByText('Còn phải thu: 140.000 ₫',{exact:true}).waitFor();
+    await a2.locator('.dining-total-main').getByText('140.000 ₫',{exact:true}).waitFor();
     await a2.getByText(/Đã thu 1\/3/).waitFor();
-    await kitchen.getByText('A2 · Cơm QA × 2',{exact:true}).waitFor();
+    await steps.subtab('kds');
+    await kitchen.getByText('Tầng 1 · A2',{exact:true}).waitFor();
     async function stocks(){
       return p.evaluate(async s=>{
         const rows=(await (await fetch(s.base+'/products?warehouseId='+s.warehouse)).json()).products;
@@ -114,18 +107,17 @@ async function run(){
     }
     assert.deepEqual(await stocks(),{stock:[7,8],cash:'130000'});
     await screenshots('18-dining-split-paid-remainder-open');
-    await serve(kitchen);
-    const full=a2.locator("form[data-dining='pay']");
+    await steps.serve(kitchen);
+    await steps.subtab('');
+    const full=await steps.payment(true);
     await full.locator('[name=cashReceived]').fill('0');
     await full.locator('[name=bankReceived]').fill('140000');
     const [second]=await Promise.all([p.waitForResponse(r=>r.url().endsWith('/sales')&&r.request().method()==='POST'),
-      full.getByRole('button',{name:'Thu tiền và đóng bàn',exact:true}).click()]);
+      full.getByRole('button',{name:'Xác nhận thu tiền',exact:true}).click()]);
     assert.equal(second.status(),201,await second.text());
     const two=await second.json();
     assert.equal(two.order.totalVnd,'140000');assert.equal(two.diningSettlement.closed,true);
-    await a2.getByRole('button',{name:'Mở bàn',exact:true}).waitFor();
-    await p.getByText('A2 · '+one.order.number,{exact:true}).waitFor();
-    await p.getByText('A2 · '+two.order.number,{exact:true}).waitFor();
+    await steps.history('A2',one.order,two.order);
     assert.deepEqual(await stocks(),{stock:[5,6],cash:'130000'});
     await screenshots('19-dining-two-receipts-table-free');
     assert.deepEqual(errors,[]);

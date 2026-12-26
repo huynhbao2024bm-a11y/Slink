@@ -58,19 +58,22 @@ async function run(){
     const nav=p.locator(".sidebar [data-route='dining']").first();
     if(!await nav.isVisible())await nav.locator('xpath=ancestor::details[1]/summary').click();
     await nav.click();
-    const head=p.getByText('Ghi hao hụt nguyên liệu',{exact:true});
-    await head.click();
+    const openWaste=async()=>{
+      await p.locator("[data-dining-subtab='recipes']").click();
+      await p.locator("[data-dining-action='recipe-tab'][data-tab='waste']").click();
+    };
+    await openWaste();
     await p.getByRole('button',{name:'Tải danh sách kho'}).click();
     const pick=p.locator("form[data-dining='waste-warehouse']");
     await pick.locator('[name=warehouseId]').selectOption(setup.warehouse);
-    await pick.getByRole('button',{name:'Chọn kho / xem lịch sử'}).click();
+    await pick.getByRole('button',{name:'Chọn kho'}).click();
     const entry=p.locator("form[data-dining='waste-save']");
     await entry.locator('[name=reason]').selectOption('prep_error');
     await entry.locator('[name=note]').fill('Pha nhầm hai ly khi đổi ca');
     await entry.locator('[name=wasteQuery]').fill('NL');
-    await entry.getByRole('button',{name:'Tìm nguyên liệu hao hụt',exact:true}).click();
+    await entry.getByRole('button',{name:'Tìm',exact:true}).click();
     await entry.getByText('2 nguyên liệu phù hợp.').waitFor();
-    await entry.getByRole('button',{name:'Thêm dòng hao hụt'}).click();
+    await entry.getByRole('button',{name:'+ Dòng hao hụt'}).click();
     for(const [i,[id,qty]] of [[setup.milk,'0.250'],[setup.cups,'2']].entries()){
       const row=entry.locator('[data-waste-row]').nth(i);
       await row.locator('[name=ingredient]').selectOption(id);
@@ -86,21 +89,22 @@ async function run(){
     const before=await snapshot();
     assert.deepEqual(before.stocks,[5,4]);assert.equal(before.drawer,'112000');assert.equal(before.summary.netSalesVnd,'12000');
     await screenshots('23-hao-hut-nhap-hai-dong');
-    const [saved]=await Promise.all([p.waitForResponse(r=>r.url().endsWith('/dining/waste')&&r.request().method()==='POST'),entry.getByRole('button',{name:'Ghi phiếu hao hụt'}).click()]);
+    const [saved]=await Promise.all([p.waitForResponse(r=>r.url().endsWith('/dining/waste')&&r.request().method()==='POST'),entry.getByRole('button',{name:'Ghi hao hụt'}).click()]);
     assert.equal(saved.status(),201,await saved.text());const recorded=(await saved.json()).entry;
     const id=recorded.id.slice(0,8);
-    await p.getByText(new RegExp('Phiếu '+id)).waitFor();
+    await p.getByText(new RegExp(id)).waitFor();
     const after=await snapshot();
     assert.deepEqual(after.stocks,[4.75,2]);assert.equal(after.drawer,before.drawer);assert.deepEqual(after.summary,before.summary);
     await p.reload({waitUntil:'networkidle'});
-    if(!await head.isVisible())await nav.click();
-    await head.click();
+    if(!await p.locator('.dining-page').isVisible())await nav.click();
+    await openWaste();
     await p.getByRole('button',{name:'Tải danh sách kho'}).click();
     await pick.locator('[name=warehouseId]').selectOption(setup.warehouse);
-    await pick.getByRole('button',{name:'Chọn kho / xem lịch sử'}).click();
-    await p.getByText(new RegExp('Phiếu '+id)).waitFor();
-    await p.getByText(/NL Sữa: −0\.250 lít · còn 4\.750/).waitFor();
-    await p.getByText(/NL Ly: −2\.000 cái · còn 2\.000/).waitFor();
+    await pick.getByRole('button',{name:'Chọn kho'}).click();
+    await p.getByText(new RegExp(id)).waitFor();
+    await p.getByText(/NL Sữa: −0\.250 lít/).waitFor();
+    await p.getByText(/NL Ly: −2\.000 cái/).waitFor();
+    assert.deepEqual(await snapshot(),after);
     await screenshots('24-hao-hut-lich-su-sau-tai-lai');
     assert.deepEqual(errors,[]);
     console.log(JSON.stringify({status:'PASS',slip:id,stocks:[before.stocks,after.stocks],drawers:[before.drawer,after.drawer],

@@ -1,13 +1,13 @@
 # Slink · Tiến độ và điều kiện bàn giao
 
-**Cập nhật ngày 26/12/2026.** Bản phát hành gần nhất có bằng chứng là [#125](history/2026-12.md) tại `4f33b22`. Mã sửa kho, GHN và SIK ở `dc6e28b` đang trên nhánh phát triển. Chưa triển khai bản này lên dịch vụ đang chạy.
+**Cập nhật ngày 26/12/2026.** Bản phát hành gần nhất có bằng chứng là [#125](history/2026-12.md) tại `4f33b22`. Nhánh `codex/merchant-acceptance-125` đã sửa kho, GHN, SIK và bán sỉ, sắp xếp lại mã nguồn và tài liệu. Các thay đổi này mới được kiểm tra trên máy.
 
 ## Ưu tiên tiếp theo
 
 | Việc | Phạm vi và điều kiện | Bằng chứng cần có |
 | --- | --- | --- |
 | 1. Giữ đúng tiền và hàng | Đối chiếu phiếu nhập, thanh toán một phần, công nợ, hoàn hàng, kiểm quỹ và gửi lại. | [Bài kiểm tra ngày 19/12](acceptance/MERCHANT_ACCEPTANCE_20261219.md) đạt 27/27 trên PGlite và PostgreSQL 18.6 tạm. Cần lặp lại trên bản triển khai thử, kiểm tra số liệu cũ và nhiều thiết bị. |
-| 2. Kiểm tra thao tác từng ngành | Hoàn thành 10 luồng trình duyệt từng dừng ở bước tìm biểu mẫu cho quán ăn, lưu trú, bán sỉ. | Đi từ giao diện đến chứng từ và kiểm tra kết quả lưu, kể cả khi tải lại. |
+| 2. Kiểm tra thao tác từng ngành | Đã chạy xong 10 luồng quán ăn, lưu trú và bán sỉ từng bị kẹt. Dùng cửa hàng thử để kiểm tra chéo giữa hai tài khoản. | Cùng một chứng từ, số dư và tồn kho phải khớp sau khi đổi máy, mở lại trang hoặc đăng nhập lại. |
 | 3. Xác nhận tích hợp | Cần cửa hàng thử tách biệt, GHN thử nghiệm và Gemini với ảnh đã che thông tin riêng. | Xác nhận gửi đơn, cập nhật phí, hoàn hàng, đối soát thu hộ và chất lượng nhận dạng ảnh. Phản hồi mô phỏng chỉ chứng minh cách Slink xử lý. |
 | 4. Kiểm soát phát hành | Xác minh bản sao lưu, cập nhật đến [20261219140000](../server/migrations/20261219140000_merchant_reconciliation.sql), kiểm tra quyền và cấu trúc trước khi triển khai. | [Quy trình phát hành](DEPLOYMENT.md), kiểm tra sau triển khai, diễn tập khôi phục và quay lui, kiểm tra nâng cấp ứng dụng. |
 
@@ -23,9 +23,17 @@
 
 ## Nhật ký gần nhất
 
+### 26/12 · Bán sỉ và kiểm tra theo ngành
+
+- **Bán sỉ.** Sửa bảng tạo báo giá tự đóng khi tìm khách và số dư trên thẻ khách chậm cập nhật sau khi giao hàng. [Bài thử](../e2e/wholesale-browser.js) giữ phản hồi công nợ trong lúc gõ, kiểm tra mã báo giá, nội dung tìm hàng và vị trí nhập. Giữ 5 trong 8 sản phẩm, giao 3 rồi 2, thu 20.000 đ. Số dư trên thẻ khớp với sổ lần lượt 36.000 đ, 60.000 đ, 40.000 đ. Tồn cuối 3, hết hàng giữ chỗ.
+- **Quán ăn.** Kiểm tra năm luồng mở bàn và trả tiền, gộp bàn và tách hóa đơn, tùy chọn món, định lượng, hao hụt. Dùng mô hình nhà hàng cho thao tác theo bàn, quán cà phê cho thử hao hụt. Một đơn thu 40.000 đ tiền mặt và 20.000 đ chuyển khoản, tồn từ 5 xuống 3.
+- **Lưu trú.** Kiểm tra đặt và trả phòng, chặn trùng lịch, đổi phòng, phân công dọn phòng và chốt ngày. Đã kiểm tra đặt phòng còn sau khi tải lại.
+- **Phạm vi.** Cả 21 bài trình duyệt chạy đạt trên máy qua các lượt kiểm tra, gồm 10 bài từng bị kẹt và 11 bài kiểm tra khác. Đối soát lại 27/27 tình huống trên PGlite. Dùng dữ liệu tạm và phản hồi giả lập cho dịch vụ ngoài. Chưa thử GHN và Gemini thật, chưa nghiệm thu trên thiết bị cài ứng dụng.
+- **Đóng gói.** Kiểm tra trước phát hành đạt. Tài nguyên Android sau sửa bán sỉ là `d47b84c9e2fd52d3fbd1`. Chưa ký hay phát hành APK.
+
 ### 26/12 · Dọn mã nguồn và tài liệu
 
-Gom các tệp chức năng vào [client](../client/), dùng [danh sách tài nguyên chung](../server/public-assets.js) cho web, Android và bản xem trước. Đối chiếu trước và sau khi di chuyển cho thấy 73 đường dẫn giữ nguyên nội dung, hai gói JS và CSS khớp, mã tài nguyên Android vẫn là `24e9358dab1d607d8783`. Kiểm tra trước phát hành tại máy đạt. Chưa ký hoặc phát hành APK.
+Tại `85c8768`, chuyển 19 tệp chức năng vào [client](../client/), dùng [danh sách tài nguyên chung](../server/public-assets.js) cho web, Android và bản xem trước. Đối chiếu trước và sau khi di chuyển cho thấy 73 đường dẫn giữ nguyên nội dung, hai gói JS và CSS khớp, mã tài nguyên Android vẫn là `24e9358dab1d607d8783`. Kiểm tra trước phát hành tại máy và 204/204 bài máy chủ đạt sau khi dọn, trước đợt sửa giao diện bán sỉ. Lịch sử cũ được giữ ở [thư mục lịch sử](history/).
 
 ### 19/12 · Sửa tám lỗi trên nhánh phát triển
 
