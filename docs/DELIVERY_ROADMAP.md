@@ -6,7 +6,7 @@
 
 | Việc | Phạm vi và điều kiện | Bằng chứng cần có |
 | --- | --- | --- |
-| 1. Giữ đúng tiền và hàng | Đã đối chiếu hai phiên đăng nhập độc lập trên máy. Tiếp theo kiểm tra nhiều nhân viên khác quyền, hai kho và xung đột khi bán cùng mặt hàng cuối. | [Bài kiểm tra ngày 19/12](acceptance/MERCHANT_ACCEPTANCE_20261219.md) đạt 27/27 trên PGlite và PostgreSQL 18.6 tạm. Cần lặp lại trên bản triển khai thử, kiểm tra số liệu cũ và nhiều thiết bị. |
+| 1. Giữ đúng tiền và hàng | Đã đối chiếu hai phiên đăng nhập độc lập trên máy. Đã thử hai thu ngân, hai kho và tranh chấp mặt hàng cuối. Tiếp theo thử nhiều ca, phân quyền khác kho và các bản ứng dụng khác phiên bản. | [Bài kiểm tra ngày 19/12](acceptance/MERCHANT_ACCEPTANCE_20261219.md) đạt 27/27 trên PGlite và PostgreSQL 18.6 tạm. Cần lặp lại trên bản triển khai thử, kiểm tra số liệu cũ và nhiều thiết bị. |
 | 2. Kiểm tra thao tác từng ngành | Đã chạy xong 10 luồng quán ăn, lưu trú và bán sỉ từng bị kẹt. Dùng cửa hàng thử để kiểm tra chéo giữa hai tài khoản. | Cùng một chứng từ, số dư và tồn kho phải khớp sau khi đổi máy, mở lại trang hoặc đăng nhập lại. |
 | 3. Xác nhận tích hợp | Cần cửa hàng thử tách biệt, GHN thử nghiệm và Gemini với ảnh đã che thông tin riêng. | Xác nhận gửi đơn, cập nhật phí, hoàn hàng, đối soát thu hộ và chất lượng nhận dạng ảnh. Phản hồi mô phỏng chỉ chứng minh cách Slink xử lý. |
 | 4. Kiểm soát phát hành | Xác minh bản sao lưu, cập nhật đến [20261219140000](../server/migrations/20261219140000_merchant_reconciliation.sql), kiểm tra quyền và cấu trúc trước khi triển khai. | [Quy trình phát hành](DEPLOYMENT.md), kiểm tra sau triển khai, diễn tập khôi phục và quay lui, kiểm tra nâng cấp ứng dụng. |
@@ -22,6 +22,12 @@
 - **Nghiệm thu cửa hàng** — chủ và nhân viên tự thiết lập, bán, nhập kho và chốt ngày trên dữ liệu đại diện.
 
 ## Nhật ký gần nhất
+
+### 26/12 · Chốt ca khi nhiều người cùng thao tác
+
+- **Lỗi đã tái hiện.** Khi số dự kiến là 100.000 đ và thực đếm là 99.000 đ, máy khác thu thêm 15.000 đ. Máy chủ từng cho phép chốt với lý do cũ và ghi thiếu 16.000 đ. Bản mới gửi kèm số dự kiến đã xem, so sánh lại sau khi khóa ca và từ chối nếu đã thay đổi. Màn hình giữ số đếm và lý do để người dùng kiểm tra lại. Nếu máy khác đã chốt, không cho gửi tiếp trên ca đó.
+- **Bằng chứng.** [Kiểm thử API](../server/test/api.test.js) đạt 30/30 trên PGlite. Chạy riêng bài hai thu ngân với nhóm kết nối PostgreSQL 18.6 tạm, quyền thử nghiệm. Hai yêu cầu nhận cùng phiếu chỉ cộng hàng một lần, hai thu ngân cùng bán đơn vị cuối chỉ tạo một đơn, số dư hai kho lần lượt 0 và 1. Hai yêu cầu cùng chốt ca chỉ một lần thành công. [Hai phiên Chrome](../e2e/store-sync-browser.js) kiểm tra giữ bản nhập, xác nhận lại 115.000 đ và chênh lệch cuối bằng 0. Kiểm tra trước phát hành đạt.
+- **Giới hạn.** Chưa phát hành. Máy chủ vẫn nhận định dạng cũ để giữ khả năng gửi lại. Bản cũ không gửi số dự kiến khi có mạng sẽ chưa được bảo vệ bằng kiểm tra mới. Cần triển khai máy chủ trước rồi cập nhật web và ứng dụng. Chưa đo tải thực tế.
 
 ### 26/12 · Đồng bộ thu chi và kho giữa hai phiên đăng nhập
 

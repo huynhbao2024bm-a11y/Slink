@@ -3,7 +3,7 @@
 
   S.fn.loadFinancePage = async function loadFinancePage(options = {}) {
     const writeGeneration = S.state.localWriteGeneration;
-    const read = options.background ? { requireNetwork: true } : {};
+    const read = options.background || options.requireNetwork ? { requireNetwork: true } : {};
     if (!S.state.authSession || !S.state.store.id) return;
     const requestNumber = ++S.state.financeRequestNumber;
     const requestSession = S.state.authSession;
@@ -876,6 +876,7 @@
     const note = pending?.payload.note || '';
     const locked = pending ? 'disabled' : '';
     const form = `<form id='entity-form' data-form='cash-session-close' data-session-id='${S.fn.esc(session.id)}' data-expected-cash-vnd='${S.fn.esc(expected)}' data-pending='${Boolean(pending)}'>
+      <p hidden role='status' data-cash-close-update></p>
       <div class='checkout-total'><span>Dự kiến trong quầy</span><strong>${S.fn.moneyVndText(expected)}</strong></div>
       <div class='form-grid'>
         <div class='form-field full'><label class='input-label' for='cash-session-counted'>Bạn đếm được (VND) *</label>
@@ -965,7 +966,7 @@
         form.elements.note.reportValidity();
         return;
       }
-      pending = { storeId: S.state.store.id, sessionId, key: S.fn.newIdempotencyKey(), payload: { _slinkOfflineVersion: 1, _slinkExpectedCashVnd: form.dataset.expectedCashVnd, sessionId, countedCashVnd, note } };
+      pending = { storeId: S.state.store.id, sessionId, key: S.fn.newIdempotencyKey(), payload: { _slinkOfflineVersion: 1, _slinkExpectedCashVnd: form.dataset.expectedCashVnd, expectedCashVnd: form.dataset.expectedCashVnd, sessionId, countedCashVnd, note } };
     }
     if (!S.fn.savePendingCashSessionClose(pending)) return S.fn.pendingSaveFailed();
     const submitButton = S.dom.modal.querySelector('button[type="submit"][form="entity-form"]');
@@ -986,7 +987,31 @@
       else if (error.status >= 400 && error.status < 500 && !['idempotency_conflict', 'request_in_progress'].includes(error.code)) {
         S.fn.clearPendingCashSessionClose(sessionId);
         if (!S.dom.modal.hidden) form.querySelectorAll('input,textarea').forEach(function (field) { field.disabled = false; });
-        if (error.code === 'cash_session_not_open') await S.fn.loadFinancePage();
+        if (error.code === 'cash_balance_changed' || error.code === 'cash_session_not_open') {
+          const notice = form.querySelector('[data-cash-close-update]');
+          notice.hidden = false;
+          notice.textContent = 'Đang kiểm tra lại ca…';
+          await S.fn.loadFinancePage({ requireNetwork: true });
+          if (!form.isConnected || S.dom.modal.hidden) return;
+          const current = S.state.cashRegisterState.session;
+          if (S.state.financeError || current?.id !== sessionId || error.code === 'cash_session_not_open') {
+            notice.textContent = S.state.financeError
+              ? 'Chưa lấy được số mới. Kết nối mạng và mở lại ca để kiểm tra.'
+              : 'Ca đã chốt trên máy khác. Kiểm tra lịch sử ca trước khi rời màn hình này.';
+            return;
+          }
+          form.dataset.pending = 'false';
+          form.dataset.expectedCashVnd = current.expectedCashVnd;
+          form.querySelector('.checkout-total strong').textContent = S.fn.moneyVndText(current.expectedCashVnd);
+          notice.textContent = 'Tiền trong quầy vừa thay đổi. Kiểm tra lại số đã đếm.';
+          S.fn.updateCashClosePreview(form);
+          form.elements.countedCashVnd.focus();
+          if (submitButton) {
+            submitButton.disabled = false;
+            submitButton.textContent = 'Xác nhận chốt ca';
+          }
+          return;
+        }
       }
       S.fn.toast('Chưa chốt được ca tiền mặt', error.message, 'error');
       if (submitButton && !S.dom.modal.hidden) submitButton.disabled = false;

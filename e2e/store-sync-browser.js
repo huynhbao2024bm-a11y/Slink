@@ -118,6 +118,36 @@ async function run() {
     assert.equal(final.todayOutVnd,'13000');
     assert.equal((await api('/inventory')).summary.stockValueVnd,'18000');
     console.log('PASS purchase history and final debt');
+    // The close dialog must compare what the user saw, even if a remote sale
+    // lands while they are entering a variance reason.
+    await api('/cash-register/open',{openingFloatVnd:'100000'},undefined,201);
+    await go('finance');
+    await b.locator("[data-action='finance-tab'][data-tab='shifts']").click();
+    await b.locator("[data-action='close-cash-session']:visible").first().click();
+    const close = b.locator('form[data-form="cash-session-close"]');
+    const counted = close.locator('[name=countedCashVnd]');
+    const reason = close.locator('[name=note]');
+    const submit = b.locator('.modal button[type="submit"][form="entity-form"]');
+    await counted.fill('99000');
+    await reason.fill('Đang kiểm tra phần thiếu');
+    await api('/cash-movements',{direction:'in',category:'Thu khác',method:'cash',amountVnd:'15000'},undefined,201);
+    const confirm = async expected => {
+      const [response] = await Promise.all([
+        b.waitForResponse(r=>r.url().endsWith('/close') && r.request().method()==='POST'), submit.click(),
+      ]);
+      assert.equal(response.status(),expected);
+    };
+    await confirm(409);
+    await close.locator('[data-cash-close-update]').filter({hasText:'vừa thay đổi'}).waitFor({timeout:6000});
+    assert.equal(await close.getAttribute('data-expected-cash-vnd'),'115000');
+    assert.equal((await counted.inputValue()).replace(/\D/g,''),'99000');
+    assert.equal(await reason.inputValue(),'Đang kiểm tra phần thiếu');
+    await close.locator('[data-cash-close-variance]').filter({hasText:'16.000'}).waitFor({timeout:3000});
+    await counted.fill('115000');
+    await confirm(201);
+    await close.waitFor({state:'hidden'});
+    assert.equal((await api('/cash-register')).lastClosed.varianceVnd,'0');
+    console.log('PASS stale drawer refused, input kept and confirmed on updated total');
     assert.deepEqual(errors,[]);
     console.log('PASS reconnect');
   } finally { await browser?.close(); await app.close(); }
