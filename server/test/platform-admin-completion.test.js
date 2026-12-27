@@ -544,8 +544,13 @@ test('Soft downgrade enforces device sync limit with offline grace period and pa
         await adminCtx.addCookies(uiAdmin.headers.cookie.split('; ').map((p) => { const i = p.indexOf('='); return { name: p.slice(0, i), value: p.slice(i + 1), url: origin }; }));
         const adminPage = await adminCtx.newPage();
         await adminPage.goto(`${origin}/quan-tri-noi-bo`);
+        if (viewport.width === 390) await adminPage.locator('#sidebar-toggle').click();
+        await adminPage.locator('[data-tab="settings"]').click();
         await adminPage.locator('#clear-cache').waitFor({ state: 'visible' });
+        if (viewport.width === 390) await adminPage.locator('#sidebar-toggle').click();
+        await adminPage.locator('[data-tab="stores"]').click();
         await adminPage.getByRole('button', { name: 'Reset Demo' }).waitFor({ state: 'visible' });
+        if (viewport.width === 390) await adminPage.locator('#sidebar-toggle').click();
         await adminPage.locator('[data-tab="ai-usage"]').click();
         await adminPage.locator('.row.anomaly-alert .anomaly-badge').waitFor({ state: 'visible' });
         assert.equal(await adminPage.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
@@ -570,6 +575,7 @@ test('Soft downgrade enforces device sync limit with offline grace period and pa
           await subPage.goto(`${origin}/goi-slink?store=${uiMerchant.storeId}`);
           await subPage.locator('#billing-notice').getByText(/40%/).waitFor();
           await subPage.locator('#billing-plans button').first().click();
+          await subPage.locator('#summary-cta-row button', { hasText: /payOS/ }).click();
           await subPage.locator('#billing-cancel').waitFor({ state: 'visible' });
           await subPage.locator('#billing-cancel').click();
           await subPage.locator('#billing-state').getByText(/Đã hủy yêu cầu/).waitFor();

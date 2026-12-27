@@ -16,9 +16,7 @@ const {
   launchBrowser,
 } = require('./commercial-responsive');
 
-const SCREENSHOT_DIR = path.join(
-  'C:', 'Users', 'Serea', '.gemini', 'antigravity', 'brain', 'b4d9c607-08c4-4434-b536-5ffd9b7cca14', 'ui_screenshots_billing'
-);
+const SCREENSHOT_DIR = path.join(__dirname, '..', '.local-data', 'billing-evidence');
 
 function pickFreePort() {
   return new Promise((resolve, reject) => {
@@ -46,7 +44,11 @@ async function run() {
     dataDirectory: dataDir,
     migrationsDirectory: path.join(__dirname, '..', 'server', 'migrations'),
   });
+  let otp;
+  const adminEmail = 'billing-admin@example.com';
   const env = {
+    SLINK_SUPER_ADMIN_EMAILS:adminEmail,
+    SLINK_ADMIN_OTP_SECRET:randomUUID(),
     NODE_ENV: 'test',
     PUBLIC_ORIGIN: origin,
     DEMO_DISABLE_EMAIL_VERIFICATION: 'true',
@@ -67,7 +69,9 @@ async function run() {
     webhook: () => ({ ignored: true }),
   };
 
-  const server = await buildServer({ pool: runtime.pool, logger: false, env, subscriptionPayos });
+  const server = await buildServer({ pool: runtime.pool, logger: false, env, subscriptionPayos,
+    sendAdminOtp: async (_env, _email, _subject, body) => { otp = body.match(/\b\d{6}\b/)[0]; return { delivered:true }; },
+  });
   await server.listen({ port, host: '127.0.0.1' });
 
   const { chromium } = loadPlaywright();
@@ -109,7 +113,8 @@ async function run() {
     const yearlyText = await pubPage.locator('#billing-plans').textContent();
     assert.match(yearlyText, /990\.000/);
     assert.match(yearlyText, /1\.779\.000/);
-    assert.match(await pubPage.locator('.sub-compare-table').textContent(), /Thông tư 152|Hóa đơn điện tử/);
+    assert.match(yearlyText, /Điều chuyển và kiểm kê hàng/);
+    assert.match(yearlyText, /198\.000/);
 
     await assertNoHorizontalOverflow(pubPage, 'goi-slink-public-desktop');
     await pubPage.screenshot({ path: path.join(SCREENSHOT_DIR, 'goi_slink_yearly_desktop.png'), fullPage: true });
@@ -117,11 +122,29 @@ async function run() {
     await pubPage.waitForTimeout(150);
     await assertNoHorizontalOverflow(pubPage, 'goi-slink-public-mobile');
     await pubPage.screenshot({ path: path.join(SCREENSHOT_DIR, 'goi_slink_yearly_mobile.png'), fullPage: true });
+    const benefits = pubPage.locator('[data-plan-code=pro_yearly] .plan-benefits');
+    assert.equal(await benefits.locator('ul').isVisible(), false);
+    await benefits.locator('summary').click();
+    await benefits.locator('ul').waitFor();
+    await pubPage.setViewportSize({ width: 320, height: 720 });
+    await assertNoHorizontalOverflow(pubPage, 'plans-small');
+    await pubPage.setViewportSize({ width: 768, height: 1024 });
+    await pubPage.locator('[data-plan-code=business_yearly] ul').waitFor();
+    await assertNoHorizontalOverflow(pubPage, 'plans-tablet');
+    // Missing data must not be replaced with guessed public prices.
+    await pubPage.route('**/api/platform/bootstrap', route => route.fulfill({ json:{} }), { times:1 });
+    await pubPage.reload();
+    await pubPage.locator('#retry').waitFor();
+    assert.equal(await pubPage.locator('.plan-card').count(), 0);
+    await pubPage.locator('#retry').click();
+    await pubPage.locator('[data-plan-code=pro_monthly]').waitFor();
     await pubCtx.close();
 
     // 2. Logged-in owner visits /goi-slink WITHOUT ?store= (tests auto-detect store, promo apply, VietQR Business Yearly, payOS checkout/cancel)
     const ownerCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await ownerCtx.route('https://img.vietqr.io/**', route => route.fulfill({ status: 200, contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="80"><text x="8" y="40">QR thử · Không chuyển tiền</text></svg>' }));
     const page = await ownerCtx.newPage();
+    page.setDefaultTimeout(7000);
     page.on('console', (m) => { if (m.type() === 'error') errors.push(`owner console: ${m.text()}`); });
     page.on('pageerror', (e) => errors.push(`owner pageerror: ${e.message}`));
     page.on('response', (r) => { if (r.status() >= 500) errors.push(`owner 5xx: ${r.status()} ${r.url()}`); });
@@ -148,7 +171,17 @@ async function run() {
     await page.locator('#promo-status').getByText(/SLINK20/).waitFor({ state: 'visible' });
     assert.match(await page.locator('#checkout-summary-card').textContent() || '', /1\.423\.200/);
 
-    // Trigger VietQR creation for Business Yearly + SLINK20
+    // The server commits the order, but the first HTTP response is lost.
+    let firstQr;
+    await page.route('**/vietqr-orders', async route => {
+      const upstream = await route.fetch();
+      assert.equal(upstream.status(), 200);
+      firstQr = (await upstream.json()).order.id;
+      await route.fulfill({ status:200, contentType:'application/json', body:'{' });
+    }, { times:1 });
+    await page.locator('#summary-cta-row button', { hasText:/VietQR/ }).click();
+    await page.locator('#vietqr-content').getByText(/Chưa xác nhận được/).waitFor();
+    // Retry exactly the same intent, now with a complete response.
     await page.locator("#summary-cta-row button", { hasText: /VietQR/ }).click();
     await page.locator('#vietqr-content .vietqr-copy-row').first().waitFor({ state: 'visible' });
     assert.match(await page.locator('#vietqr-content').textContent() || '', /1\.423\.200/);
@@ -160,13 +193,192 @@ async function run() {
     await assertNoHorizontalOverflow(page, 'goi-slink-owner-mobile');
 
     // Trigger payOS checkout & cancel
-    await page.locator("#billing-plans [data-plan-code='pro_yearly'] button", { hasText: /payOS/ }).click();
+    await page.locator("#billing-plans [data-plan-code='pro_yearly'] button").click();
+    assert.equal(await page.locator('#promo-code-input').inputValue(), '');
+    await page.locator('#summary-cta-row button', { hasText: /payOS/ }).click();
     await page.locator('#billing-cancel').waitFor({ state: 'visible' });
     await page.locator('#billing-cancel').click();
     await page.locator('#billing-state').getByText(/Đã hủy yêu cầu/).waitFor({ state: 'visible' });
+    const denied = await page.request.get(origin + '/api/platform/settings');
+    assert.equal(denied.status(), 403);
+    const adminCtx = await browser.newContext({ viewport:{ width:1440, height:900 } });
+    const admin = await adminCtx.newPage();
+    admin.setDefaultTimeout(7000);
+    admin.on('pageerror', e => errors.push(e.message));
+    const registration = await admin.request.post(origin + '/api/auth/register', {
+      headers:{ origin }, data:{ email:adminEmail, password:randomUUID() + 'Aa!', displayName:'Quản trị thử', storeName:'Cửa hàng kiểm thử' },
+    });
+    assert.equal(registration.status(), 201);
+    const adminId = (await registration.json()).user.id;
+    await runtime.pool.query('RESET ROLE');
+    await runtime.pool.query('UPDATE public.users SET email_verified_at = now() WHERE id = $1', [adminId]);
+    await runtime.pool.query("INSERT INTO public.platform_admins (user_id,role,enabled) VALUES ($1,'super',true)", [adminId]);
+    const headers = { origin, 'x-csrf-token': decodeURIComponent((await adminCtx.cookies()).find(c => c.name === 'slink_csrf').value) };
+    const post = (url,data) => admin.request.post(origin + '/api/platform/' + url, { headers, data });
+    assert.equal((await post('session/request',{})).status(), 200);
+    assert.equal((await post('session/verify',{ code:otp })).status(), 200);
+    await runtime.pool.query('RESET ROLE');
+    const orders = (await runtime.pool.query('SELECT id FROM public.platform_vietqr_orders')).rows;
+    assert.equal(orders.length, 1);
+    const qrId = orders[0].id;
+    assert.equal(qrId, firstQr);
+    await admin.goto(origin + '/quan-tri-noi-bo');
+    await admin.locator('[data-jump-tab="vietqr-orders"]').click();
+    const review = admin.locator('[data-cp-action="vietqr-approve"]');
+    await review.waitFor();
+    assert.equal(await review.getAttribute('data-id'), qrId);
+    await review.click();
+    assert.match(await admin.locator('#confirm-summary').innerText(), /Business.*1\.423\.200/);
+    await admin.locator('#cancel').click();
+    await runtime.pool.query('RESET ROLE');
+    assert.equal((await runtime.pool.query('SELECT count(*)::int AS cnt FROM platform_subscription_payments')).rows[0].cnt,0);
+    await review.click();
+    await admin.locator('#reason').fill('Đối chiếu giao dịch thử');
+    const decision = admin.waitForResponse(r => r.url().endsWith('/' + qrId + '/review'));
+    await admin.locator('#submit').click();
+    const approved = await decision;
+    assert.equal(approved.status(),200);
+    await admin.locator('.transfer-review .badge-success').waitFor();
+    await admin.locator('[data-tab="saas-finance"]').click();
+    assert.match(await admin.locator('[data-month-revenue]').innerText(), /1\.423\.200/);
+    await capture('admin-finance');
+    await page.reload();
+    await page.locator('#billing-plan-summary').filter({ hasText:'Business' }).waitFor();
+    const sql = async text => {
+      await runtime.pool.query('RESET ROLE');
+      return (await runtime.pool.query(text)).rows[0];
+    };
+    const payment = await sql('SELECT amount_vnd::text AS amount, plan_tier AS tier FROM platform_subscription_payments');
+    assert.deepEqual(payment,{ amount:'1423200', tier:'business' });
+    await admin.goto(origin + '/quan-tri-noi-bo');
+    await admin.locator('[data-net-revenue]').waitFor();
+    assert.match(await admin.locator('[data-net-revenue]').innerText(), /1\.423\.200/);
+    await admin.locator('[data-chart-metric="revenueVnd"]').click();
+    assert.match(await admin.locator('.trend-total').innerText(), /1\.423\.200/);
+    async function capture(name) {
+      await admin.evaluate(() => document.fonts.ready);
+      await assertNoHorizontalOverflow(admin, name);
+      await admin.screenshot({ path:path.join(SCREENSHOT_DIR, name + '.png'), fullPage:!name.startsWith('admin-plans'), mask:[admin.locator('#sidebar-user')],maskColor:"#f4f7f5" });
+    }
+    await capture('admin-overview');
+    await admin.setViewportSize({width:390,height:844});
+    const topPx = Math.round((await admin.locator('[data-net-revenue]').boundingBox()).y);
+    assert.ok(topPx < 175, 'Net revenue should be near the top on mobile');
+    await capture('admin-mobile');
+    await admin.locator('[data-chart-select]').selectOption('orders');
+    await admin.locator('[data-chart-select]').selectOption('revenueVnd');
+    assert.match(await admin.locator('.trend-total').innerText(), /1\.423\.200/);
+    await admin.locator('#sidebar-toggle').click();
+    await admin.keyboard.press('Escape');
+    assert.equal(await admin.locator('#sidebar-nav').isVisible(), false);
+    await admin.locator('#sidebar-toggle').click();
+    await assertNoHorizontalOverflow(admin, 'navigation');
+    await admin.locator('[data-tab=pricing]').click();
+    const rows = admin.locator('[data-pricing-plan-row]');
+    await rows.first().waitFor();
+    assert.equal(await rows.count(),4);
+    await rows.first().locator(':scope > summary').click();
+    const options = rows.first().locator('.plan-options');
+    assert.equal(await options.locator('textarea').isVisible(),false);
+    await capture('admin-plans-mobile');
+    await options.locator('summary').click();
+    await options.locator('textarea').waitFor();
+    await options.locator('summary').click();
+    await admin.evaluate(() => window.scrollTo(0,0));
+    await admin.setViewportSize({width:1440,height:900});
+    await admin.evaluate(() => window.scrollTo(0,0));
+    await capture('admin-plans');
+    await admin.locator('[data-add-pricing-plan]').click();
+    assert.equal(await rows.count(),5);
+    await rows.last().locator('[data-remove-row]').click();
+    assert.equal(await rows.count(),4);
+    const plansBefore = (await (await admin.request.get(origin + '/api/platform/settings')).json()).pricing.value.plans;
+    const price = rows.first().locator('[data-plan-field=priceVnd]');
+    assert.equal(await price.inputValue(),'99000');
+    await price.fill('123456');
+    assert.match(await rows.first().locator('summary strong').innerText(), /123\.456/);
+    await rows.last().locator(':scope > summary').click();
+    await rows.last().locator('[data-plan-field=hidden]').selectOption('true');
+    assert.equal(await rows.last().locator('summary .badge').innerText(), 'Đang ẩn');
+    await admin.locator('.price-editor button[type=submit]').click();
+    await admin.locator('#reason').fill('Kiểm tra giá và ẩn kỳ năm');
+    await admin.locator('#confirm-word').fill('XAC NHAN');
+    const saved = admin.waitForResponse(r => r.url().endsWith('/api/platform/settings') && r.request().method() === 'POST');
+    await admin.locator('#submit').click();
+    const response = await saved;
+    assert.equal(response.status(),200,await response.text());
+    const storeId = (await reg.json()).stores[0].id;
+    const csrf = decodeURIComponent((await ownerCtx.cookies()).find(c => c.name === 'slink_csrf').value);
+    const stale = await page.request.post(origin + '/api/stores/' + storeId + '/vietqr-orders', {
+      headers:{ origin, 'x-csrf-token':csrf, 'idempotency-key':randomUUID() },
+      data:{ planCode:'pro_monthly', tier:'pro', months:1, expectedAmount:99000 },
+    });
+    assert.equal(stale.status(),409);
+    assert.equal((await sql('SELECT count(*)::int AS n FROM platform_vietqr_orders')).n,1);
+    const stored = await sql("SELECT revision, value FROM platform_config WHERE key='pricing'");
+    const expected = structuredClone(plansBefore);
+    expected[0].priceVnd = 123456;
+    expected[3].hidden = true;
+    assert.deepEqual(stored.value.plans,expected);
+    await admin.reload();
+    await admin.locator('[data-tab=pricing]').click();
+    await rows.first().waitFor();
+    assert.equal(await price.inputValue(),'123456');
+    const data = await (await page.request.get(origin + '/api/platform/bootstrap')).json();
+    assert.equal(data.pricing.plans.find(p => p.code === 'pro_monthly').priceVnd,123456);
+    assert.ok(!data.pricing.plans.some(p => p.code === 'business_yearly'));
+    await page.reload();
+    await page.locator('[data-plan-code=pro_monthly]').waitFor();
+    assert.match(await page.locator('[data-plan-code=pro_monthly] .price').innerText(), /123\.456/);
+    await page.locator('[data-cycle=yearly]').click();
+    assert.equal(await page.locator('[data-plan-code=business_yearly]').count(),0);
+    await page.locator('[data-cycle=monthly]').click();
+    await page.setViewportSize({ width:1440,height:900 });
+    await page.screenshot({path:path.join(SCREENSHOT_DIR,'owner-after.png'),fullPage:true});
+    await page.locator('[data-plan-code=pro_monthly] button').click();
+    assert.match(await page.locator('#summary-cta-row').innerText(), /123\.456/);
+    await page.locator('#summary-cta-row button', { hasText:/VietQR/ }).click();
+    await page.locator('#vietqr-content .vietqr-copy-row').first().waitFor();
+    const newQuote = await sql("SELECT amount_vnd::text AS amount, plan_tier AS tier FROM platform_vietqr_orders WHERE status='pending'");
+    assert.deepEqual(newQuote,{ amount:'123456', tier:'pro' });
+    const tabs = await admin.locator('#sidebar-nav [data-tab]:visible').evaluateAll(nodes => nodes.map(n => n.dataset.tab));
+    assert.ok(tabs.includes('pricing') && tabs.includes('saas-finance') && tabs.includes('users'));
+    const widths = [1440, 390, 320, 768];
+    for (const tab of tabs) {
+      console.log('Checking admin tab', tab);
+      await admin.setViewportSize({ width:1440, height:900 });
+      await admin.locator('[data-tab="' + tab + '"]').click();
+      await admin.waitForFunction(name => {
+        const workspace = document.querySelector('#workspace-section');
+        return workspace.dataset.tab === name && document.querySelector('#list').textContent !== 'Đang tải…'
+          && !workspace.textContent.includes('Chưa tải được dữ liệu. Bấm Làm mới');
+      },tab,{ timeout:6000 });
+      for (const width of widths) {
+        await admin.setViewportSize({ width, height:844 });
+        await assertNoHorizontalOverflow(admin, 'admin-' + tab + '-' + width).catch(err => {
+          errors.push(err.message);
+          console.log('OVER', tab, width, err.message.slice(0,400));
+        });
+      }
+    }
+    const proof = { environment:'Isolated PGlite + Chrome. Test accounts and simulated payment only.',
+      tabs, widths, mobileRevenueTopPx:topPx, pendingQuote:newQuote,
+      lostResponseRetrySameOrder:qrId === firstQr, ordersAfterRetry:orders.length, staleQuoteStatus:stale.status(),
+      checkedAt:new Date().toISOString(), nonAdminSettingsStatus:denied.status(), payment,
+      monthlyRevenue:await admin.request.get(origin + '/api/platform/saas-finance').then(r => r.json()).then(f => f.revenueThisMonthVnd),
+      overview:await admin.request.get(origin + '/api/platform/traction').then(r => r.json()).then(t => t.revenueVnd),
+      storePlan:await page.locator('#billing-plan-summary').innerText(),
+      pricing:{ initial:plansBefore[0].priceVnd, saved:stored.value.plans[0].priceVnd, revision:stored.revision,
+        publicPrice:data.pricing.plans[0].priceVnd, displayed:await page.locator('[data-plan-code=pro_monthly] .price').innerText(),
+        visible:data.pricing.plans.map(p=>p.code), hidden:stored.value.plans.filter(p=>p.hidden).map(p=>p.code) } };
+    assert.equal(proof.monthlyRevenue,Number(payment.amount));
+    assert.equal(proof.overview,payment.amount);
+    await adminCtx.close();
     await ownerCtx.close();
 
     assert.deepEqual(errors, [], `Unexpected browser errors: ${errors.join(' | ')}`);
+    await fsp.writeFile(path.join(SCREENSHOT_DIR,'verified.json'), JSON.stringify(proof,null,2));
+    console.log('PASS: admin save, database, owner reload and public API agree');
     console.log('PASS: /goi-slink pricing & checkout E2E (Free, Pro 99k/990k, Business 179k/1.779k, Promo, VietQR, payOS, Desktop & Mobile)');
   } finally {
     await browser.close();

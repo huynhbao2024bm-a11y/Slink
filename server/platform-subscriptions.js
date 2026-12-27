@@ -3,7 +3,7 @@
 const path = require('node:path');
 const { authenticate, requireCsrf, ApiError } = require('./auth');
 const { UUID_PATTERN, withUser } = require('./db');
-const { readPublicConfig, DEFAULT_PRICING_PLANS } = require('./platform-config');
+const { readPublicConfig, sanitizePublicPricing, checkSubscriptionPlan } = require('./platform-config');
 const { makePayosSubscriptions } = require('./providers/payos-subscriptions');
 const { sendLifecycleEmail } = require('./lifecycle-emails');
 const { parseStrict, subscriptionCheckoutSchema, subscriptionCancelSchema } = require('./security-validation');
@@ -19,6 +19,7 @@ function registerSubscriptionRoutes(app, { pool, env, payos = makePayosSubscript
     if (!UUID_PATTERN.test(String(storeId || ''))) throw new ApiError(400,'invalid_store','Cửa hàng không hợp lệ.');
     try {
       return await withUser(pool, auth.userId, async client => {
+        if (operation === 'reserve') await checkSubscriptionPlan(client, payload);
         const result = await client.query('SELECT public.platform_subscription_owner($1,$2,$3::jsonb) AS value', [storeId,operation,JSON.stringify(payload)]);
         return result.rows[0].value;
       });
@@ -41,7 +42,7 @@ function registerSubscriptionRoutes(app, { pool, env, payos = makePayosSubscript
     return reply.header('cache-control','no-store').header('x-robots-tag','noindex, nofollow').sendFile('subscription.html',assetFolder);
   });
   app.get(PAGE + '/page.js', async (_request, reply) => reply.sendFile('subscription.js',assetFolder));
-  app.get(PAGE + '/page.css', async (_request, reply) => reply.sendFile('admin.css',assetFolder));
+  app.get(PAGE + '/page.css', async (_request, reply) => reply.sendFile('subscription.css',assetFolder));
 
   app.get('/api/stores/:storeId/subscription-status', async (request) => {
     const auth = await authenticate(pool, request);
@@ -68,7 +69,7 @@ function registerSubscriptionRoutes(app, { pool, env, payos = makePayosSubscript
       : await owner(request,'latest');
     const reward = await owner(request,'reward');
     const pricing = (await readPublicConfig(pool)).pricing?.value;
-    const plans = Array.isArray(pricing?.plans) && pricing.plans.length ? pricing.plans : DEFAULT_PRICING_PLANS;
+    const { plans } = sanitizePublicPricing(pricing);
     return { order, plans, reward:reward || null, checkoutEnabled };
   });
 
@@ -99,24 +100,14 @@ function registerSubscriptionRoutes(app, { pool, env, payos = makePayosSubscript
     const event = payos.webhook(request.body);
     if (!event) return reply.code(401).send({code:'subscription_invalid_signature'});
     if (event.ignored || event.amount > 1000000000) return {status:'ignored'};
-    const result = await pool.query('SELECT public.platform_subscription_receive($1,$2,$3,$4) AS status',
+    const result = await pool.query('SELECT public.platform_settle_subscription($1,$2,$3,$4) AS receipt',
       [event.orderCode,event.linkId,event.reference,event.amount]);
-    const status = result.rows[0].status;
+    const { status, storeId, months, amountVnd } = result.rows[0].receipt;
     if (status === 'paid') {
-      pool.query('SELECT store_id, months, amount_vnd FROM public.platform_subscription_checkouts WHERE order_code = $1', [event.orderCode])
-        .then((r) => {
-          const row = r.rows[0];
-          if (row?.store_id) {
-            sendLifecycleEmail(pool, env, 'payment_success', {
-              storeId: row.store_id,
-              reference: String(event.orderCode),
-              amountVnd: row.amount_vnd,
-              months: row.months,
-              channel: 'payos',
-              eventKey: `payos:${event.orderCode}:paid`,
-            }).catch(() => {});
-          }
-        }).catch(() => {});
+      sendLifecycleEmail(pool, env, 'payment_success', {
+        storeId, reference: String(event.orderCode), amountVnd, months,
+        channel: 'payos', eventKey: `payos:${event.orderCode}:paid`,
+      }).catch(() => request.log.warn('Subscription receipt email could not be sent'));
     }
     if (status === 'mismatch' || status === 'review') {
       request.log.warn({ status, orderCode:event.orderCode },'Slink subscription payment requires reconciliation');

@@ -25,84 +25,20 @@ function renderPublishedPolicy(published) {
 
 const IDENTITY = ['legalName','registrationNumber','issuedOn','issuedBy','address','phone','email','fanpage','zalo','ministryUrl','ministryImage'];
 
+const PRO_FEATURES = ['Bán hàng và quản lý đơn', 'Theo dõi tồn kho, nhập hàng', 'Sổ thu chi và công nợ', 'Báo cáo bán hàng'];
+const BUSINESS_FEATURES = ['Các công cụ của Pro', 'Quản lý nhiều kho', 'Điều chuyển và kiểm kê hàng', 'Phân quyền theo công việc'];
 const DEFAULT_PRICING_PLANS = [
-  {
-    code: 'pro_monthly',
-    tier: 'pro',
-    billingCycle: 'monthly',
-    months: 1,
-    name: 'Pro Tháng',
-    badge: 'Phổ biến nhất',
-    priceVnd: 99000,
-    promoVnd: null,
-    savingsLabel: '',
-    description: 'Đầy đủ nghiệp vụ cho 1 cửa hàng chuyên nghiệp.',
-    features: [
-      'Đủ 5 mô hình: Cà phê, Nhà hàng, Khách sạn, Thời trang & Bán sỉ',
-      'Tối đa 10 thiết bị & phân quyền 5 vai trò nhân viên',
-      'Báo cáo lãi lỗ thời gian thực & sổ sách kế toán TT152',
-      'Trợ lý AI tiêu chuẩn (đọc ảnh hóa đơn, lên đơn nhanh)',
-    ],
-    hidden: false,
-  },
-  {
-    code: 'pro_yearly',
-    tier: 'pro',
-    billingCycle: 'yearly',
-    months: 12,
-    name: 'Pro Năm',
-    badge: 'Tặng 2 tháng',
-    priceVnd: 1188000,
-    promoVnd: 990000,
-    savingsLabel: 'Tiết kiệm 198.000 ₫ (tặng 2 tháng)',
-    description: 'Thanh toán 1 năm chỉ tính 10 tháng, cộng dồn thời hạn khi gia hạn.',
-    features: [
-      'Toàn bộ tính năng gói Pro theo tháng',
-      'Tiết kiệm 198.000 ₫/năm (~82.500 ₫/tháng)',
-      'Ưu đãi cộng dồn ngày sử dụng khi gia hạn sớm',
-      'Lưu giữ toàn bộ dữ liệu cửa hàng vĩnh viễn',
-    ],
-    hidden: false,
-  },
-  {
-    code: 'business_monthly',
-    tier: 'business',
-    billingCycle: 'monthly',
-    months: 1,
-    name: 'Business Tháng',
-    badge: 'Đa chi nhánh',
-    priceVnd: 179000,
-    promoVnd: null,
-    savingsLabel: '',
-    description: 'Dành cho cửa hàng quy mô lớn, chuỗi đa kho & hóa đơn điện tử.',
-    features: [
-      'Toàn bộ tính năng gói Pro',
-      'Không giới hạn thiết bị, nhân viên & kho/chi nhánh',
-      'Kết nối phát hành hóa đơn điện tử (e-Invoice) & hạn mức AI cao',
-      'Hỗ trợ kỹ thuật ưu tiên SLA nhanh & xuất chứng từ đầy đủ',
-    ],
-    hidden: false,
-  },
-  {
-    code: 'business_yearly',
-    tier: 'business',
-    billingCycle: 'yearly',
-    months: 12,
-    name: 'Business Năm',
-    badge: 'Ưu đãi cao nhất',
-    priceVnd: 2148000,
-    promoVnd: 1779000,
-    savingsLabel: 'Tiết kiệm 369.000 ₫ + Setup 1-1',
-    description: 'Trọn gói vận hành doanh nghiệp bán lẻ & cài đặt dữ liệu ban đầu 1-1.',
-    features: [
-      'Toàn bộ tính năng Business theo tháng (~148.250 ₫/tháng)',
-      'Tiết kiệm 369.000 ₫/năm khi thanh toán cả năm',
-      'Tặng gói hỗ trợ nhập dữ liệu & đào tạo vận hành 1-1',
-      'Ưu tiên SLA hỗ trợ trực tiếp & hóa đơn điện tử',
-    ],
-    hidden: false,
-  },
-];
+    ['pro', 'Pro', 99000, 990000, 'Cho cửa hàng bán lẻ.', PRO_FEATURES],
+    ['business', 'Business', 179000, 1779000, 'Cho đội ngũ quản lý nhiều kho.', BUSINESS_FEATURES],
+  ].flatMap(([tier, label, price, annual, description, features]) =>
+    [1, 12].map(months => {
+      const billingCycle = months === 1 ? 'monthly' : 'yearly';
+      return {
+        code: `${tier}_${billingCycle}`, tier, billingCycle, months, name: label,
+        priceVnd: price * months, promoVnd: months === 1 ? null : annual,
+        description, features, hidden: false, badge: '', savingsLabel: '',
+      };
+    }));
 
 const DEFAULT_CONFIG_ENTRIES = {
   flags: { orderAi: true, purchaseAi: true, channelAi: true, trainingSamples: false },
@@ -352,7 +288,9 @@ function validateConfig(key, revision, input) {
   if (key === 'pricing') {
     const rawPlans = Array.isArray(input.plans) && input.plans.length ? input.plans : invalid();
     const seen = new Set();
-    const plans = rawPlans.slice(0, 12).map(plan => {
+    if (rawPlans.length > 12) return invalid();
+    const codes = new Set();
+    const plans = rawPlans.map(plan => {
       const months = integer(plan?.months, 1, 60);
       const tier = plan?.tier == null || plan?.tier === '' ? 'pro' : string(String(plan.tier), 20).toLowerCase();
       if (!['pro', 'business'].includes(tier)) return invalid();
@@ -365,7 +303,8 @@ function validateConfig(key, revision, input) {
         : string(String(plan.billingCycle), 20).toLowerCase();
       if (!['monthly', 'yearly'].includes(cycle)) return invalid();
       const rawCode = plan?.code == null || plan?.code === '' ? `${tier}_${months}m` : string(String(plan.code), 40).toLowerCase();
-      if (!/^[a-z0-9_-]{2,40}$/.test(rawCode)) return invalid();
+      if (!/^[a-z0-9_-]{2,40}$/.test(rawCode) || codes.has(rawCode) || plan.features?.length > 15) return invalid();
+      codes.add(rawCode);
       return {
         code: rawCode,
         tier,
@@ -487,9 +426,24 @@ function publicBanner(config, now = new Date().toISOString()) {
   return banner?.enabled && (!banner.startsAt || banner.startsAt <= now) && (!banner.endsAt || now < banner.endsAt) ? banner.message : '';
 }
 
+// Read inside the write transaction. The public bootstrap cache may still hold an older price.
+async function checkSubscriptionPlan(client, { planCode, tier, months }) {
+  if (!planCode) return; // Legacy clients use tier + duration directly in the SQL function.
+  const { rows } = await client.query("SELECT public.platform_public_config('public') AS value");
+  const { plans } = sanitizePublicPricing(rows[0].value?.pricing?.value);
+  const plan = plans.find(p => p.tier === tier && p.months === months);
+  if (!plan || plan.code !== planCode) {
+    throw new ApiError(409, 'subscription_plan_changed', 'Gói đã thay đổi. Hãy tải lại bảng giá.');
+  }
+}
+
 function sanitizePublicPricing(pricing) {
   const src = pricing && typeof pricing === 'object' ? pricing : {};
-  const plans = Array.isArray(src.plans) && src.plans.length ? src.plans : DEFAULT_PRICING_PLANS;
+  const plans = (Array.isArray(src.plans) ? src.plans : DEFAULT_PRICING_PLANS)
+    .filter(p => !p.hidden)
+    .map(p => ({ ...p, name: p.name || (p.tier === 'business' ? 'Business' : 'Pro'),
+      tier: p.tier || 'pro', code: p.code || `${p.tier || 'pro'}_${p.months}m`,
+      billingCycle: p.billingCycle || (p.months >= 12 ? 'yearly' : 'monthly') }));
   return {
     plans,
     trialDays: src.trialDays ?? 14,
@@ -524,6 +478,7 @@ module.exports = {
   clearPublicConfigCache,
   publicBanner,
   sanitizePublicPricing,
+  checkSubscriptionPlan,
   sanitizePublicFeatureFlags,
   renderPublishedPolicy,
   isFeatureEnabled,

@@ -390,9 +390,11 @@ test('Security Hardening v2: Admin gate, TOTP anti-replay, Super reset block, Zo
       await page.locator('#totp-enable-code').fill(uiCode);
       await page.locator('#totp-enable-form button[type="submit"]').click();
 
-      // Workspace loaded with SVG charts + KPI grid + list
+      // Check the overview and then load the dedicated stores list.
+      await page.locator('.ops-overview [data-stores]').waitFor({ state: 'visible' });
+      await page.locator('.ops-bars').waitFor({ state: 'visible' });
+      await page.locator('[data-tab="stores"]').click();
       await page.locator('#list .row').first().waitFor({ state: 'visible' });
-      await page.locator('.ops-svg-chart').first().waitFor({ state: 'visible' });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
 
       // Open slide-over detail drawer
@@ -406,12 +408,15 @@ test('Security Hardening v2: Admin gate, TOTP anti-replay, Super reset block, Zo
       await page.setViewportSize({ width: 390, height: 844 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
 
-      // Verify Security & Kill-Switch Console tab
+      // Verify Security & Kill-Switch via the compact mobile menu
+      await page.locator('#sidebar-toggle').click();
       await page.locator('[data-tab="security"]').click();
       await page.locator('#reset-killswitch-btn').waitFor({ state: 'visible' });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
 
       // Logout clears admin gate
+      assert.equal(await page.locator('#sidebar-nav').isVisible(), false);
+      await page.locator('#sidebar-toggle').click();
       await page.locator('#logout-btn').click();
       await page.waitForURL('**/quan-tri-noi-bo/dang-nhap');
       assert.deepEqual(errors, []);

@@ -6,7 +6,7 @@ const {
   createUserSession, deliverEmail, emailVerificationDisabled, requireCsrf, verifyPassword,
 } = require('./auth');
 const { withUser } = require('./db');
-const { validateConfig, clearPublicConfigCache } = require('./platform-config');
+const { validateConfig, clearPublicConfigCache, DEFAULT_PRICING_PLANS } = require('./platform-config');
 const { AI_SAMPLE_TASKS } = require('./platform-ai-samples');
 const {
   buildTotpUri, decryptTotpSecret, encryptTotpSecret, generateTotpSecret, renderTotpQrSvg, verifyTotp,
@@ -312,7 +312,14 @@ function registerPlatformAdminRoutes(app, { pool, env, sendOtp = deliverEmail, a
 
   app.get('/api/platform/overview', request => execute(request, 'overview'));
   app.get('/api/platform/traction', request => execute(request, 'traction'));
-  app.get('/api/platform/settings', request => execute(request, 'settings'));
+  app.get('/api/platform/settings', async request => {
+    const settings = await execute(request, 'settings');
+    if (!settings.pricing?.value?.plans) {
+      settings.pricing = { revision: settings.pricing?.revision ?? 0,
+        value: { ...settings.pricing?.value, plans: DEFAULT_PRICING_PLANS } };
+    }
+    return settings;
+  });
   app.get('/api/platform/security-summary', request => execute(request, 'security-summary'));
   app.get('/api/platform/ai-samples/:id', request => {
     if (!UUID.test(request.params.id)) throw new ApiError(400, 'invalid_id', 'Mã mẫu không hợp lệ.');

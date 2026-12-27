@@ -4,8 +4,8 @@
   const { api, escapeHtml, formatDateTime, formatVnd } = window.SlinkAdminApi;
 
   const TAB_META = {
-    'saas-finance': 'Tài chính SaaS (MRR/ARR/Churn) & Chi phí Hạ tầng',
-    'vietqr-orders': 'Duyệt Chuyển khoản VietQR',
+    'saas-finance': 'Doanh thu gói',
+    'vietqr-orders': 'Duyệt VietQR',
     'support-tickets': 'Hỗ trợ Khách hàng (Tickets & SLA)',
     promos: 'Mã Khuyến mãi & Ưu đãi',
     'feature-flags': 'Feature Flags 3 Cấp & Kill-Switch',
@@ -36,23 +36,32 @@
 
   function renderTab(tab, data, role) {
     if (tab === 'saas-finance') {
+      const amount = n => n == null ? '—' : escapeHtml(formatVnd(n));
       const f = data || {};
       const costs = f.costs || [];
       const catLabels = { domain: 'Tên miền', cloud: 'Cloud', database: 'Database', hosting: 'Hosting', email: 'Email', tools: 'Công cụ', marketing: 'Marketing', other: 'Khác' };
       const cycleLabels = { monthly: 'Hàng tháng', yearly: 'Hàng năm', one_time: 'Một lần' };
       return {
-        toolbarHtml: '<div class="toolbar-card"><div class="toolbar-title">Bảng chỉ số Tài chính SaaS &amp; Chi phí Hạ tầng định kỳ</div></div>',
+        toolbarHtml: '',
         listHtml: `
-          <div style="display:grid;gap:14px">
-            <div class="kpi-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px">
-              <div class="card"><div class="muted-small">MRR (Định kỳ/tháng)</div><strong style="font-size:20px">${escapeHtml(formatVnd(f.mrrVnd || 0))}</strong><div class="muted-small">${escapeHtml(f.activeProStores || 0)} shop Pro</div></div>
-              <div class="card"><div class="muted-small">ARR (Quy đổi năm)</div><strong style="font-size:20px">${escapeHtml(formatVnd(f.arrVnd || 0))}</strong><div class="muted-small">${escapeHtml(f.trialStores || 0)} dùng thử · ${escapeHtml(f.graceStores || 0)} ân hạn</div></div>
-              <div class="card"><div class="muted-small">ARPU / LTV</div><strong style="font-size:18px">${escapeHtml(formatVnd(f.arpuVnd || 0))}</strong><div class="muted-small">LTV: ${escapeHtml(formatVnd(f.ltvVnd || 0))}</div></div>
-              <div class="card"><div class="muted-small">Churn (30 ngày)</div><strong style="font-size:20px">${escapeHtml(f.churnPct ?? 0)}%</strong><div class="muted-small">${escapeHtml(f.churned30d || 0)} shop hết hạn</div></div>
-              <div class="card"><div class="muted-small">Thực thu tháng này</div><strong style="font-size:20px">${escapeHtml(formatVnd(f.revenueThisMonthVnd || 0))}</strong><div class="muted-small">Hoàn tiền: ${escapeHtml(formatVnd(f.refundedThisMonthVnd || 0))}</div></div>
-              <div class="card"><div class="muted-small">Chi phí hạ tầng/tháng</div><strong style="font-size:20px">${escapeHtml(formatVnd(f.monthlyInfraCostVnd || 0))}</strong><div class="muted-small">Chờ VietQR: ${escapeHtml(f.pendingVietqrCount || 0)} (${escapeHtml(formatVnd(f.pendingVietqrVnd || 0))})</div></div>
-              <div class="card"><div class="muted-small">Lợi nhuận ròng tháng</div><strong style="font-size:20px;color:${Number(f.netProfitThisMonthVnd || 0) >= 0 ? 'var(--success,#0F6B4E)' : 'var(--danger,#b3261e)'}">${escapeHtml(formatVnd(f.netProfitThisMonthVnd || 0))}</strong><div class="muted-small">Thu - Hoàn - Hạ tầng</div></div>
-            </div>
+          <div class="ops-finance">
+            <section class="ops-totals">
+              <article><span>Tiền gói tháng này</span><strong data-month-revenue>${amount(f.revenueThisMonthVnd)}</strong><span>Trước hoàn tiền · Giờ Việt Nam</span></article>
+              <article><span>Hoàn tiền gói</span><strong>${amount(f.refundedThisMonthVnd)}</strong><span>Trong tháng này</span></article>
+              <article><span>Hạ tầng định kỳ</span><strong>${amount(f.monthlyInfraCostVnd)}</strong><span>Quy đổi mỗi tháng</span></article>
+              <article><span>Còn lại sau hạ tầng</span><strong>${amount(f.netProfitThisMonthVnd)}</strong><span>Chưa trừ các chi phí khác</span></article>
+            </section>
+            <section class="ops-block">
+              <h2>Chờ đối soát VietQR</h2>
+              <span>${escapeHtml(f.pendingVietqrCount ?? '—')} yêu cầu · ${amount(f.pendingVietqrVnd)}</span>
+            </section>
+            <details class="ops-block"><summary>Gói đang dùng và số liệu ước tính</summary>
+              <div class="ops-dates">Đang còn hạn <b>${escapeHtml(f.activeProStores ?? '—')}</b></div>
+              <div class="ops-dates">Dùng thử / Gia hạn tạm <b>${escapeHtml(f.trialStores ?? '—')} / ${escapeHtml(f.graceStores ?? '—')}</b></div>
+              <div class="ops-dates">Quy đổi tháng / năm <b>${amount(f.mrrVnd)} / ${amount(f.arrVnd)}</b></div>
+              <div class="ops-dates">Bình quân mỗi cửa hàng <b>${amount(f.arpuVnd)}</b></div>
+              <div class="ops-dates">Hết hạn trong 30 ngày <b>${escapeHtml(f.churned30d ?? '—')}</b></div>
+            </details>
             ${role === 'super' ? `
               <form class="card cp-form" data-cp-form="infra-cost-add">
                 <h3>Thêm khoản chi hạ tầng định kỳ</h3>
@@ -62,7 +71,7 @@
                   <div class="field"><label>Chu kỳ</label><select name="cycle"><option value="monthly">Hàng tháng</option><option value="yearly">Hàng năm</option><option value="one_time">Một lần</option></select></div>
                   <div class="field"><label>Số tiền (VND) *</label><input name="amountVnd" type="number" min="0" required value="0" /></div>
                   <div class="field"><label>Ngày gia hạn (1-31)</label><input name="billingDay" type="number" min="1" max="31" /></div>
-                  <div class="field"><label>Email quản trị TK</label><input name="ownerEmail" type="email" placeholder="huynhbao2024.bm@gmail.com" /></div>
+                  <div class="field"><label>Email quản trị TK</label><input name="ownerEmail" type="email" placeholder="admin@example.com" /></div>
                 </div>
                 <div class="field"><label>Ghi chú</label><input name="note" placeholder="Gói Pro / Thẻ thanh toán / Phương án bàn giao..." /></div>
                 <button type="submit" class="btn btn-primary btn-sm" style="margin-top:8px">Lưu khoản chi</button>
@@ -118,30 +127,33 @@
     if (tab === 'vietqr-orders') {
       const items = data.items || [];
       return {
-        toolbarHtml: '<div class="toolbar-card"><div class="toolbar-title">Hàng chờ duyệt chuyển khoản VietQR thủ công</div></div>',
-        listHtml: items.length ? items.map((v) => `
-          <article class="row">
+        toolbarHtml: '<div class="toolbar-card"><div class="toolbar-title">Chuyển khoản VietQR · Tối đa 100 yêu cầu, ưu tiên chờ duyệt</div></div>',
+        listHtml: items.length ? items.map(v => {
+          const tier = v.plan_tier === 'business' ? 'Business' : 'Pro';
+          const status = { approved:'Đã duyệt', pending:'Chờ duyệt', rejected:'Từ chối' }[v.status] || v.status;
+          return `<article class="row transfer-review">
             <div class="row-main">
-              <div class="row-head">
-                <strong class="row-title">${escapeHtml(v.store_name)} · ${escapeHtml(v.transfer_ref)}</strong>
-                <span class="badge ${v.status === 'approved' ? 'badge-success' : v.status === 'rejected' ? 'badge-danger' : 'badge-warn'}">${escapeHtml(v.status)}</span>
+              <div class="row-head"><strong class="row-title">${escapeHtml(v.store_name)}</strong>
+                <span class="badge ${v.status === 'approved' ? 'badge-success' : v.status === 'rejected' ? 'badge-danger' : 'badge-warn'}">${escapeHtml(status)}</span>
               </div>
+              <div class="transfer-code">${escapeHtml(v.transfer_ref)}</div>
               <div class="row-meta">
-                <span>Gói: <strong>${escapeHtml(v.plan_months)} tháng</strong></span>
-                <span>Số tiền: <strong>${escapeHtml(formatVnd(v.amount_vnd))}</strong></span>
-                <span>Mã KM: <strong>${escapeHtml(v.promo_code || '—')}</strong></span>
-                <span>Ghi chú: <strong>${escapeHtml(v.sender_note || '—')}</strong></span>
-                <span>Lúc: <strong>${escapeHtml(formatDateTime(v.created_at))}</strong></span>
+                <span>${tier} · ${escapeHtml(v.plan_months)} tháng</span>
+                <span>${escapeHtml(formatDateTime(v.created_at))}</span>
+                ${v.promo_code ? '<span>Mã ' + escapeHtml(v.promo_code) + '</span>' : ''}
+                ${v.sender_note ? '<span>' + escapeHtml(v.sender_note) + '</span>' : ''}
+                ${v.review_note ? '<span>Đối soát · ' + escapeHtml(v.review_note) + '</span>' : ''}
               </div>
             </div>
-            <div class="row-actions" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <div class="transfer-actions">
+              <strong>${escapeHtml(formatVnd(v.amount_vnd))}</strong>
               ${v.status === 'pending' && ['super', 'ops'].includes(role) ? `
-                <input type="text" class="input-sm" data-vietqr-note="${escapeHtml(v.id)}" placeholder="Ghi chú duyệt/từ chối..." style="min-width:180px" />
-                <button type="button" class="btn btn-primary btn-sm" data-cp-action="vietqr-approve" data-id="${escapeHtml(v.id)}">Duyệt 1 chạm</button>
-                <button type="button" class="btn btn-danger btn-sm" data-cp-action="vietqr-reject" data-id="${escapeHtml(v.id)}">Từ chối</button>
+                <button type="button" class="btn btn-primary" data-cp-action="vietqr-approve" data-id="${escapeHtml(v.id)}">Đối soát</button>
+                <button type="button" class="btn btn-outline" data-cp-action="vietqr-reject" data-id="${escapeHtml(v.id)}">Từ chối</button>
               ` : ''}
             </div>
-          </article>`).join('') : '<div class="row">Chưa có yêu cầu chuyển khoản VietQR nào.</div>',
+          </article>`;
+        }).join('') : '<div class="row">Chưa có yêu cầu chuyển khoản VietQR.</div>',
       };
     }
 
@@ -484,7 +496,7 @@
 
     function renderQuick(q, remoteItems = []) {
       const navBtns = Array.from(document.querySelectorAll('#sidebar-nav .nav-item[data-tab]'))
-        .filter((b) => !q || b.textContent.toLowerCase().includes(q.toLowerCase()))
+        .filter((b) => !b.closest('[hidden],.hidden') && (!q || b.textContent.toLowerCase().includes(q.toLowerCase())))
         .slice(0, 6)
         .map((b) => `<button type="button" class="cmdk-item" data-cmdk-tab="${escapeHtml(b.dataset.tab)}"><span>${escapeHtml(b.textContent)}</span><small>Phân hệ</small></button>`);
       const remoteHtml = remoteItems.map((it) => `<button type="button" class="cmdk-item" data-cmdk-kind="${escapeHtml(it.kind)}" data-cmdk-id="${escapeHtml(it.id)}"><span>${escapeHtml(it.title)}</span><small>${escapeHtml(it.subtitle)}</small></button>`);

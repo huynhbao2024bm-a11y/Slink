@@ -105,7 +105,9 @@ async function assertRuntimeSchema(pool) {
         SELECT 1 FROM pg_catalog.pg_trigger
         WHERE tgrelid = pg_catalog.to_regclass('public.inventory_movements')
           AND tgname = 'slink_inventory_batch_posting' AND tgenabled IN ('O','A')
-      ) AS compatible
+      )
+      AND pg_catalog.to_regprocedure('public.platform_settle_subscription(bigint,text,text,bigint)') IS NOT NULL
+      AND pg_catalog.to_regprocedure('public.platform_admin_vietqr_queue()') IS NOT NULL AS compatible
   `, [
     REQUIRED_COLUMNS.map(([table]) => table),
     REQUIRED_COLUMNS.map(([, column]) => column),
@@ -113,7 +115,7 @@ async function assertRuntimeSchema(pool) {
   ]);
 
   if (result.rows[0]?.compatible !== true) {
-    throw new Error('Database schema is behind this application. Apply migrations through 20261219140000_merchant_reconciliation.sql before deploying.');
+    throw new Error('Database schema is behind this application. Apply migrations through 20261227090000_platform_subscription_reporting.sql before deploying.');
   }
 }
 

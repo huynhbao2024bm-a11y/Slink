@@ -2,7 +2,7 @@
 
 (function initAdminViews() {
   const { escapeHtml, formatDateTime, formatNumber, formatShortDate, formatVnd } = window.SlinkAdminApi;
-  const { renderPlanDonutSvg, renderQuotaMeterSvg, renderSeriesTrendSvg } = window.SlinkAdminCharts;
+  const { renderQuotaMeterSvg, renderSeriesTrendSvg } = window.SlinkAdminCharts;
 
   function statusBadge(text, tone = 'neutral') {
     return `<span class="badge badge-${escapeHtml(tone)}">${escapeHtml(text)}</span>`;
@@ -10,8 +10,8 @@
 
   function storePlanBadge(store) {
     if (store.access_status === 'locked' || store.status !== 'active') return statusBadge('Đã khóa', 'danger');
-    if (store.access_status === 'expiring') return statusBadge('Pro sắp hết hạn', 'warn');
-    if (store.access_status === 'pro') return statusBadge('Pro đang hoạt động', 'success');
+    if (store.access_status === 'expiring') return statusBadge('Gói sắp hết hạn', 'warn');
+    if (store.access_status === 'pro') return statusBadge('Gói còn hạn', 'success');
     if (store.access_status === 'trial') return statusBadge('Dùng thử', 'info');
     return statusBadge('Miễn phí', 'neutral');
   }
@@ -19,125 +19,69 @@
   function renderExecutiveSummary(overview, traction, state, role) {
     const o = overview || {};
     const t = traction || {};
+    const amount = (v, currency = false) => v == null || !/^-?\d+$/.test(String(v))
+      ? '—' : BigInt(v).toLocaleString('vi-VN') + (currency ? ' ₫' : '');
+    const metrics = { orders:'Đơn bán', revenueVnd:'Tiền gói', signups:'Cửa hàng mới', aiCalls:'Lượt AI' };
+    const metric = state.chartMetric;
     const daily = Array.isArray(t.dailySeries) ? t.dailySeries : [];
-    const activeMetric = state.chartMetric || 'orders';
-
-    const metricMeta = {
-      orders: { label: 'Đơn hàng POS (14 ngày)', color: '#059669' },
-      revenueVnd: { label: 'Doanh thu gói VND (14 ngày)', color: '#0284c7' },
-      aiCalls: { label: 'Lượt gọi AI (14 ngày)', color: '#d97706' },
-      signups: { label: 'Đăng ký mới (14 ngày)', color: '#7c3aed' },
-    };
-    const meta = metricMeta[activeMetric] || metricMeta.orders;
-
-    const metricsHtml = `
-      <section class="kpi-grid" aria-label="Chỉ số điều hành hệ thống">
-        <article class="kpi-card">
-          <div class="kpi-label">Cửa hàng hoạt động</div>
-          <div class="kpi-value">${formatNumber(o.activeStores)} <span class="kpi-sub">/ ${formatNumber(o.stores)}</span></div>
-          <div class="kpi-foot">Đăng ký 7 ngày: +${formatNumber(t.signupsWeek)}</div>
-        </article>
-        <article class="kpi-card">
-          <div class="kpi-label">Gói Pro đang hoạt động</div>
-          <div class="kpi-value text-emerald">${formatNumber(o.proStores)}</div>
-          <div class="kpi-foot ${Number(o.expiringStores) > 0 ? 'text-warn' : ''}">Sắp hết hạn (&lt;3 ngày): ${formatNumber(o.expiringStores)}</div>
-        </article>
-        <article class="kpi-card">
-          <div class="kpi-label">Doanh thu ròng &amp; MRR</div>
-          <div class="kpi-value">${escapeHtml(formatVnd(t.revenueVnd))}</div>
-          <div class="kpi-foot">MRR quy đổi: ${escapeHtml(formatVnd(t.monthlyEquivalentVnd))}</div>
-        </article>
-        <article class="kpi-card ${o.killswitchTripped ? 'kpi-danger' : ''}">
-          <div class="kpi-label">AI Hôm nay / Ngưỡng</div>
-          <div class="kpi-value">${formatNumber(o.globalAiTodayCalls)} <span class="kpi-sub">/ ${formatNumber(o.globalAiDailyLimit || 1500)}</span></div>
-          <div class="kpi-foot ${o.killswitchTripped || Number(o.anomalousAiToday) > 0 ? 'text-danger' : ''}">
-            ${o.killswitchTripped ? 'ĐÃ NGẮT KILL-SWITCH' : `Cảnh báo bất thường: ${formatNumber(o.anomalousAiToday)}`}
+    const values = daily.map(d => d[metric]);
+    const complete = daily.length && values.every(v => amount(v) !== '—');
+    const total = complete ? values.reduce((a, v) => a + BigInt(v), 0n) : null;
+    const low = complete ? Math.min(0, ...values.map(Number)) : 0;
+    const high = complete ? Math.max(0, ...values.map(Number)) : 0;
+    const y = n => (high - n) * 110 / (high - low || 1) + 6;
+    const chart = !complete ? '<p>Chưa có đủ dữ liệu theo ngày.</p>' : `
+      <div class="trend-total">${amount(total, metric === 'revenueVnd')} <small>· ${daily.length} ngày</small></div>
+      <div class="ops-plot">${high === 0 && low === 0 ? '<span>Chưa có phát sinh trong kỳ</span>' : ''}
+      <svg viewBox="0 0 560 122" preserveAspectRatio="none" class="ops-bars" aria-hidden="true">
+        <line x1="0" x2="560" y1="${y(0)}" y2="${y(0)}" stroke="#cbdad3"/>
+        ${daily.map((d,i) => {
+          const step = 560 / daily.length;
+          const value = Number(d[metric]);
+          return `<rect x="${(i + 0.18) * step}" y="${y(Math.max(value,0))}" width="${step * 0.64}" height="${Math.abs(y(value)-y(0))}" rx="3" fill="${value < 0 ? '#c14a29' : '#138260'}"><title>${escapeHtml(d.day)} · ${amount(value,metric === 'revenueVnd')}</title></rect>`;
+        }).join('')}
+      </svg></div>
+      <div class="ops-dates"><span>${escapeHtml(daily[0].day.split('-').reverse().join('/'))}</span><span>${escapeHtml(daily[daily.length - 1].day.split('-').reverse().join('/'))}</span></div>
+      <details><summary>Xem số liệu từng ngày</summary>
+        ${daily.slice().reverse().map(d => `<div class="ops-dates"><span>${escapeHtml(d.day)}</span><b>${amount(d[metric],metric === 'revenueVnd')}</b></div>`).join('')}
+      </details>`;
+    const action = (tab,label,value,filter='') => `<button type="button" class="ops-link" data-jump-tab="${tab}" data-filter="${filter}">
+      <span>${label}</span><b>${value === undefined ? '' : amount(value)} →</b></button>`;
+    return `<section class="ops-overview">
+      <div class="ops-totals">
+        <article><span>Tiền gói sau hoàn trả</span><strong data-net-revenue>${amount(t.revenueVnd, true)}</strong>
+          <button type="button" data-jump-tab="payments">Lịch sử thanh toán →</button></article>
+        <article><span>Cửa hàng hoạt động</span><strong data-stores>${amount(o.activeStores)} <small>/ ${amount(o.stores)}</small></strong>
+          <span>${amount(t.dau)} có đơn trong 24 giờ</span></article>
+        <article><span>Gói trả phí còn hạn</span><strong>${amount(o.proStores)}</strong><span>${amount(o.expiringStores)} sắp hết hạn trong 3 ngày</span></article>
+        <article><span>Tài khoản</span><strong>${amount(o.users)}</strong><span>${amount(o.disabledUsers)} đã khóa</span></article>
+      </div>
+      <div class="ops-columns">
+        <article class="ops-block">
+          <div class="ops-plot-heading"><h2>Theo ngày</h2>
+            <select aria-label="Chọn số liệu theo ngày" data-chart-select>
+              ${Object.entries(metrics).map(([key, label]) => `<option value="${key}" ${key === metric ? 'selected' : ''}>${label}</option>`).join('')}
+            </select>
           </div>
+          <div class="chip-group">${Object.entries(metrics).map(([k,v]) =>
+            `<button type="button" data-chart-metric="${k}" aria-pressed="${k === metric}" class="chip ${k === metric ? 'active' : ''}">${v}</button>`).join('')}</div>
+          ${chart}
         </article>
-        <article class="kpi-card">
-          <div class="kpi-label">Người dùng hệ thống</div>
-          <div class="kpi-value">${formatNumber(o.users)}</div>
-          <div class="kpi-foot">Đang bị khóa: ${formatNumber(o.disabledUsers)}</div>
+        <article class="ops-block"><h2>Việc cần xem</h2>
+          ${action('vietqr-orders', 'Duyệt chuyển khoản')}
+          ${action('stores', 'Gói sắp hết hạn', o.expiringStores, 'expiring')}
+          ${role === 'super' ? action('privacy-requests','Yêu cầu dữ liệu',o.openPrivacyRequests) + action('ai-samples','Mẫu AI chờ duyệt',o.pendingSamples) : ''}
+          ${action('ai-usage','Cảnh báo AI hôm nay',o.anomalousAiToday)}
+          <p class="ops-usage">${o.killswitchTripped ? '<strong>AI đã tạm dừng</strong> · ' : ''}Lượt AI hôm nay · ${amount(o.globalAiTodayCalls)} / ${amount(o.globalAiDailyLimit)}</p>
         </article>
-        <article class="kpi-card">
-          <div class="kpi-label">Tuân thủ &amp; Mẫu AI</div>
-          <div class="kpi-value">${formatNumber(o.openPrivacyRequests)} <span class="kpi-sub">PDPA</span></div>
-          <div class="kpi-foot">Mẫu AI chờ duyệt: ${formatNumber(o.pendingSamples)}</div>
-        </article>
-      </section>
-    `;
-
-    const stores = state.storesCache || [];
-    const counts = {
-      pro: stores.filter((s) => s.access_status === 'pro' || s.access_status === 'expiring').length || Number(o.proStores || 0),
-      trial: stores.filter((s) => s.access_status === 'trial').length,
-      free: stores.filter((s) => s.access_status === 'free').length,
-      locked: stores.filter((s) => s.access_status === 'locked' || s.status !== 'active').length,
-    };
-    const donut = renderPlanDonutSvg(counts);
-    const trendSvg = renderSeriesTrendSvg({ series: daily, metric: activeMetric, color: meta.color, title: meta.label });
-
-    const alerts = [];
-    if (o.killswitchTripped) alerts.push({ tab: 'security', tone: 'danger', text: 'AI Global Kill-Switch đang kích hoạt — vào Trung tâm Bảo mật để kiểm tra.' });
-    if (Number(o.anomalousAiToday) > 0) alerts.push({ tab: 'ai-usage', tone: 'warn', text: `Có ${o.anomalousAiToday} dòng sử dụng AI hôm nay vượt ngưỡng cảnh báo.` });
-    if (Number(o.expiringStores) > 0) alerts.push({ tab: 'stores', tone: 'warn', text: `${o.expiringStores} cửa hàng Pro sắp hết hạn trong 72 giờ tới.` });
-    if (role === 'super' && Number(o.pendingSamples) > 0) alerts.push({ tab: 'ai-samples', tone: 'info', text: `${o.pendingSamples} mẫu huấn luyện AI đang chờ kiểm duyệt.` });
-    if (role === 'super' && Number(o.openPrivacyRequests) > 0) alerts.push({ tab: 'privacy-requests', tone: 'info', text: `${o.openPrivacyRequests} yêu cầu quyền riêng tư PDPA đang chờ xử lý.` });
-
-    const analyticsHtml = `
-      <section class="analytics-grid">
-        <article class="panel-card chart-card">
-          <div class="card-head">
-            <div>
-              <h2>${escapeHtml(meta.label)}</h2>
-              <p class="muted-small">Dữ liệu vận hành theo ngày (múi giờ GMT+7)</p>
-            </div>
-            <div class="chip-group" role="group" aria-label="Chọn chuỗi dữ liệu biểu đồ">
-              ${Object.entries(metricMeta).map(([k, m]) => `
-                <button type="button" class="chip ${k === activeMetric ? 'active' : ''}" data-chart-metric="${k}">
-                  ${escapeHtml(m.label.split(' (')[0])}
-                </button>`).join('')}
-            </div>
-          </div>
-          <div class="chart-wrap">${trendSvg}</div>
-        </article>
-
-        <article class="panel-card donut-card">
-          <div class="card-head">
-            <div>
-              <h2>Cơ cấu gói &amp; Cảnh báo</h2>
-              <p class="muted-small">Tổng quan trạng thái các cửa hàng trong trang hiện tại</p>
-            </div>
-          </div>
-          <div class="donut-layout">
-            <div class="donut-figure">${donut.svg}</div>
-            <ul class="donut-legend">
-              ${donut.segments.map((s) => `
-                <li>
-                  <span class="dot" style="background:${s.color}"></span>
-                  <span>${escapeHtml(s.key)}</span>
-                  <strong>${formatNumber(s.count)}</strong>
-                </li>`).join('')}
-            </ul>
-          </div>
-          <div class="alerts-stack">
-            ${alerts.length ? alerts.map((a) => `
-              <button type="button" class="alert-pill alert-pill-${a.tone}" data-jump-tab="${a.tab}">
-                ${escapeHtml(a.text)}
-              </button>`).join('')
-            : '<div class="alert-pill alert-pill-ok">Hệ thống vận hành bình thường, chưa phát hiện cảnh báo khẩn cấp.</div>'}
-          </div>
-        </article>
-      </section>
-    `;
-
-    return metricsHtml + analyticsHtml;
+      </div>
+    </section>`;
   }
 
   function renderStoreFilterToolbar(state) {
     const filters = [
       { id: '', label: 'Tất cả cửa hàng' },
-      { id: 'pro', label: 'Đang dùng Pro' },
+      { id: 'pro', label: 'Gói còn hạn' },
       { id: 'expiring', label: 'Pro sắp hết hạn' },
       { id: 'trial', label: 'Đang dùng thử' },
       { id: 'free', label: 'Miễn phí' },
@@ -145,7 +89,7 @@
     ];
     return `
       <div class="toolbar-card">
-        <div class="toolbar-title">Danh bạ cửa hàng trực tiếp</div>
+        <div class="toolbar-title">Danh sách cửa hàng</div>
         <div class="chip-group">
           ${filters.map((f) => `
             <button type="button" class="chip ${(state.storeFilter || '') === f.id ? 'active' : ''}" data-store-filter="${f.id}">
@@ -168,12 +112,12 @@
             ${store.reward ? statusBadge(`Giảm ${store.reward.percent}% (${store.reward.monthsLeft} kỳ)`, 'info') : ''}
           </div>
           <div class="row-meta">
-            <span>Chủ shop: <strong>${escapeHtml(store.owner_email || '—')}</strong></span>
+            <span>Chủ cửa hàng: <strong>${escapeHtml(store.owner_email || '—')}</strong></span>
             <span>Đơn: <strong>${formatNumber(store.order_count)}</strong></span>
             <span>Thiết bị: <strong>${formatNumber(store.device_count)}</strong></span>
             <span>AI tháng: <strong>${formatNumber(store.ai_calls_month)}</strong></span>
             <span>AI Bonus: <strong>${formatNumber(store.ai_bonus)}</strong></span>
-            ${store.pro_until ? `<span>Hạn Pro: <strong>${escapeHtml(formatShortDate(store.pro_until))}</strong></span>` : ''}
+            ${store.pro_until ? `<span>Hạn gói: <strong>${escapeHtml(formatShortDate(store.pro_until))}</strong></span>` : ''}
             ${store.trial_until ? `<span>Dùng thử đến: <strong>${escapeHtml(formatShortDate(store.trial_until))}</strong></span>` : ''}
           </div>
         </div>
@@ -183,7 +127,7 @@
           <button type="button" class="btn btn-outline btn-sm" data-action="ai-bonus" data-id="${escapeHtml(store.id)}">Tặng lượt AI</button>
           ${store.is_demo_sandbox ? `<button type="button" class="btn btn-warn btn-sm" data-action="demo-reset" data-id="${escapeHtml(store.id)}">Reset Demo</button>` : ''}
           ${role === 'super' ? `
-            <button type="button" class="btn btn-outline btn-sm" data-action="pro-extension" data-id="${escapeHtml(store.id)}">Gia hạn Pro</button>
+            <button type="button" class="btn btn-outline btn-sm" data-action="pro-extension" data-id="${escapeHtml(store.id)}">Gia hạn gói</button>
             <button type="button" class="btn btn-primary btn-sm" data-action="payment" data-id="${escapeHtml(store.id)}">Ghi thu tiền</button>
             <button type="button" class="btn btn-outline btn-sm" data-action="referral-link" data-id="${escapeHtml(store.id)}">Gán giới thiệu</button>
             <button type="button" class="btn ${isLocked ? 'btn-primary' : 'btn-danger'} btn-sm"
@@ -535,17 +479,47 @@
     return { toolbarHtml: '<div class="toolbar-card"><div class="toolbar-title">Hồ sơ yêu cầu quyền riêng tư (Nghị định 13 PDPA)</div></div>', listHtml };
   }
 
-  function renderSettingsView(settings, role) {
+  function renderPricingRow(plan = {}) {
+    const e = escapeHtml;
+    const tier = plan.tier || 'pro';
+    const code = plan.code || (plan.months ? tier + '_' + plan.months + 'm' : '');
+    const cycle = plan.billingCycle || (plan.months >= 12 ? 'yearly' : 'monthly');
+    const title = plan.name || (tier === 'business' ? 'Business' : 'Pro');
+    return `<details data-pricing-plan-row ${code ? '' : 'open'}>
+      <summary><span data-summary-name>${e(code ? title : 'Gói mới')}</span>
+        <span data-summary-term>${e(plan.months || 1)} tháng</span>
+        <strong>${code ? e(formatVnd(plan.promoVnd ?? plan.priceVnd)) : '—'}</strong>
+        <span class="badge ${plan.hidden ? 'badge-neutral' : 'badge-success'}">${plan.hidden ? 'Đang ẩn' : 'Công khai'}</span>
+      </summary>
+      <div class="form-grid-3">
+        <label>Giá cả kỳ (đ)<input type="number" data-plan-field="priceVnd" min="1" max="1000000000" required value="${e(plan.priceVnd ?? '')}"></label>
+        <label>Giá ưu đãi (đ)<input type="number" data-plan-field="promoVnd" min="1" value="${e(plan.promoVnd ?? '')}"></label>
+        <label>Hiển thị<select data-plan-field="hidden"><option value="false">Công khai</option><option value="true" ${plan.hidden ? 'selected' : ''}>Ẩn</option></select></label>
+      </div>
+      <details class="plan-options" ${code ? '' : 'open'}>
+        <summary>Thông tin gói và quyền lợi</summary>
+        <div class="form-grid-3">
+          <label>Tên gói<input data-plan-field="name" maxlength="80" required value="${e(code ? title : '')}"></label>
+          <label>Hạng<select data-plan-field="tier"><option value="pro">Pro</option><option value="business" ${tier === 'business' ? 'selected' : ''}>Business</option></select></label>
+          <label>Mã gói<input data-plan-field="code" maxlength="40" required pattern="[a-z0-9_\\-]{2,40}" value="${e(code)}"></label>
+          <label>Kỳ hiển thị<select data-plan-field="billingCycle"><option value="monthly">Theo tháng</option><option value="yearly" ${cycle === 'yearly' ? 'selected' : ''}>Theo năm</option></select></label>
+          <label>Số tháng<input type="number" data-plan-field="months" min="1" max="60" required value="${e(plan.months ?? 1)}"></label>
+          <label>Nhãn<input data-plan-field="badge" maxlength="40" value="${e(plan.badge || '')}"></label>
+          <label class="wide">Mô tả<input data-plan-field="description" maxlength="500" value="${e(plan.description || '')}"></label>
+          <label class="wide">Quyền lợi · mỗi dòng một mục<textarea rows="4" data-plan-field="features">${e((plan.features || []).join('\n'))}</textarea></label>
+          <input type="hidden" data-plan-field="savingsLabel" value="${e(plan.savingsLabel || '')}">
+          <button type="button" class="btn btn-danger" data-remove-row>Xóa khỏi bảng giá</button>
+        </div>
+      </details>
+    </details>`;
+  }
+
+  function renderSettingsView(settings, role, tab) {
     const cfg = settings || {};
     const entry = (k, def) => cfg[k] || { revision: 0, value: def };
 
     const flags = entry('flags', { orderAi: true, purchaseAi: true, channelAi: true, trainingSamples: false });
-    const pricing = entry('pricing', {
-      plans: [{ months: 1, priceVnd: 99000 }, { months: 6, priceVnd: 500000 }, { months: 12, priceVnd: 900000 }],
-      trialDays: 14, enforceAiQuota: true, trialAi: 30, proAi: 300, freeAi: 5,
-      aiAnomalyCalls: 100, aiAnomalyCostVnd: 100000,
-      enforceGlobalAiKillSwitch: true, globalAiDailyLimit: 1500,
-    });
+    const pricing = cfg.pricing;
     const maintenance = entry('maintenance', { enabled: false, message: '' });
     const banner = entry('banner', { enabled: false, message: '', startsAt: '', endsAt: '' });
     const identity = entry('identity', { legalName: '', registrationNumber: '', address: '', phone: '', email: '' });
@@ -570,52 +544,43 @@
         </form>
       `);
 
-      const pv = pricing.value || {};
-      cards.push(`
-        <form class="row config-card" data-config-key="pricing" data-revision="${escapeHtml(pricing.revision)}">
+      if (tab === 'pricing') {
+        if (!Array.isArray(pricing?.value?.plans)) return { listHtml: 'Chưa tải được bảng giá.' };
+        const pv = pricing.value;
+        const listHtml = `
+        <form class="row config-card price-editor" data-config-key="pricing" data-revision="${escapeHtml(pricing.revision)}">
           <div class="config-head">
-            <div>
-              <strong>Bảng giá, Hạn mức AI &amp; Global Kill-Switch</strong>
-              <span class="muted-small">rev ${escapeHtml(pricing.revision)}</span>
-            </div>
-            <button type="submit" class="btn btn-primary btn-sm">Lưu hạn mức &amp; giá</button>
+            <div><strong>Bảng giá cửa hàng</strong><span class="muted-small">Giá cho cả kỳ</span></div>
+            <a class="btn btn-outline" href="/goi-slink" target="_blank" rel="noopener">Xem trang gói ↗</a>
           </div>
+          <div data-pricing-plans-list>${pv.plans.map(renderPricingRow).join('')}</div>
+          <button type="button" class="btn btn-outline" data-add-pricing-plan>+ Thêm gói</button>
+          <details class="limits"><summary>Dùng thử và giới hạn sử dụng</summary>
           <div class="form-grid-3">
             <label>Số ngày dùng thử <input type="number" name="trialDays" min="0" max="365" value="${escapeHtml(pv.trialDays ?? 14)}"></label>
             <label>AI dùng thử <input type="number" name="trialAi" min="0" max="10000" value="${escapeHtml(pv.trialAi ?? 30)}"></label>
-            <label>AI Pro/tháng <input type="number" name="proAi" min="0" max="100000" value="${escapeHtml(pv.proAi ?? 300)}"></label>
-            <label>AI Miễn phí/tháng <input type="number" name="freeAi" min="0" max="10000" value="${escapeHtml(pv.freeAi ?? 5)}"></label>
+            <label>AI Pro/tháng <input type="number" name="proAi" min="0" max="100000" value="${escapeHtml(pv.proAi ?? 200)}"></label>
+            <label>AI Miễn phí/tháng <input type="number" name="freeAi" min="0" max="10000" value="${escapeHtml(pv.freeAi ?? 10)}"></label>
             <label>Thiết bị tối đa Free <input type="number" name="maxFreeDevices" min="1" max="100" value="${escapeHtml(pv.maxFreeDevices ?? 1)}"></label>
             <label>Thiết bị tối đa Pro <input type="number" name="maxProDevices" min="1" max="500" value="${escapeHtml(pv.maxProDevices ?? 10)}"></label>
             <label>Ngưỡng cảnh báo lượt/ngày <input type="number" name="aiAnomalyCalls" min="1" max="100000" value="${escapeHtml(pv.aiAnomalyCalls ?? 100)}"></label>
             <label>Ngưỡng cảnh báo chi phí AI (VND) <input type="number" name="aiAnomalyCostVnd" min="1" max="1000000000" value="${escapeHtml(pv.aiAnomalyCostVnd ?? 100000)}"></label>
-            <label>Ngưỡng Kill-Switch toàn hệ thống/ngày <input type="number" name="globalAiDailyLimit" min="1" max="1000000" value="${escapeHtml(pv.globalAiDailyLimit ?? 1500)}"></label>
+            <label>Lượt AI toàn hệ thống/ngày <input type="number" name="globalAiDailyLimit" min="1" max="1000000" value="${escapeHtml(pv.globalAiDailyLimit ?? 1500)}"></label>
           </div>
           <div class="check-grid">
-            <label><input type="checkbox" name="enforceAiQuota" ${pv.enforceAiQuota !== false ? 'checked' : ''}> Ép buộc giới hạn lượt AI theo gói</label>
+            <label><input type="checkbox" name="enforceAiQuota" ${pv.enforceAiQuota ? 'checked' : ''}> Giới hạn AI theo gói</label>
             <label><input type="checkbox" name="enforceAccountingExport" ${pv.enforceAccountingExport ? 'checked' : ''}> Khóa xuất Excel sổ kế toán (chỉ Pro/Trial)</label>
             <label><input type="checkbox" name="enforceDeviceSyncLimit" ${pv.enforceDeviceSyncLimit ? 'checked' : ''}> Giới hạn số thiết bị đồng bộ theo gói</label>
-            <label><input type="checkbox" name="enforceGlobalAiKillSwitch" ${pv.enforceGlobalAiKillSwitch !== false ? 'checked' : ''}> Bật Global AI Kill-Switch tự động</label>
+            <label><input type="checkbox" name="enforceGlobalAiKillSwitch" ${pv.enforceGlobalAiKillSwitch ? 'checked' : ''}> Tạm dừng AI khi vượt ngưỡng</label>
           </div>
-          <div class="field">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-              <strong>Các gói dịch vụ (Pro)</strong>
-              <button type="button" class="btn btn-outline btn-sm" data-add-pricing-plan>+ Thêm gói</button>
-            </div>
-            <div data-pricing-plans-list style="display:grid;gap:8px">
-              ${(pv.plans || [{ months: 1, priceVnd: 99000 }, { months: 6, priceVnd: 500000 }, { months: 12, priceVnd: 900000 }]).map((plan) => `
-                <div class="form-grid-3" data-pricing-plan-row style="align-items:end;padding:8px;border:1px solid var(--border);border-radius:8px">
-                  <label>Số tháng <input type="number" data-plan-field="months" min="1" max="60" required value="${escapeHtml(plan.months ?? 1)}"></label>
-                  <label>Giá gốc (VND) <input type="number" data-plan-field="priceVnd" min="0" required value="${escapeHtml(plan.priceVnd ?? 0)}"></label>
-                  <label>Giá KM (tùy chọn) <input type="number" data-plan-field="promoVnd" min="1" value="${plan.promoVnd != null ? escapeHtml(plan.promoVnd) : ''}"></label>
-                  <label style="grid-column:1 / span 2">Mô tả ngắn <input type="text" data-plan-field="description" maxlength="120" value="${escapeHtml(plan.description || '')}"></label>
-                  <button type="button" class="btn btn-danger btn-sm" data-remove-row>Xóa gói</button>
-                </div>
-              `).join('')}
-            </div>
+          </details>
+          <div class="price-save">
+            <span class="muted-small">Áp dụng cho lần thanh toán tiếp theo.</span>
+            <button type="submit" class="btn btn-primary">Lưu bảng giá</button>
           </div>
-        </form>
-      `);
+        </form>`;
+        return { toolbarHtml: '', listHtml };
+      }
 
       const referralCfg = entry('referral', { shops: 5, percent: 40, months: 3 });
       cards.push(`
@@ -933,6 +898,7 @@
     renderAiUsageView,
     renderAiSamplesView,
     renderPrivacyView,
+    renderPricingRow,
     renderSettingsView,
     renderSecurityView,
     renderEventsView,

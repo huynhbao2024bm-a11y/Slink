@@ -1,6 +1,6 @@
 # Slink · Tiến độ và điều kiện bàn giao
 
-**Cập nhật ngày 26/12/2026.** Bản phát hành gần nhất có bằng chứng là [#125](history/2026-12.md) tại `4f33b22`. Nhánh `codex/merchant-acceptance-125` đã sửa kho, GHN, SIK và bán sỉ, sắp xếp lại mã nguồn và tài liệu. Các thay đổi này mới được kiểm tra trên máy.
+**Cập nhật ngày 27/12/2026.** Bản phát hành gần nhất có bằng chứng là [#125](history/2026-12.md) tại `4f33b22`. Nhánh `codex/merchant-acceptance-125` đã sửa kho, GHN, SIK, bán sỉ, gói dịch vụ và quản trị, sắp xếp lại mã nguồn và tài liệu. Các thay đổi này mới được kiểm tra trên máy.
 
 ## Ưu tiên tiếp theo
 
@@ -9,7 +9,7 @@
 | 1. Giữ đúng tiền và hàng | Đã đối chiếu hai phiên đăng nhập độc lập trên máy. Đã thử hai thu ngân, hai kho và tranh chấp mặt hàng cuối. Tiếp theo thử nhiều ca, phân quyền khác kho và các bản ứng dụng khác phiên bản. | [Bài kiểm tra ngày 19/12](acceptance/MERCHANT_ACCEPTANCE_20261219.md) đạt 27/27 trên PGlite và PostgreSQL 18.6 tạm. Cần lặp lại trên bản triển khai thử, kiểm tra số liệu cũ và nhiều thiết bị. |
 | 2. Kiểm tra thao tác từng ngành | Đã chạy xong 10 luồng quán ăn, lưu trú và bán sỉ từng bị kẹt. Dùng cửa hàng thử để kiểm tra chéo giữa hai tài khoản. | Cùng một chứng từ, số dư và tồn kho phải khớp sau khi đổi máy, mở lại trang hoặc đăng nhập lại. |
 | 3. Xác nhận tích hợp | Cần cửa hàng thử tách biệt, GHN thử nghiệm và Gemini với ảnh đã che thông tin riêng. | Xác nhận gửi đơn, cập nhật phí, hoàn hàng, đối soát thu hộ và chất lượng nhận dạng ảnh. Phản hồi mô phỏng chỉ chứng minh cách Slink xử lý. |
-| 4. Kiểm soát phát hành | Xác minh bản sao lưu, cập nhật đến [20261219140000](../server/migrations/20261219140000_merchant_reconciliation.sql), kiểm tra quyền và cấu trúc trước khi triển khai. | [Quy trình phát hành](DEPLOYMENT.md), kiểm tra sau triển khai, diễn tập khôi phục và quay lui, kiểm tra nâng cấp ứng dụng. |
+| 4. Kiểm soát phát hành | Xác minh bản sao lưu, cập nhật đến [20261227090000](../server/migrations/20261227090000_platform_subscription_reporting.sql), kiểm tra quyền và cấu trúc trước khi triển khai. | [Quy trình phát hành](DEPLOYMENT.md), kiểm tra sau triển khai, diễn tập khôi phục và quay lui, kiểm tra nâng cấp ứng dụng. |
 
 ## Các điều kiện còn mở
 
@@ -22,6 +22,13 @@
 - **Nghiệm thu cửa hàng** — chủ và nhân viên tự thiết lập, bán, nhập kho và chốt ngày trên dữ liệu đại diện.
 
 ## Nhật ký gần nhất
+
+### 27/12 · Đối chiếu tiền gói, bảng giá và quản trị
+
+- **Mục tiêu và phạm vi.** Chủ cửa hàng xem đúng giá, người quản trị kiểm tra khoản thu và quản lý giá ở một nơi. Trên màn hình nhỏ, thu gọn điều hướng, quyền lợi và các trường ít dùng. Trang gói báo lỗi và cho tải lại khi thiếu bảng giá. Máy chủ kiểm tra lại giá khi tạo yêu cầu. Ứng dụng cũ chưa gửi giá đã xem nên chưa có bước so sánh đó.
+- **Lỗi đã tái hiện.** Báo cáo tháng từng cộng cả đơn VietQR đã duyệt lẫn phiếu thu tương ứng. Ba khoản 990.000 đ, 1.779.000 đ và 1.423.200 đ cho ra 5.615.400 đ. Bản mới tính đúng 4.192.200 đ từ phiếu thu. Hoàn 123.200 đ còn 4.069.000 đ trước chi phí. VietQR mới gia hạn theo tháng lịch. Giữ nguyên hạn đã cấp trước đó.
+- **Bằng chứng trên máy.** [Kiểm tra giao dịch](../server/test/pricing-tiers-checkout.test.js) chạy với PGlite và PostgreSQL 18.6 tạm dưới quyền ứng dụng. [Kiểm tra Chrome](../e2e/subscription-pricing-browser.js) tạo cửa hàng thử riêng, mất phản hồi rồi thử lại vẫn một đơn. Một lần duyệt ghi 1.423.200 đ khớp phiếu thu, tổng quan và báo cáo tháng. Đổi giá thử từ 99.000 đ sang 123.456 đ khớp sau tải lại và đơn mới, yêu cầu giá cũ bị từ chối 409. Tài khoản cửa hàng đọc cấu hình nội bộ bị từ chối 403. Mở 22 mục quản trị ở 320, 390, 768 và 1.440 px, kiểm tra tràn ngang. Bộ máy chủ đạt 206/206 trước đợt tinh chỉnh bố cục. Sau khi chỉnh, 9/9 bài liên quan đạt, gồm đăng nhập quản trị, xác thực hai bước và đăng xuất qua menu điện thoại. Kiểm tra trước phát hành trên máy đạt.
+- **Điều kiện phát hành.** Sao lưu, chạy migration [20261227090000](../server/migrations/20261227090000_platform_subscription_reporting.sql), xác minh quyền và cấu trúc rồi triển khai. Đối chiếu số liệu cũ với phiếu thu, khoản hoàn và sao kê. Cần thử riêng webhook, chuyển tiền và email thực. Dữ liệu kiểm thử tách biệt, chưa thay đổi giá hoặc giao dịch đang vận hành.
 
 ### 26/12 · Chốt ca khi nhiều người cùng thao tác
 

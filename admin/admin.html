@@ -12,22 +12,25 @@
     <aside id="sidebar" class="sidebar" aria-label="Điều hướng Quản trị Nội bộ">
       <div class="sidebar-brand">
         <div class="brand-left">
-          <span class="brand-mark" aria-hidden="true">S</span>
+          <img width="36" height="36" src="/assets/slink-icon-192.png" alt="">
           <div class="brand-copy">
-            <strong>Slink Ops</strong>
-            <span>Nội bộ</span>
+            <strong>slink.</strong>
+            <span>Quản trị</span>
           </div>
         </div>
-        <button id="sidebar-toggle" type="button" class="icon-btn" aria-label="Thu gọn menu" title="Thu gọn menu">&#9776;</button>
+        <div class="compact-title"></div>
+        <button id="sidebar-toggle" type="button" class="icon-btn" aria-label="Mở hoặc thu gọn danh mục" title="Danh mục" aria-controls="sidebar-nav">&#9776;</button>
       </div>
 
       <nav class="sidebar-nav" id="sidebar-nav">
+        <div class="compact-actions"></div>
         <div class="nav-group">
           <span class="nav-group-label">Kinh doanh</span>
           <button type="button" class="nav-item active" data-tab="overview">Tổng quan</button>
           <button type="button" class="nav-item" data-tab="traction">Tăng trưởng</button>
-          <button type="button" class="nav-item" data-tab="saas-finance" data-roles="super,auditor">Tài chính SaaS</button>
-          <button type="button" class="nav-item" data-tab="stores">Cửa hàng CRM</button>
+          <button type="button" class="nav-item" data-tab="saas-finance" data-roles="super,auditor">Doanh thu gói</button>
+          <button type="button" class="nav-item" data-tab="stores">Cửa hàng</button>
+          <button type="button" class="nav-item" data-tab="pricing" data-super-only="true">Gói dịch vụ</button>
           <button type="button" class="nav-item" data-tab="payments">Thanh toán</button>
           <button type="button" class="nav-item" data-tab="vietqr-orders">Duyệt VietQR</button>
           <button type="button" class="nav-item" data-tab="subscription-checkouts">Đối soát payOS</button>
@@ -36,23 +39,23 @@
         </div>
         <div class="nav-group">
           <span class="nav-group-label">Sản phẩm &amp; AI</span>
-          <button type="button" class="nav-item" data-tab="feature-flags" data-super-only="true">Feature Flags 3 cấp</button>
-          <button type="button" class="nav-item" data-tab="ai-usage">AI Studio &amp; Hạn mức</button>
+          <button type="button" class="nav-item" data-tab="feature-flags" data-super-only="true">Bật tắt tính năng</button>
+          <button type="button" class="nav-item" data-tab="ai-usage">Sử dụng AI</button>
           <button type="button" class="nav-item" data-tab="ai-samples" data-super-only="true">Mẫu AI</button>
         </div>
         <div class="nav-group">
           <span class="nav-group-label">Nội dung &amp; CSKH</span>
-          <button type="button" class="nav-item" data-tab="support-tickets">Hỗ trợ (Tickets)</button>
-          <button type="button" class="nav-item" data-tab="cms" data-super-only="true">CMS &amp; Hướng dẫn</button>
+          <button type="button" class="nav-item" data-tab="support-tickets">Hỗ trợ</button>
+          <button type="button" class="nav-item" data-tab="cms" data-super-only="true">Nội dung và hướng dẫn</button>
           <button type="button" class="nav-item" data-tab="tax-compliance" data-super-only="true">Thuế suất &amp; HĐĐT</button>
           <button type="button" class="nav-item" data-tab="privacy-requests" data-super-only="true">Quyền riêng tư</button>
         </div>
         <div class="nav-group">
           <span class="nav-group-label">Hệ thống &amp; Bảo mật</span>
-          <button type="button" class="nav-item" data-tab="settings">Cấu hình động</button>
-          <button type="button" class="nav-item" data-tab="security" data-super-only="true">Bảo mật &amp; Kill-Switch</button>
+          <button type="button" class="nav-item" data-tab="settings">Cài đặt</button>
+          <button type="button" class="nav-item" data-tab="security" data-super-only="true">Bảo mật</button>
           <button type="button" class="nav-item" data-tab="ops-inspector" data-roles="super,auditor">Data &amp; Webhook</button>
-          <button type="button" class="nav-item" data-tab="events">Nhật ký &amp; Rollback</button>
+          <button type="button" class="nav-item" data-tab="events">Nhật ký thay đổi</button>
           <button type="button" class="nav-item" data-tab="users" data-super-only="true">Người dùng</button>
         </div>
       </nav>
@@ -70,7 +73,7 @@
         </div>
 
         <div class="topbar-controls">
-          <button id="cmdk-trigger" type="button" class="btn btn-outline btn-sm" title="Tìm nhanh toàn cục (Ctrl/Cmd + K)">Tìm nhanh <kbd>Ctrl+K</kbd></button>
+          <button id="cmdk-trigger" type="button" class="btn btn-outline btn-sm" title="Tìm nhanh toàn cục (Ctrl/Cmd + K)" aria-label="Tìm nhanh"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10" cy="10" r="6.75"/><path d="m15 15 6 6"/></svg><span>Tìm nhanh</span> <kbd>Ctrl+K</kbd></button>
           <form id="search-form" class="search-form">
             <input id="search" type="search" placeholder="Lọc danh sách..." aria-label="Tìm kiếm">
             <button id="search-btn" type="submit" class="btn btn-outline btn-sm">Tìm</button>
