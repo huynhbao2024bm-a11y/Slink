@@ -1,37 +1,28 @@
-# Slink — bản đồ tài liệu dự án
+# Tài liệu Slink
 
-Mục đích của thư mục này là giữ hướng sản phẩm, quyết định, bằng chứng và việc tiếp theo qua mọi phiên làm việc. Đọc [`PROJECT_MANDATE.md`](PROJECT_MANDATE.md) trước; đọc tài liệu chuyên môn tương ứng trước khi đổi mã.
+## Bắt đầu
 
-## Làm việc trong đội
+Đọc theo thứ tự trước khi sửa dự án.
 
-- [Cách đóng góp](../CONTRIBUTING.md) và [mẫu bàn giao](HANDOFF_TEMPLATE.md).
-- [Phân quyền và phát hành](TEAM_OPERATIONS.md).
-- [Kênh báo cáo bảo mật](../SECURITY.md).
+1. [Mục tiêu và cách làm việc](PROJECT_MANDATE.md) — điều người dùng cần và cách ghi bằng chứng.
+2. [Điều kiện bàn giao](BUILD_CHARTER.md) — phạm vi sản phẩm và bảy điều kiện phát hành.
+3. [Tiến độ hiện tại](DELIVERY_ROADMAP.md) — việc đã xác minh, việc đang chờ và bước tiếp theo.
+4. [Quy tắc sản phẩm](PRODUCT.md) — đọc trước khi thay đổi nghiệp vụ hoặc giao diện.
 
-## Thứ tự đọc bắt buộc
+## Tra cứu theo công việc
 
-1. [`PROJECT_MANDATE.md`](PROJECT_MANDATE.md) — mục tiêu không được thu nhỏ, cách chọn việc, quy tắc làm và tiêu chuẩn bằng chứng.
-2. [`BUILD_CHARTER.md`](BUILD_CHARTER.md) — định nghĩa sản phẩm hoàn chỉnh và các cổng bắt buộc trước khi giao khách.
-3. [`DELIVERY_ROADMAP.md`](DELIVERY_ROADMAP.md) — nhật ký bằng chứng và mốc hiện tại. Xem [đánh giá và kế hoạch production](PRODUCTION_ASSESSMENT_20261130.md) để biết thứ tự thực hiện, tiêu chí đạt và cổng đang chặn mở bán.
-4. [`PRODUCT.md`](PRODUCT.md) — luồng nghiệp vụ, hành vi giao diện và nghiên cứu sản phẩm; bắt buộc trước khi đổi nghiệp vụ.
-5. [`BACKEND_SETUP.md`](BACKEND_SETUP.md) — cách chạy API, cơ sở dữ liệu và giới hạn triển khai.
-6. [`DEPLOYMENT.md`](DEPLOYMENT.md) — đóng gói container, chạy migration và các cổng vận hành production.
-7. [`COMMERCIAL_READINESS.md`](COMMERCIAL_READINESS.md) — trạng thái, tiêu chí chọn và phụ thuộc của tích hợp thương mại.
-8. [`decisions/`](decisions/) — lý do của các quyết định kiến trúc đã ghi nhận.
-9. [`OPERATIONAL_REVIEW_KIOTVIET.md`](OPERATIONAL_REVIEW_KIOTVIET.md) — so sánh các quy trình vận hành Slink với hướng dẫn công khai của KiotViet, không so sánh quy mô.
+| Cần làm gì | Đọc ở đâu |
+| --- | --- |
+| Chạy thử, cấu hình cơ sở dữ liệu | [Khởi động](../README.md), [máy chủ](BACKEND_SETUP.md) |
+| Bàn giao mã, theo dõi quyết định | [Đóng góp](../CONTRIBUTING.md), [làm việc nhóm](operations/TEAM_OPERATIONS.md), [mẫu bàn giao](operations/HANDOFF_TEMPLATE.md), [quyết định kỹ thuật](decisions/) |
+| Kiểm tra nghiệp vụ | [Nghiệm thu cửa hàng](acceptance/MERCHANT_ACCEPTANCE_20261219.md), [đánh giá tháng 11](acceptance/PRODUCTION_ASSESSMENT_20261130.md) |
+| Tra từng ngành và chức năng | [Danh mục](workflows/BUSINESS_WORKFLOWS_SCOPE.csv), [thiết kế](workflows/BUSINESS_WORKFLOWS_DESIGN.vi.md), [bảng kiểm](workflows/BUSINESS_WORKFLOWS_CHECKLIST_0612.vi.md), [các đợt triển khai](workflows/) |
+| Kết nối nhà cung cấp | [Hướng dẫn cấu hình](operations/INTEGRATION_SETUP_GUIDE.md), [điều kiện thương mại](COMMERCIAL_READINESS.md) |
+| Triển khai và hỗ trợ | [Triển khai](DEPLOYMENT.md), [quản trị](operations/PLATFORM_ADMIN.md), [Search Console](operations/GOOGLE_SEARCH_CONSOLE.md), [báo lỗi bảo mật](../SECURITY.md) |
+| Xem nghiên cứu trước đây | [Nghiên cứu](research/), [so sánh vận hành](research/OPERATIONAL_REVIEW_KIOTVIET.md), [thiết kế](../design-system/slink/) |
 
-## Mỗi tài liệu tồn tại để làm gì
+## Lịch sử
 
-| Tài liệu | Mục đích | Khi nào cập nhật |
-| --- | --- | --- |
-| `PROJECT_MANDATE.md` | Giữ nguyên mục tiêu khách hàng thật, cách làm và hàng rào chống gọi nhầm demo là sản phẩm | Khi người dùng đổi mục tiêu hoặc thay đổi quy tắc làm việc đã được họ xác nhận |
-| `BUILD_CHARTER.md` | Định nghĩa “hoàn thành” và mọi năng lực/cổng giao khách | Chỉ khi người dùng đổi phạm vi hoặc có bằng chứng làm thay đổi yêu cầu |
-| `PRODUCT.md` | Mô tả cách từng luồng phải hoạt động và nguyên tắc giao diện | Khi thêm/đổi luồng nghiệp vụ hoặc có nghiên cứu đáng tin làm đổi quyết định |
-| `DELIVERY_ROADMAP.md` | Nhật ký bằng chứng, trạng thái, rủi ro, ưu tiên và phụ thuộc | Sau mỗi thay đổi làm đổi hiện trạng; không nâng trạng thái nếu thiếu bằng chứng |
-| `BACKEND_SETUP.md` | Hướng dẫn thiết lập và ranh giới triển khai | Khi đổi runtime, cấu hình, migration, dịch vụ email hoặc cách triển khai |
-| `DEPLOYMENT.md` | Quy trình tạo ảnh, migration, health check, secret, backup và rollback | Khi chốt nhà cung cấp hoặc thay đổi release/operations |
-| `COMMERCIAL_READINESS.md` | Hiện trạng và phụ thuộc của nhà cung cấp thương mại | Khi lựa chọn hoặc nghiệm thu tích hợp, giá, hợp đồng hoặc cách hỗ trợ |
-| `decisions/*.md` | Lưu lựa chọn kiến trúc, căn cứ, đánh đổi và điều kiện xem xét lại | Khi một quyết định quan trọng được chốt hoặc cần thay thế |
-| `OPERATIONAL_REVIEW_KIOTVIET.md` | Đánh giá nghiệp vụ hằng ngày và các khoảng trống cần nghiệm thu | Khi có bằng chứng mới về vận hành hoặc nguồn so sánh |
+[Tháng 12/2026 đến ngày 19](history/2026-12.md) · [Tháng 11/2026](history/2026-11.md) · [Kế hoạch ban đầu và các quyết định](history/baseline.md)
 
-Tài liệu trong thư mục này hỗ trợ công việc; bằng chứng thực tế trong mã nguồn, môi trường chạy, thiết bị và hồ sơ nghiệm thu mới quyết định trạng thái.
+Khi có kết quả mới, cập nhật [tiến độ](DELIVERY_ROADMAP.md). Đặt báo cáo chi tiết trong `acceptance/`. Các nhận định cũ trong `history/` chỉ áp dụng tại thời điểm ghi nhận.

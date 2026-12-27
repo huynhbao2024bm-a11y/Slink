@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
-const {bootTempApp}=require('./commercial-responsive');
+const {bootTempApp,enterBusinessWorkspace}=require('./commercial-responsive');
 const {randomUUID}=require('node:crypto');
 async function run(){
   const driver=process.env.SLINK_PLAYWRIGHT_MODULE || 'playwright';
@@ -35,27 +35,7 @@ async function run(){
       email:'housekeeping-browser-'+randomUUID()+'@example.com',password:'Password12345!',displayName:'Chủ QA',storeName:'Khách sạn kiểm thử QA',
     }});
     assert.equal(registered.status(),201,await registered.text());
-    await p.goto(app.origin,{waitUntil:'networkidle'});
-    await p.locator('.app-shell').waitFor({state:'visible'});
-    const onboard=p.locator("button[form='business-profile-onboarding']");
-    await onboard.waitFor({state:'visible',timeout:4000}).catch(()=>{});
-    if(await onboard.isVisible()){
-      await p.locator('.business-profile-choices .business-profile-choice:visible').filter({hasText:'Cửa hàng bán lẻ'}).first().click();
-      await onboard.click();
-      await p.locator('#modal').waitFor({state:'hidden'});
-    }
-    const tour=p.locator("[data-action='guided-tour-skip']:visible").first();
-    await tour.waitFor({state:'visible',timeout:2500}).catch(()=>{});
-    if(await tour.isVisible())await tour.click();
-    const settings=p.locator(".sidebar [data-route='settings']").first();
-    if(!await settings.isVisible())await settings.locator('xpath=ancestor::details[1]/summary').click();
-    await settings.click();
-    const profile=p.locator('form[data-workflow-profile]');
-    await profile.locator('[name=model]').selectOption('hotel');
-    const [setProfile]=await Promise.all([p.waitForResponse(r=>r.url().endsWith('/workflow-profile')&&r.request().method()==='PUT'),
-      profile.getByRole('button',{name:'Lưu nghiệp vụ chuyên ngành'}).click()]);
-    assert.equal(setProfile.status(),200);
-    await p.waitForFunction(()=>window.Slink.state.store.workspaceWorkflow?.version===2);
+    await enterBusinessWorkspace(p, app.origin, 'hotel', { registered: true });
 
 
     const setup=await p.evaluate(async()=>{
@@ -91,55 +71,60 @@ async function run(){
     const skip=staff.locator("[data-action='guided-tour-skip']:visible").first();
     if(await skip.isVisible())await skip.click();
     async function showLodging(page){
-      const nav=page.locator(".sidebar [data-route='lodging']").first();
+      const nav=page.locator(".sidebar [data-route='lodging']"+(page===p?"[data-subtab='housekeeping']":"")).first();
       if(!await nav.isVisible())await nav.locator('xpath=ancestor::details[1]/summary').click();
       await nav.click();
       return page.locator('section.panel').filter({has:page.getByRole('heading',{name:'Công việc buồng phòng',exact:true})});
     }
     const ownerTasks=await showLodging(p),staffTasks=await showLodging(staff);
     await staff.getByRole('heading',{name:'Việc dọn buồng',exact:true}).waitFor();
-    await staffTasks.getByText('Không có việc dọn phù hợp.').waitFor();
+    await staffTasks.getByText('Không có việc dọn.').waitFor();
     assert.equal(await staff.getByRole('heading',{name:'Khách và đặt chỗ'}).count(),0);
     const h101=ownerTasks.locator('article').filter({hasText:'H101'});
-    await h101.getByText('Khách trả phòng',{exact:false}).waitFor();
+    await h101.getByText('Trả phòng',{exact:false}).waitFor();
     await h101.locator('[name=assigneeId]').selectOption({label:'Nhân viên dọn QA'});
     await h101.getByRole('button',{name:'Giao việc',exact:true}).click();
-    await h101.getByText('Đã giao · cần dọn',{exact:true}).waitFor();
+    await h101.getByText('Đã giao',{exact:true}).waitFor();
     await screenshots('40-giao-viec-don-buong');
-    const reloadWorker=()=>staffTasks.getByRole('button',{name:'Làm mới việc dọn buồng'}).click();
-    const reloadOwner=()=>ownerTasks.getByRole('button',{name:'Làm mới việc dọn buồng'}).click();
+    const reloadWorker=()=>staffTasks.getByRole('button',{name:'Làm mới'}).click();
+    const reloadOwner=()=>ownerTasks.getByRole('button',{name:'Làm mới'}).click();
     await reloadWorker();
     const workerJob=staffTasks.locator('article').filter({hasText:'H101'});
     await workerJob.getByRole('button',{name:'Báo dọn xong'}).waitFor();
     assert.equal(await staffTasks.getByText('H102 · Đôi',{exact:true}).count(),0);
     assert.equal(await staff.getByText(/Khách QA (mới|kín)/).count(),0);
     await workerJob.getByRole('button',{name:'Báo dọn xong'}).click();
-    await workerJob.getByText('Dọn xong · chờ kiểm',{exact:true}).waitFor();
+    await workerJob.getByText('Chờ kiểm',{exact:true}).waitFor();
     if(dir)await staff.screenshot({path:path.join(dir,'41-nhan-vien-chi-thay-viec-cua-minh.png'),animations:'disabled',fullPage:true});
     await reloadOwner();
-    await h101.getByText('Dọn xong · chờ kiểm',{exact:true}).waitFor();
-    const card=p.locator('section.panel').filter({has:p.getByRole('heading',{name:'Tình trạng buồng',exact:true})}).locator('form').filter({hasText:'H101'});
+    await h101.getByText('Chờ kiểm',{exact:true}).waitFor();
+    const card=p.locator('section.panel').filter({has:p.getByRole('heading',{name:'Tình trạng buồng',exact:true})}).locator('.lodging-room').filter({hasText:'H101'});
     assert.equal(await card.locator('[name=condition]').inputValue(),'dirty');
+    const reservations=p.locator(".sidebar [data-route='lodging'][data-subtab='reservations']");
+    await reservations.click();
     const next=p.locator('#lodging-reservation-'+setup.next);
+    await next.waitFor();
     assert.equal(await next.getByRole('button',{name:'Nhận phòng',exact:true}).count(),0);
+    await showLodging(p);
     await h101.getByText('Yêu cầu dọn lại',{exact:true}).click();
     await h101.locator("form[data-housekeeping='reject'] [name=note]").fill('Còn bụi bàn cạnh cửa');
     await h101.getByRole('button',{name:'Gửi dọn lại'}).click();
-    await h101.getByText('Đã giao · cần dọn',{exact:true}).waitFor();
+    await h101.getByText('Đã giao',{exact:true}).waitFor();
     await reloadWorker();
     await workerJob.getByText('Còn bụi bàn cạnh cửa',{exact:true}).waitFor();
     await workerJob.getByRole('button',{name:'Báo dọn xong'}).click();
-    await workerJob.getByText('Dọn xong · chờ kiểm',{exact:true}).waitFor();
+    await workerJob.getByText('Chờ kiểm',{exact:true}).waitFor();
     await reloadOwner();
     await h101.getByRole('button',{name:'Đạt, mở lại buồng'}).click();
-    await h101.getByText('Đã kiểm · bàn giao',{exact:true}).waitFor();
+    await h101.getByText('Đã kiểm',{exact:true}).waitFor();
     assert.equal(await card.locator('[name=condition]').inputValue(),'clean');
     const filters=ownerTasks.locator("[data-housekeeping='filter']");
     await filters.locator('[name=day]').fill(setup.day);
     await filters.locator('[name=assignee]').selectOption({label:'Nhân viên dọn QA'});
-    await filters.getByRole('button',{name:'Lọc lịch dọn'}).click();
-    await h101.getByText('Đã kiểm · bàn giao',{exact:true}).waitFor();
+    await filters.getByRole('button',{name:'Lọc'}).click();
+    await h101.getByText('Đã kiểm',{exact:true}).waitFor();
     assert.equal(await ownerTasks.locator('article').filter({hasText:'H102'}).count(),0);
+    await reservations.click();
     await next.getByText('Thao tác',{exact:true}).click();
     await next.getByRole('button',{name:'Nhận phòng',exact:true}).click();
     await next.getByText('Đang ở',{exact:true}).waitFor();

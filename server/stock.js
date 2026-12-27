@@ -1,4 +1,6 @@
 'use strict';
+const { storeRevision } = require('./store-sync');
+const { stockValueSql, costRateSql } = require('./stock-cost');
 const { normalizeOffline, beginOffline, recordOffline } = require('./offline-operations');
 
 const { createHash, randomUUID } = require('node:crypto');
@@ -74,13 +76,14 @@ function registerStockRoutes(app, { pool, env }) {
     }
     return withStore(pool, auth.userId, storeId, async (client, membership) => {
       const canViewCost = hasPermission(membership, 'view_cost_price');
+      const syncRevision = await storeRevision(client, storeId, membership);
       const warehouse = await findAccessibleWarehouse(client, storeId, membership, requestedWarehouseId || null);
       if (!warehouse) throw new ApiError(404, 'warehouse_not_found', 'Không tìm thấy kho đang hoạt động.');
       const summaryResult = await client.query(
         `SELECT COUNT(*)::int AS total,
                 COUNT(*) FILTER (WHERE b.on_hand > 0 AND b.on_hand <= p.low_stock_threshold)::int AS low_count,
                 COUNT(*) FILTER (WHERE COALESCE(b.on_hand, 0) = 0)::int AS out_count,
-                CASE WHEN $2::boolean THEN COALESCE(SUM(p.cost_vnd * b.on_hand), 0)::text ELSE NULL END AS stock_value_vnd
+                CASE WHEN $2::boolean THEN COALESCE(SUM(${stockValueSql}), 0)::text ELSE NULL END AS stock_value_vnd
          FROM products p LEFT JOIN inventory_balances b ON b.store_id = p.store_id AND b.product_id = p.id AND b.warehouse_id = $3
          WHERE p.store_id = $1 AND p.status = 'active' AND p.inventory_tracked = true`,
         [storeId, canViewCost, warehouse.id]
@@ -89,6 +92,7 @@ function registerStockRoutes(app, { pool, env }) {
         `SELECT p.id, p.sku, p.barcode, p.name, p.category, p.unit,
                 p.sale_price_vnd::text AS sale_price_vnd,
                 CASE WHEN $5::boolean THEN p.cost_vnd::text ELSE NULL END AS cost_vnd,
+                CASE WHEN $5::boolean THEN ${costRateSql} END AS cost_rate_e12,
                 CASE WHEN $5::boolean THEN p.purchase_pack ELSE NULL END AS purchase_pack,
                 p.low_stock_threshold::text AS low_stock_threshold, p.inventory_tracked, p.serial_tracked, p.status, p.version,
                 COALESCE(b.on_hand, 0)::text AS on_hand, COALESCE(b.reserved, 0)::text AS reserved, COALESCE(b.version, 1) AS inventory_version,
@@ -112,6 +116,7 @@ function registerStockRoutes(app, { pool, env }) {
       );
       const hasMore = rows.rows.length > limit;
       return {
+        syncRevision,
         products: rows.rows.slice(0, limit),
         productPackDefaultsSupported: true, purchasePacksSupported: true,
         total: Number(rows.rows[0]?.total_count || 0),

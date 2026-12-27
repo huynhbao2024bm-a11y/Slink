@@ -1,4 +1,5 @@
 'use strict';
+const { applyReceiptCost } = require('./stock-cost');
 
 const { createHash, randomUUID } = require('node:crypto');
 const { ApiError, authenticate, requireCsrf } = require('./auth');
@@ -8,7 +9,7 @@ const { lockActiveCashSession } = require('./cash-register');
 const { insertCashMovement } = require('./cashbook-ledger');
 const { assertPeriodOpen } = require('./finance-period-lock');
 const { normalizeOffline, beginOffline, recordOffline } = require('./offline-operations');
-const { fromPack, unitCostFromTotal, isPackName } = require('../purchase-units');
+const { fromPack, unitCostFromTotal, isPackName } = require('../client/data/purchase-units');
 const { hasPermission } = require('./rbac');
 
 const METHODS = new Set(['cash', 'bank_transfer', 'bank_qr', 'card', 'other']);
@@ -221,10 +222,10 @@ function registerPurchaseRoutes(app, { pool, env }) {
            VALUES ($1, $2, $3, $4, $5, $6, $7::numeric, $7::numeric, $8, $9, $10::jsonb)`,
           [storeId, purchaseId, product.id, product.name, product.sku, product.unit, qty, item.unitCostVnd.toString(), lineTotal, item.pack ? JSON.stringify(item.pack) : null]
         );
-        await client.query(
-          `UPDATE products SET cost_vnd = $3, purchase_pack = COALESCE($4::jsonb,purchase_pack), version = version + 1, updated_at = now() WHERE store_id = $1 AND id = $2`,
-          [storeId, product.id, item.unitCostVnd.toString(), isPackName(item.pack?.name) ? JSON.stringify(item.pack) : null]
-        );
+        await applyReceiptCost(client, {
+          storeId, productId: product.id, quantity: qty, totalVnd: lineTotal,
+          pack: isPackName(item.pack?.name) ? item.pack : null,
+        });
         await client.query(
           `INSERT INTO product_cost_history (store_id, product_id, unit_cost_vnd, source_type, source_id, actor_user_id)
            VALUES ($1, $2, $3, 'purchase', $4, $5)`,

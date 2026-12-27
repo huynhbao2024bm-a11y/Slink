@@ -517,6 +517,60 @@
   }
 
 
+  // Compare only the open store/page. Never broadcast a server check back to other tabs.
+  const syncedViews = new Map();
+  let checkingStore = false;
+  S.fn.markStoreRead = function (page, result) {
+    if (!result.syncRevision || result.offlineCachedAt) {
+      syncedViews.delete(page);
+      return;
+    }
+    syncedViews.set(page, { store: S.state.store.id, user: S.state.authSession?.user.id,
+      revision: result.syncRevision, at: Date.now() });
+  };
+
+  S.fn.checkStoreChanges = async function () {
+    const { page, authSession: session, localWriteGeneration: writes } = S.state;
+    if (!['finance', 'inventory'].includes(page) || !session) return;
+    const store = S.state.store.id;
+    const tab = S.state.inventoryTab;
+    const purchases = page === 'inventory' && tab === 'purchases';
+    const source = purchases ? 'finance' : page;
+    const financeList = () => {
+      if (page !== 'finance') return null;
+      if (S.state.financeTab === 'receivables') return S.state.financeReceivables;
+      if (S.state.financeTab === 'payables') return S.state.financePayables;
+      if (['cashbook', 'vouchers'].includes(S.state.financeTab)) return S.state.financeCashbook;
+      return null;
+    };
+    const ready = () => session && store && !document.hidden && navigator.onLine &&
+      S.state.authSession === session && S.state.store.id === store && S.state.page === page &&
+      S.state.localWriteGeneration === writes && !S.state.activeWrites && !S.state.offlineState.pending &&
+      !S.state.offlineState.syncing && !S.state.guidedTourState.active &&
+      !S.state[source + 'Loading'] && !financeList()?.loading && S.fn.canAccessRoute(page) &&
+      (page !== 'inventory' || (S.state.inventoryTab === tab && (tab === 'stock' || purchases)));
+    if (checkingStore || !ready()) return;
+    checkingStore = true;
+    const view = syncedViews.get(source);
+    try {
+      const signal = await S.fn.networkRequest('/api/stores/' + encodeURIComponent(store) + '/sync-revision');
+      if (!ready() || view !== syncedViews.get(source) || !signal.revision) return;
+      if (!financeList()?.error && !S.state[source + 'Error'] && view?.store === store && view.user === session.user.id && view.revision === signal.revision &&
+          Date.now() - view.at < 180000 && S.state.offlineState.mode === 'online') return;
+      if (source === 'inventory') {
+        await S.fn.loadInventoryPage(S.state.searchTerms.inventory, S.state.inventoryOffset,
+          { keepSearch: true, silentLoading: true, background: true, requireNetwork: true });
+      } else {
+        await S.fn.loadFinancePage({ background: true });
+        if (purchases && ready() && view !== syncedViews.get(source)) S.fn.refreshInventoryPurchases();
+      }
+    } catch (error) {
+      if (ready() && [401, 403].includes(error.status)) await S.fn.verifySavedWorkspace(session);
+    } finally {
+      checkingStore = false;
+    }
+  };
+
   S.fn.initSyncBus = function initSyncBus() {
     if (S.state.syncBusInitialized || !window.SlinkSyncBus) return;
     S.state.syncBusInitialized = true;
@@ -544,7 +598,7 @@
       if (set.has('me')) {
         jobs.push(S.fn.syncAfterMutation(['me']));
       }
-      const refreshStock = !ev?.meta?.skipLocalReload || ev?.remote;
+      const refreshStock = !ev?.meta?.skipLocalReload || ev?.meta?.remote;
       if (refreshStock && set.has('products') && S.state.page === 'products') {
         jobs.push(S.fn.loadProductsPage(S.state.searchTerms.products, S.state.productOffset).catch(function () {}));
       }
@@ -552,7 +606,8 @@
         jobs.push(S.fn.loadProductsPage(S.state.posSearchTerm, 0, { silentLoading: true, preferFresh: true }).catch(function () {}));
       }
       if (refreshStock && set.has('stock') && S.state.page === 'inventory') {
-        jobs.push(S.fn.loadInventoryPage(S.state.searchTerms.inventory, S.state.inventoryOffset).catch(function () {}));
+        jobs.push(S.fn.loadInventoryPage(S.state.searchTerms.inventory, S.state.inventoryOffset,
+          { keepSearch: S.state.inventoryTab === 'stock' }).catch(function () {}));
         if (S.state.inventoryTab === 'batches') jobs.push(S.fn.loadInventoryBatches().catch(function () {}));
       }
       if (set.has('orders') && S.state.page === 'orders' && S.fn.canAccessRoute('orders')) {
@@ -574,7 +629,7 @@
         jobs.push(S.fn.loadDashboardPage({ silent: true }).catch(function () {}));
       }
       if (jobs.length) {
-        Promise.allSettled(jobs).then(function () { if (S.state.authSession) S.fn.render(); });
+        Promise.allSettled(jobs).then(function () { if (S.state.authSession && !['finance', 'inventory'].includes(S.state.page)) S.fn.render(); });
       }
     });
   }

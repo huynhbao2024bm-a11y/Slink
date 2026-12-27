@@ -1,11 +1,12 @@
 'use strict';
+const { costRateSql } = require('./stock-cost');
 
 const { createHash, randomUUID } = require('node:crypto');
 const { ApiError, authenticate, requireCsrf } = require('./auth');
 const { UUID_PATTERN, withStore } = require('./db');
 const { prepareProductImage, writeProductImage } = require('./product-images');
 const { allowedWarehouseIds, findAccessibleWarehouse } = require('./warehouse-access');
-const { fromPack, isPackName } = require('../purchase-units');
+const { fromPack, isPackName } = require('../client/data/purchase-units');
 const { normalizeSerialCodeList } = require('./serials');
 const { hasPermission, requirePermission } = require('./rbac');
 
@@ -451,6 +452,7 @@ function registerProductRoutes(app, { pool, env }) {
         `SELECT p.id, p.sku, p.barcode, COALESCE(p.extra_barcodes, '{}'::text[]) AS extra_barcodes, p.name, p.category, p.unit,
                 p.sale_price_vnd::text AS sale_price_vnd,
                 CASE WHEN $5::boolean THEN p.cost_vnd::text ELSE NULL END AS cost_vnd,
+                CASE WHEN $5::boolean THEN ${costRateSql} END AS cost_rate_e12,
                 p.low_stock_threshold::text AS low_stock_threshold, p.inventory_tracked, p.serial_tracked, p.batch_tracked, p.warranty_months,
                 p.variant_group_id, p.variant_group_name, p.variant_attributes, p.image_version, p.image_content_type,
                 CASE WHEN $5::boolean THEN p.purchase_pack ELSE NULL END AS purchase_pack,
@@ -962,6 +964,8 @@ function registerProductRoutes(app, { pool, env }) {
         const updated = await client.query(
           `UPDATE products SET sku = $3, sku_normalized = $4, barcode = $5, name = $6, category = $7, unit = $8,
                sale_price_vnd = $9, cost_vnd = $10, low_stock_threshold = $11,
+               cost_basis_vnd = CASE WHEN cost_vnd = $10 AND unit = $8 THEN cost_basis_vnd END,
+               cost_basis_qty = CASE WHEN cost_vnd = $10 AND unit = $8 THEN cost_basis_qty END,
                version = version + 1, updated_at = now()
            WHERE store_id = $1 AND id = $2 AND version = $12
            RETURNING id, sku, barcode, name, category, unit, sale_price_vnd::text AS sale_price_vnd,
@@ -1547,7 +1551,9 @@ async function assertBarcodeAllowed(client, storeId, barcode, excludeProductId =
         await assertBarcodeAllowed(client, storeId, next.barcode, productId);
         const updated = await client.query(
           `UPDATE products SET sku = $3, sku_normalized = $4, barcode = $5, extra_barcodes = $16::text[], name = $6, category = $7, unit = $8,
-               sale_price_vnd = $9, cost_vnd = $10, low_stock_threshold = $11, inventory_tracked = $12, batch_tracked = $18, warranty_months = $17,
+               sale_price_vnd = $9, cost_vnd = $10, low_stock_threshold = $11,
+               cost_basis_vnd = CASE WHEN cost_vnd = $10 AND unit = $8 THEN cost_basis_vnd END,
+               cost_basis_qty = CASE WHEN cost_vnd = $10 AND unit = $8 THEN cost_basis_qty END, inventory_tracked = $12, batch_tracked = $18, warranty_months = $17,
                variant_attributes = $14::jsonb, purchase_pack = $15::jsonb, version = version + 1, updated_at = now()
            WHERE store_id = $1 AND id = $2 AND version = $13
            RETURNING id, sku, barcode, COALESCE(extra_barcodes, '{}'::text[]) AS extra_barcodes, name, category, unit, sale_price_vnd::text AS sale_price_vnd,

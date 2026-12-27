@@ -233,6 +233,14 @@ function registerCashRegisterRoutes(app, { pool, env }) {
     const offline = normalizeOffline(request.body?.offline);
     if (offline && (offline.cashSessionId !== sessionId || offline.expectedCashVnd === null)) throw new ApiError(400, 'offline_metadata_invalid', 'Thiếu ca hoặc số tiền đối chiếu của lần chốt trên máy.');
     const value = { sessionId, countedCashVnd: counted.toString(), note };
+    // Older clients omitted this field. Preserve their original replay digest.
+    if (request.body?.expectedCashVnd !== undefined) {
+      const snapshot = request.body.expectedCashVnd;
+      if (typeof snapshot !== 'string' || !/^(0|-?[1-9]\d{0,18})$/.test(snapshot)) {
+        throw new ApiError(400, 'validation_error', 'Số tiền dự kiến không hợp lệ.');
+      }
+      value.expectedCashVnd = snapshot;
+    }
     if (offline) value.offline = offline;
     const requestDigest = digest(value);
     const outcome = await withStore(pool, auth.userId, storeId, async (client, membership) => {
@@ -260,6 +268,9 @@ function registerCashRegisterRoutes(app, { pool, env }) {
       const cashOut = BigInt(movementTotals.rows[0].cash_out_vnd);
       const expected = BigInt(session.opening_float_vnd) + cashIn - cashOut;
       if (offline && offline.expectedCashVnd !== expected.toString()) throw new ApiError(409, 'offline_cash_balance_changed', 'Tiền trong ca đã thay đổi trên máy chủ. Lần chốt trên thiết bị vẫn được giữ để đối chiếu.');
+      if (value.expectedCashVnd !== undefined && value.expectedCashVnd !== expected.toString()) {
+        throw new ApiError(409, 'cash_balance_changed', 'Tiền trong quầy vừa thay đổi. Kiểm tra lại trước khi chốt ca.');
+      }
       const variance = counted - expected;
       if (expected < -MAX_BIGINT || expected > MAX_BIGINT || variance < -MAX_BIGINT || variance > MAX_BIGINT) {
         throw new ApiError(409, 'cash_session_total_overflow', 'Tổng tiền ca vượt giới hạn lưu trữ. Hãy yêu cầu hỗ trợ trước khi chốt.');

@@ -1498,7 +1498,8 @@
     }
     else if (action === 'inventory-tab') {
       S.state.inventoryTab = button.dataset.tab || 'stock';
-      if (S.state.inventoryTab === 'purchases' && !S.state.financeDataReady) S.fn.loadFinancePage().then(() => { if (S.state.page === 'inventory' && S.state.inventoryTab === 'purchases') S.fn.render(); });
+      if (S.state.inventoryTab === 'purchases') S.fn.loadFinancePage().then(S.fn.refreshInventoryPurchases);
+      if (S.state.inventoryTab === 'stock') S.fn.checkStoreChanges();
       if (S.state.inventoryTab === 'supplier-returns') S.fn.loadSupplierReturns();
       if (S.state.inventoryTab === 'batches') S.fn.loadInventoryBatches();
       S.fn.render();
@@ -2681,6 +2682,7 @@
       S.fn.startOfflineSync();
     }
   });
+  window.setInterval(S.fn.checkStoreChanges, 10000);
   function lockExpiredOfflineWorkspace() {
     if (!S.state.authSession || S.state.offlineState.mode === 'online' && navigator.onLine || S.fn.validOfflineSession()) return;
     S.fn.showSignedOut('Kết nối mạng và đăng nhập lại để dùng dữ liệu trên máy.', 'error');
@@ -2780,7 +2782,9 @@
       if (now - (S.state.lastForegroundSyncAt || 0) > 3000) {
         S.state.lastForegroundSyncAt = now;
         S.state.freshReadsUntil = now + 8000;
-        S.fn.syncAfterMutation(['me', S.state.page === 'pos' ? 'products' : S.state.page]);
+        if (['finance', 'inventory'].includes(S.state.page)) {
+          S.fn.verifySavedWorkspace(S.state.authSession).then(S.fn.checkStoreChanges).catch(() => {});
+        } else S.fn.syncAfterMutation(['me', S.state.page === 'pos' ? 'products' : S.state.page]);
       }
     }
   });

@@ -31,24 +31,28 @@ function listFilesRecursive(dir, extFilter) {
 
 function checkDockerfileAssetParity() {
   const dockerfile = fs.readFileSync(path.join(ROOT, 'Dockerfile'), 'utf8');
-  const indexJs = fs.readFileSync(path.join(ROOT, 'server', 'index.js'), 'utf8');
-  const assetMatches = Array.from(indexJs.matchAll(/\['\/[^']+',\s*'([^']+)'\]/g)).map((m) => m[1]);
-  const copyLines = dockerfile
-    .split(/\r?\n/)
-    .filter((l) => /^COPY\s+/i.test(l))
-    .join('\n');
+  const { ASSETS, BUNDLE_JS_FILES, BUNDLE_CSS_FILES } = require('../server/public-assets');
+  const assetMatches = new Set(ASSETS.values());
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const scripts = Array.from(indexHtml.matchAll(/<script src="\.\/([^"]+)" defer>/g), m => m[1]);
+  const styles = Array.from(indexHtml.matchAll(/<link rel="stylesheet" href="\.\/([^"]+)"/g), m => m[1]);
+  assert.deepEqual(scripts, BUNDLE_JS_FILES, 'Script order differs between index.html and the app bundle');
+  assert.deepEqual(styles, BUNDLE_CSS_FILES, 'Styles differ between index.html and the app bundle');
+  const copySources = new Set(dockerfile.split(/\r?\n/)
+    .filter(line => /^COPY\s+/.test(line) && !line.includes('--from='))
+    .flatMap(line => line.trim().split(/\s+/).slice(1, -1).filter(token => !token.startsWith('--'))));
 
   const missing = [];
-  for (const rel of new Set(assetMatches)) {
+  for (const rel of assetMatches) {
     const fileExists = fs.existsSync(path.join(ROOT, rel));
     if (!fileExists) missing.push(`${rel} (missing on disk)`);
     const topDir = rel.includes('/') ? rel.split('/')[0] : rel;
-    if (!copyLines.includes(topDir)) {
+    if (!copySources.has(topDir) && !copySources.has(rel)) {
       missing.push(`${rel} (missing from Dockerfile COPY)`);
     }
   }
   assert.deepEqual(missing, [], `Dockerfile asset parity check failed: ${missing.join(', ')}`);
-  console.log(`PASS: Dockerfile copies all ${new Set(assetMatches).size} runtime ASSETS cleanly.`);
+  console.log(`PASS: Dockerfile copies all ${assetMatches.size} runtime ASSETS cleanly.`);
 }
 
 function checkJsSyntaxAndCssBalance() {

@@ -1,4 +1,5 @@
 'use strict';
+const { storeRevision } = require('./store-sync');
 const { normalizeOffline, beginOffline, recordOffline } = require('./offline-operations');
 
 const { createHash, randomUUID } = require('node:crypto');
@@ -124,6 +125,7 @@ function registerFinanceRoutes(app, { pool, env }) {
       const canEditProducts = hasPermission(membership, 'edit_products');
       const canViewCost = hasPermission(membership, 'view_cost_price');
       const fullFinanceAccess = canRecordCashbook || canViewReports;
+      const syncRevision = await storeRevision(client, storeId, membership);
       const cashbookAccess = fullFinanceAccess || membership.role === 'cashier';
       const purchaseAccess = fullFinanceAccess || canEditProducts;
       const warehouseIds = allowedWarehouseIds(membership);
@@ -222,6 +224,7 @@ function registerFinanceRoutes(app, { pool, env }) {
       for (const query of queries) results.push(await query());
       const [cash, suppliers, summary, customerDebtors, purchases, purchaseOrders] = results;
       return {
+        syncRevision,
         movements: cash.rows,
         movementTotal: Number(cash.rows[0]?.total_count || 0),
         suppliers: suppliers.rows,

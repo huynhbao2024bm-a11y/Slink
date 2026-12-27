@@ -1,7 +1,7 @@
 'use strict';
 
 const { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } = require('node:crypto');
-const { renderQrSvg } = require('../vietqr-tools');
+const { renderQrSvg } = require('../client/shared/vietqr-tools');
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 

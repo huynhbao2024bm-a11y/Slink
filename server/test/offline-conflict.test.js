@@ -7,9 +7,9 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { buildServer } = require('../index');
 const { createPGlitePool } = require('../pglite-test-pool');
-const createOfflineStore = require('../../offline-store');
-const SlinkOfflineSync = require('../../offline-sync');
-const conflictUi = require('../../offline-conflict-ui');
+const createOfflineStore = require('../../client/data/offline-store');
+const SlinkOfflineSync = require('../../client/data/offline-sync');
+const conflictUi = require('../../client/ui/offline-conflict-ui');
 
 const migrationsDirectory = path.join(__dirname, '..', 'migrations');
 const origin = 'http://slink.test';

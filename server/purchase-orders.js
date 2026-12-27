@@ -1,4 +1,5 @@
 'use strict';
+const { applyReceiptCost } = require('./stock-cost');
 
 const { createHash, randomUUID } = require('node:crypto');
 const { ApiError, authenticate, requireCsrf } = require('./auth');
@@ -395,7 +396,7 @@ function registerPurchaseOrderRoutes(app, { pool, env }) {
           [storeId, purchaseId, line.id, line.product_id, line.product_name_snapshot, line.sku_snapshot, line.unit_snapshot, item.quantityText, line.unit_cost_vnd, item.lineTotalVnd.toString()]
         );
         await client.query(`UPDATE purchase_order_lines SET quantity_received = quantity_received + $3::numeric WHERE store_id = $1 AND id = $2`, [storeId, line.id, item.quantityText]);
-        await client.query(`UPDATE products SET cost_vnd = $3, version = version + 1, updated_at = now() WHERE store_id = $1 AND id = $2`, [storeId, line.product_id, line.unit_cost_vnd]);
+        await applyReceiptCost(client, { storeId, productId: line.product_id, quantity: item.quantityText, totalVnd: item.lineTotalVnd });
         await client.query(
           `INSERT INTO product_cost_history (store_id, product_id, unit_cost_vnd, source_type, source_id, actor_user_id)
            VALUES ($1, $2, $3, 'purchase', $4, $5)`,

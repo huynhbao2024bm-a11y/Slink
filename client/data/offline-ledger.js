@@ -21,6 +21,11 @@
   }
   function productKey(warehouseId, productId) { return warehouseId + '|' + productId; }
   function lineTotal(price, milli) { return (amount(price) * BigInt(milli) + 500n) / 1000n; }
+  const rateScale = 1000000000000n;
+  function stockValue(row, milli) {
+    if (row.cost_rate_e12 == null) return lineTotal(row.cost_vnd, milli);
+    return (BigInt(row.cost_rate_e12) * BigInt(milli) + 500n * rateScale) / (1000n * rateScale);
+  }
   function purchaseLineAmounts(item, milli) {
     if (!milli) throw problem('offline_invalid_quantity', 'Số lượng nhập phải lớn hơn 0.');
     if (item.lineTotalVnd !== undefined) {
@@ -199,9 +204,23 @@
         const product = findProduct(state, body.warehouseId, item.productId, operation, validate), milli = quantity(item.quantity);
         if (validate && item.expectedProductVersion !== undefined && Number(item.expectedProductVersion) !== Number(product.version || 1)) throw problem('offline_product_changed', 'Mặt hàng trên thiết bị đã đổi. Kiểm tra phiếu nhập trước khi lưu.');
         const amounts = purchaseLineAmounts(item, milli);
-        total += amounts.total; move(state, operation, product, milli, validate);
+        const peers = Array.from(state.products.values()).filter(row => row.id === product.id);
+        const prior = peers.reduce((sum, row) => sum + BigInt(row.milli), 0n);
+        const combined = prior + BigInt(milli);
+        const known = product.cost_vnd != null;
+        const value = (known ? stockValue(product, prior) : 0n) + amounts.total;
+        const basis = known ? combined : BigInt(milli);
         const version = Number(product.version || 1) + 1;
-        for (const peer of state.products.values()) if (peer.id === product.id) { peer.cost_vnd = String(amounts.unitCost); peer.version = version; if (purchaseUnits.isPackName(amounts.pack?.name)) peer.purchase_pack = amounts.pack; }
+        total += amounts.total;
+        move(state, operation, product, milli, validate);
+        for (const peer of peers) {
+          peer.version = version;
+          if (peer.cost_vnd !== null) {
+            peer.cost_vnd = String((value * 1000n + basis / 2n) / basis);
+            peer.cost_rate_e12 = String((value * 1000n * rateScale + basis / 2n) / basis);
+            if (purchaseUnits.isPackName(amounts.pack?.name)) peer.purchase_pack = amounts.pack;
+          }
+        }
       }
       const paid = amount(body.amountPaidVnd || 0);
       if (paid > total) throw problem('offline_overpaid_purchase', 'Tiền trả không được lớn hơn phiếu nhập.');
@@ -268,11 +287,11 @@
         if (!candidates) return row;
         const scoped = candidates.filter(item => item.warehouseId);
         const effective = scoped.length ? scoped : candidates;
-        return { ...row, on_hand: String(effective.reduce((sum, item) => sum + item.milli, 0) / 1000), inventory_version: Math.max(...effective.map(item => Number(item.inventory_version || 1))), cost_vnd: effective[0].cost_vnd, purchase_pack: effective[0].purchase_pack || null, version: Math.max(...effective.map(item => Number(item.version || row.version || 1))) };
+        return { ...row, on_hand: String(effective.reduce((sum, item) => sum + item.milli, 0) / 1000), inventory_version: Math.max(...effective.map(item => Number(item.inventory_version || 1))), cost_vnd: effective[0].cost_vnd, cost_rate_e12: effective[0].cost_rate_e12, purchase_pack: effective[0].purchase_pack || null, version: Math.max(...effective.map(item => Number(item.version || row.version || 1))) };
       });
       if (query.pathname.endsWith('/inventory')) {
         const products = Array.from(state.products.values()).filter(row => row.inventory_tracked && (!warehouseId || row.warehouseId === warehouseId));
-        if (queued.length) result.summary = { total: products.length, low: products.filter(row => row.milli > 0 && row.milli <= quantity(row.low_stock_threshold || 0)).length, out: products.filter(row => row.milli === 0).length, stockValueVnd: products.some(row => row.cost_vnd == null) ? null : String(products.reduce((sum, row) => sum + lineTotal(row.cost_vnd, Math.max(0, row.milli)), 0n)) };
+        if (queued.length) result.summary = { total: products.length, low: products.filter(row => row.milli > 0 && row.milli <= quantity(row.low_stock_threshold || 0)).length, out: products.filter(row => row.milli === 0).length, stockValueVnd: products.some(row => row.cost_vnd == null) ? null : String(products.reduce((sum, row) => sum + stockValue(row, Math.max(0, row.milli)), 0n)) };
         if (result.offlineStockCandidates) {
           const stock = query.searchParams.get('stock');
           const filtered = result.products.filter(row => stock === 'out'

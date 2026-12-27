@@ -173,7 +173,10 @@ function summarizeCredentialStatus(storeEnv) {
     const val = typeof storeEnv?.[key] === 'string' ? storeEnv[key].trim() : '';
     out[key] = {
       set: Boolean(val),
-      masked: val ? maskValue(val) : '',
+      // The environment is a public flag. Keep older clients that inspect
+      // "masked" from confusing a four-character value with a hidden secret.
+      masked: key === 'GHN_SANDBOX' ? val : val ? maskValue(val) : '',
+      ...(key === 'GHN_SANDBOX' ? { sandbox: val === 'true' ? true : val === 'false' ? false : null } : {}),
     };
   }
   return out;

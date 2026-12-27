@@ -63,85 +63,10 @@ const { registerControlPlaneRoutes } = require('./control-plane');
 const { DOCUMENTS, readPublicConfig, publicBanner, renderPublishedPolicy } = require('./platform-config');
 const { createAnomalyTracker } = require('./security-alerts');
 const { buildConcatenatedCss, buildConcatenatedJs, rewriteHtmlWithBundles } = require('./asset-bundles');
-const legalContent = require('../legal-content');
+const legalContent = require('../client/shared/legal-content');
 
 const APP_ROOT = path.resolve(__dirname, '..');
-const ASSETS = new Map([
-  ['/', 'index.html'],
-  ['/index.html', 'index.html'],
-  ['/verify', 'index.html'],
-  ['/invite', 'index.html'],
-  ['/google02950e16d4d7ed98.html', 'google02950e16d4d7ed98.html'],
-  ['/assets/slink-showcase-web-pos.webp', 'assets/slink-showcase-web-pos.webp'],
-  ['/assets/slink-showcase-web-dashboard.webp', 'assets/slink-showcase-web-dashboard.webp'],
-  ['/assets/slink-showcase-mobile-pos.webp', 'assets/slink-showcase-mobile-pos.webp'],
-  ['/assets/slink-og-cover.png', 'assets/slink-og-cover.png'],
-  ['/favicon.ico', 'assets/slink-icon-192.png'],
-  ['/assets/fonts/jetbrains-mono-cyrillic-e17cfd15fb96.woff2', 'assets/fonts/jetbrains-mono-cyrillic-e17cfd15fb96.woff2'],
-  ['/assets/fonts/jetbrains-mono-cyrillic-ext-62213be8a78b.woff2', 'assets/fonts/jetbrains-mono-cyrillic-ext-62213be8a78b.woff2'],
-  ['/assets/fonts/jetbrains-mono-greek-0a557721b1f8.woff2', 'assets/fonts/jetbrains-mono-greek-0a557721b1f8.woff2'],
-  ['/assets/fonts/jetbrains-mono-latin-83c005d49d8a.woff2', 'assets/fonts/jetbrains-mono-latin-83c005d49d8a.woff2'],
-  ['/assets/fonts/jetbrains-mono-latin-ext-db5ff4db83e5.woff2', 'assets/fonts/jetbrains-mono-latin-ext-db5ff4db83e5.woff2'],
-  ['/assets/fonts/jetbrains-mono-vietnamese-c89b9cc0bc62.woff2', 'assets/fonts/jetbrains-mono-vietnamese-c89b9cc0bc62.woff2'],
-  ['/assets/fonts/plus-jakarta-sans-cyrillic-ext-c46a510ab439.woff2', 'assets/fonts/plus-jakarta-sans-cyrillic-ext-c46a510ab439.woff2'],
-  ['/assets/fonts/plus-jakarta-sans-latin-153fc85b7029.woff2', 'assets/fonts/plus-jakarta-sans-latin-153fc85b7029.woff2'],
-  ['/assets/fonts/plus-jakarta-sans-latin-ext-38e3b8fd8045.woff2', 'assets/fonts/plus-jakarta-sans-latin-ext-38e3b8fd8045.woff2'],
-  ['/assets/fonts/plus-jakarta-sans-vietnamese-b275d1258601.woff2', 'assets/fonts/plus-jakarta-sans-vietnamese-b275d1258601.woff2'],
-
-  ['/styles.css', 'styles.css'],
-  ['/workspace.css', 'workspace.css'],
-  ['/assets/vendor/gsap.min.js', 'assets/vendor/gsap.min.js'],
-  ['/app.js', 'app.js'],
-  ['/offline-store.js', 'offline-store.js'],
-  ['/offline-ledger.js', 'offline-ledger.js'],
-  ['/purchase-units.js', 'purchase-units.js'],
-  ['/money-inputs.js', 'money-inputs.js'],
-  ['/offline-sync.js', 'offline-sync.js'],
-  ['/offline-conflict-ui.js', 'offline-conflict-ui.js'],
-  ['/supplier-returns-ui.js', 'supplier-returns-ui.js'],
-  ['/barcode-tools.js', 'barcode-tools.js'],
-  ['/banks-vn.js', 'banks-vn.js'],
-  ['/vietqr-tools.js', 'vietqr-tools.js'],
-  ['/escpos-printer.js', 'escpos-printer.js'],
-  ['/integrations-ui.js', 'integrations-ui.js'],
-  ['/finance-vouchers-ui.js', 'finance-vouchers-ui.js'],
-  ['/firebase-auth-ui.js', 'firebase-auth-ui.js'],
-  ['/legal-content.js', 'legal-content.js'],
-  ['/sync-bus.js', 'sync-bus.js'],
-  ['/pos-hardware.js', 'pos-hardware.js'],
-  ['/receipt-image.js', 'receipt-image.js'],
-  ['/client/core.js', 'client/core.js'],
-  ['/client/charts.js', 'client/charts.js'],
-  ['/client/landing.js', 'client/landing.js'],
-  ['/client/shell.js', 'client/shell.js'],
-  ['/client/dashboard.js', 'client/dashboard.js'],
-  ['/client/pos.js', 'client/pos.js'],
-  ['/client/products.js', 'client/products.js'],
-  ['/client/orders.js', 'client/orders.js'],
-  ['/client/inventory.js', 'client/inventory.js'],
-  ['/client/image-compress.js', 'client/image-compress.js'],
-  ['/client/sik-chat.js', 'client/sik-chat.js'],
-  ['/client/customers.js', 'client/customers.js'],
-  ['/client/finance.js', 'client/finance.js'],
-  ['/client/reports.js', 'client/reports.js'],
-  ['/client/staff.js', 'client/staff.js'],
-  ['/client/settings.js', 'client/settings.js'],
-  ['/client/lodging.js', 'client/lodging.js'],
-  ['/client/lodging-folio.js', 'client/lodging-folio.js'],
-  ['/client/dining.js', 'client/dining.js'],
-  ['/client/wholesale.js', 'client/wholesale.js'],
-  ['/client/workflow-profile.js', 'client/workflow-profile.js'],
-  ['/client/actions.js', 'client/actions.js'],
-  ['/register-sw.js', 'register-sw.js'],
-  ['/guides.js', 'guides.js'],
-  ['/manifest.webmanifest', 'manifest.webmanifest'],
-  ['/sw.js', 'sw.js'],
-  ['/assets/slink-icon.svg', 'assets/slink-icon.svg'],
-  ['/assets/slink-icon-180.png', 'assets/slink-icon-180.png'],
-  ['/assets/slink-icon-192.png', 'assets/slink-icon-192.png'],
-  ['/assets/slink-icon-512.png', 'assets/slink-icon-512.png'],
-  ['/assets/slink-icon-maskable-512.png', 'assets/slink-icon-maskable-512.png'],
-]);
+const { ASSETS } = require('./public-assets');
 
 const APP_ASSET_VERSION = createHash('sha256').update(Array.from(new Set(ASSETS.values())).map(file => readFileSync(path.join(APP_ROOT, file))).map(content => createHash('sha256').update(content).digest('hex')).join('|')).digest('hex').slice(0, 20);
 
@@ -690,6 +615,7 @@ async function buildServer({ pool = null, env = process.env, logger = true, fire
     registerExchangeRoutes(app, { pool, env });
     registerOfflineConflictRoutes(app, { pool, env });
     registerRecordRoutes(app, { pool, env });
+    require('./store-sync').registerStoreSync(app, { pool });
     registerStockRoutes(app, { pool, env });
     registerPaymentRoutes(app, { pool, env });
     registerPurchaseRoutes(app, { pool, env });

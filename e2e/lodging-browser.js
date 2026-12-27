@@ -5,7 +5,7 @@ const fs=require('node:fs/promises');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
 const {randomUUID}=require('node:crypto');
-const {bootTempApp}=require('./commercial-responsive');
+const {bootTempApp,enterBusinessWorkspace}=require('./commercial-responsive');
 async function run(){
   const driver=process.env.SLINK_PLAYWRIGHT_MODULE || 'playwright';
   const {chromium}=require(driver);
@@ -36,44 +36,22 @@ async function run(){
       email:'folio-browser-'+randomUUID()+'@example.com',password:'Password12345!',displayName:'Chủ QA',storeName:'Khách sạn kiểm thử QA',
     }});
     assert.equal(registered.status(),201,await registered.text());
-    await p.goto(app.origin,{waitUntil:'networkidle'});
-    await p.locator('.app-shell').waitFor({state:'visible'});
-    const onboard=p.locator("button[form='business-profile-onboarding']");
-    await onboard.waitFor({state:'visible',timeout:4000}).catch(()=>{});
-    if(await onboard.isVisible()){
-      await p.locator('.business-profile-choices .business-profile-choice:visible').filter({hasText:'Cửa hàng bán lẻ'}).first().click();
-      await onboard.click();
-      await p.locator('#modal').waitFor({state:'hidden'});
-    }
-    const tour=p.locator("[data-action='guided-tour-skip']:visible").first();
-    await tour.waitFor({state:'visible',timeout:2500}).catch(()=>{});
-    if(await tour.isVisible())await tour.click();
-    const settings=p.locator(".sidebar [data-route='settings']").first();
-    if(!await settings.isVisible())await settings.locator('xpath=ancestor::details[1]/summary').click();
-    await settings.click();
-    const profile=p.locator('form[data-workflow-profile]');
-    await profile.locator('[name=model]').selectOption('hotel');
-    const [setProfile]=await Promise.all([p.waitForResponse(r=>r.url().endsWith('/workflow-profile')&&r.request().method()==='PUT'),
-      profile.getByRole('button',{name:'Lưu nghiệp vụ chuyên ngành'}).click()]);
-    assert.equal(setProfile.status(),200);
-    await p.waitForFunction(()=>window.Slink.state.store.workspaceWorkflow?.version===2);
+    await enterBusinessWorkspace(p, app.origin, 'hotel', { registered: true });
 
-    async function enter(){
-      const link=p.locator(".sidebar [data-route='lodging']").first();
-      if(!await link.isVisible()){
-        const summary=link.locator('xpath=ancestor::details[1]/summary');
-        if(await summary.count())await summary.click();
-      }
+    const openTab=async tab=>{
+      const link=p.locator(".sidebar [data-route='lodging']"+(tab?"[data-subtab='"+tab+"']":"")).first();
+      if(!await link.isVisible()) await link.locator('xpath=ancestor::details[1]/summary').click();
       await link.click();
-      await p.getByRole('heading',{name:'Lịch phòng',exact:true}).waitFor();
-    }
-    await enter();
+    };
+    await openTab('');
     const room=p.locator("form[data-lodging='room']");
     await room.locator('[name=code]').fill('101');
     await room.locator('[name=type]').fill('Phòng đôi');
     await room.locator('[name=nightlyVnd]').fill('350000');
     const [created]=await Promise.all([p.waitForResponse(r=>/\/lodging\/rooms$/.test(r.url())&&r.request().method()==='POST'),room.getByRole('button',{name:'Thêm phòng',exact:true}).click()]);
     assert.equal(created.status(),201);
+    await openTab('reservations');
+    await p.getByRole('heading',{name:'Lịch phòng',exact:true}).waitFor();
     const booking=p.locator("form[data-lodging='booking']");
     await booking.waitFor();
     await booking.locator('[name=guestName]').fill('Khách giả An');
@@ -83,7 +61,7 @@ async function run(){
     await row.getByText('Đã đặt',{exact:true}).waitFor();
     await screenshots('01-dat-phong');
     await p.reload({waitUntil:'networkidle'});
-    await enter();
+    await openTab('reservations');
     row=p.getByRole('row').filter({hasText:'Khách giả An'});
     await row.getByText('Đã đặt',{exact:true}).waitFor();
     await booking.locator('[name=guestName]').fill('Khách giả Trùng');
@@ -136,12 +114,14 @@ async function run(){
     await out.getByRole('button',{name:'Tất toán và trả phòng',exact:true}).click();
     await row.getByText('Đã rời phòng',{exact:true}).waitFor();
     await desk.getByText(/thu thêm 230.000/).waitFor();
+    await openTab('audit');
     await p.getByRole('button',{name:'Xem đối soát ngày',exact:true}).click();
     await p.getByText(/Tiền mặt ròng 230.000/).waitFor();
     const drawer=await p.evaluate(async path=>(await (await fetch(path+'/cash-register')).json()).session.expectedCashVnd,who.path);
     assert.equal(drawer,'330000');
     await screenshots('15-folio-checkout-reconciled');
 
+    await openTab('housekeeping');
     assert.equal(await p.locator("form[data-lodging='condition'] select").inputValue(),'dirty');
     await screenshots('04-roi-phong-va-can-don');
     assert.deepEqual(errors,[]);

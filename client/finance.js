@@ -1,7 +1,9 @@
 (function (S) {
   'use strict';
 
-  S.fn.loadFinancePage = async function loadFinancePage() {
+  S.fn.loadFinancePage = async function loadFinancePage(options = {}) {
+    const writeGeneration = S.state.localWriteGeneration;
+    const read = options.background || options.requireNetwork ? { requireNetwork: true } : {};
     if (!S.state.authSession || !S.state.store.id) return;
     const requestNumber = ++S.state.financeRequestNumber;
     const requestSession = S.state.authSession;
@@ -12,12 +14,16 @@
     if (S.state.page === 'finance' && !S.state.financeDataReady) S.fn.refreshFinanceBody();
     try {
       const [result, register] = await Promise.all([
-        S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/finance`),
+        S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/finance`, read),
         (S.fn.hasPerm('operateCashShift') || S.fn.hasPerm('posSell'))
-          ? S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/cash-register`)
+          ? S.fn.apiRequest(`/api/stores/${encodeURIComponent(S.state.store.id)}/cash-register`, read)
           : Promise.resolve({ session: null, lastClosed: null, recentClosed: [], canOperate: false, canOpen: false, canClose: false }),
       ]);
       if (!current()) return;
+      if (options.background && writeGeneration !== S.state.localWriteGeneration) {
+        S.state.financeLoading = false;
+        return;
+      }
       S.state.store.cashbook = result.movements.map(function (row) {
         return { id: row.source_id, movementId: row.movement_id || [row.source_id, row.method, row.direction].join(':'), voucherNumber: row.voucher_number || '', fundType: row.fund_type || '', movementKind: row.movement_kind || 'standard', includeInPnl: row.include_in_pnl === true, voidReason: row.void_reason || '', reversedByMovementId: row.reversed_by_movement_id || null, orderId: row.order_id, orderNumber: row.order_number, counterparty: row.counterparty, sourceType: row.source_type, local: row.offline_pending === true, type: row.direction, category: row.category, amountVnd: row.amount_vnd, note: row.note, method: row.method, actorName: row.actor_name, cashSessionId: row.cash_session_id, cashSessionOpenedAt: row.cash_session_opened_at, createdAt: row.occurred_at };
       });
@@ -53,6 +59,7 @@
       S.state.cashRegisterError = '';
       S.state.financeLoading = false;
       S.state.financeDataReady = true;
+      S.fn.markStoreRead('finance', result);
       if (S.state.page === 'finance') S.fn.refreshFinanceBody();
       if (S.state.page === 'finance' && S.state.financeTab === 'receivables') S.fn.loadFinanceReceivables(S.state.financeReceivables.offset);
       if (S.state.page === 'finance' && ['cashbook', 'vouchers'].includes(S.state.financeTab) && (S.fn.hasPerm('viewReports') || S.fn.hasPerm('recordCashbook') || S.fn.hasPerm('operateCashShift'))) S.fn.loadFinanceCashbook(S.state.financeCashbook.offset || 0);
@@ -61,6 +68,7 @@
     } catch (error) {
       if (!current()) return;
       S.state.financeLoading = false;
+      if (options.background && error.status !== 401) return;
       S.state.financeError = error.message;
       S.state.cashRegisterError = error.message;
       if (error.status === 401) return S.fn.showSignedOut('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.', 'error');
@@ -868,6 +876,7 @@
     const note = pending?.payload.note || '';
     const locked = pending ? 'disabled' : '';
     const form = `<form id='entity-form' data-form='cash-session-close' data-session-id='${S.fn.esc(session.id)}' data-expected-cash-vnd='${S.fn.esc(expected)}' data-pending='${Boolean(pending)}'>
+      <p hidden role='status' data-cash-close-update></p>
       <div class='checkout-total'><span>Dự kiến trong quầy</span><strong>${S.fn.moneyVndText(expected)}</strong></div>
       <div class='form-grid'>
         <div class='form-field full'><label class='input-label' for='cash-session-counted'>Bạn đếm được (VND) *</label>
@@ -957,7 +966,7 @@
         form.elements.note.reportValidity();
         return;
       }
-      pending = { storeId: S.state.store.id, sessionId, key: S.fn.newIdempotencyKey(), payload: { _slinkOfflineVersion: 1, _slinkExpectedCashVnd: form.dataset.expectedCashVnd, sessionId, countedCashVnd, note } };
+      pending = { storeId: S.state.store.id, sessionId, key: S.fn.newIdempotencyKey(), payload: { _slinkOfflineVersion: 1, _slinkExpectedCashVnd: form.dataset.expectedCashVnd, expectedCashVnd: form.dataset.expectedCashVnd, sessionId, countedCashVnd, note } };
     }
     if (!S.fn.savePendingCashSessionClose(pending)) return S.fn.pendingSaveFailed();
     const submitButton = S.dom.modal.querySelector('button[type="submit"][form="entity-form"]');
@@ -978,7 +987,31 @@
       else if (error.status >= 400 && error.status < 500 && !['idempotency_conflict', 'request_in_progress'].includes(error.code)) {
         S.fn.clearPendingCashSessionClose(sessionId);
         if (!S.dom.modal.hidden) form.querySelectorAll('input,textarea').forEach(function (field) { field.disabled = false; });
-        if (error.code === 'cash_session_not_open') await S.fn.loadFinancePage();
+        if (error.code === 'cash_balance_changed' || error.code === 'cash_session_not_open') {
+          const notice = form.querySelector('[data-cash-close-update]');
+          notice.hidden = false;
+          notice.textContent = 'Đang kiểm tra lại ca…';
+          await S.fn.loadFinancePage({ requireNetwork: true });
+          if (!form.isConnected || S.dom.modal.hidden) return;
+          const current = S.state.cashRegisterState.session;
+          if (S.state.financeError || current?.id !== sessionId || error.code === 'cash_session_not_open') {
+            notice.textContent = S.state.financeError
+              ? 'Chưa lấy được số mới. Kết nối mạng và mở lại ca để kiểm tra.'
+              : 'Ca đã chốt trên máy khác. Kiểm tra lịch sử ca trước khi rời màn hình này.';
+            return;
+          }
+          form.dataset.pending = 'false';
+          form.dataset.expectedCashVnd = current.expectedCashVnd;
+          form.querySelector('.checkout-total strong').textContent = S.fn.moneyVndText(current.expectedCashVnd);
+          notice.textContent = 'Tiền trong quầy vừa thay đổi. Kiểm tra lại số đã đếm.';
+          S.fn.updateCashClosePreview(form);
+          form.elements.countedCashVnd.focus();
+          if (submitButton) {
+            submitButton.disabled = false;
+            submitButton.textContent = 'Xác nhận chốt ca';
+          }
+          return;
+        }
       }
       S.fn.toast('Chưa chốt được ca tiền mặt', error.message, 'error');
       if (submitButton && !S.dom.modal.hidden) submitButton.disabled = false;

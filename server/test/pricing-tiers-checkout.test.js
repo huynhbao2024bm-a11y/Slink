@@ -102,6 +102,11 @@ test('subscription tiers support Free / Pro (99k, 990k) / Business (179k, 1779k)
   const owner = await register('tiers-owner@slink.invalid', '198.51.100.11');
   const checkoutUrl = `/api/stores/${owner.storeId}/subscription-checkout`;
 
+  const wrongCycle = await request('POST', checkoutUrl, owner.headers, {
+    requestId: randomUUID(), months: 12, tier: 'pro', planCode: 'pro_monthly', expectedAmount: 99000,
+  });
+  assert.equal(wrongCycle.statusCode, 409);
+  assert.equal(linkSeq, 0);
   const proYearOrder = await request('POST', checkoutUrl, owner.headers, {
     requestId: randomUUID(),
     months: 12,
@@ -201,7 +206,17 @@ test('subscription tiers support Free / Pro (99k, 990k) / Business (179k, 1779k)
   assert.equal(promoPreview.json().discountValue, 20);
   assert.equal(promoPreview.json().finalAmountVnd, '1423200');
 
-  const qrRes = await request('POST', `/api/stores/${legacyOwner.storeId}/vietqr-orders`, legacyOwner.headers, {
+  const checkoutPath = `/api/stores/${legacyOwner.storeId}/vietqr-orders`;
+  const selection = { months: 12, tier: 'business', planCode: 'business_yearly', promoCode: 'SLINK20' };
+  for (const change of [{ months: 1 }, { tier: 'pro' }, { expectedAmount: 1423201 }]) {
+    const mismatch = await request('POST', checkoutPath, legacyOwner.headers, { ...selection, ...change });
+    assert.equal(mismatch.statusCode, 409, mismatch.body);
+  }
+  const beforeApproval = await request('GET', checkoutPath, legacyOwner.headers);
+  assert.deepEqual(beforeApproval.json().items, [], 'A rejected quote must not leave an order');
+  const qrHeaders = { ...legacyOwner.headers, 'idempotency-key': randomUUID() };
+  const qrRes = await request('POST', checkoutPath, qrHeaders, {
+    expectedAmount: 1423200,
     months: 12,
     tier: 'business',
     planCode: 'business_yearly',
@@ -212,12 +227,62 @@ test('subscription tiers support Free / Pro (99k, 990k) / Business (179k, 1779k)
   assert.equal(qrRes.json().order.plan_code, 'business_yearly');
   assert.equal(qrRes.json().order.amount_vnd, '1423200');
 
+  const retry = () => request('POST', checkoutPath, qrHeaders, { ...selection, expectedAmount: 1423200 });
+  const replay = await retry();
+  assert.equal(replay.statusCode, 200, replay.body);
+  assert.equal(replay.json().order.id, qrRes.json().order.id);
+  assert.equal((await request('GET', checkoutPath, legacyOwner.headers)).json().items.length, 1);
+  const conflict = await request('POST', checkoutPath, qrHeaders, selection);
+  assert.equal(conflict.statusCode, 409);
+  const pending = await request('GET', '/api/platform/vietqr-orders', admin.headers);
+  assert.equal(pending.json().items[0].plan_tier, 'business');
+  assert.equal(pending.json().items[0].status, 'pending');
   const approve = await request('POST', `/api/platform/vietqr-orders/${qrRes.json().order.id}/review`, admin.headers, {
     status: 'approved',
     note: 'Matched MB Bank',
   });
   assert.equal(approve.statusCode, 200, approve.body);
 
+  const repeatedApproval = await request('POST', `/api/platform/vietqr-orders/${qrRes.json().order.id}/review`, admin.headers, {
+    status: 'approved', note: 'Second review',
+  });
+  assert.equal(repeatedApproval.statusCode, 409);
   const legacyStatus = (await request('GET', `/api/stores/${legacyOwner.storeId}/subscription-status`, legacyOwner.headers)).json();
+  assert.equal((await retry()).statusCode, 409);
   assert.equal(legacyStatus.plan, 'business');
+  assert.ok([365,366].includes(legacyStatus.daysLeft), 'VietQR yearly plans must receive 12 calendar months');
+
+  const finance = await request('GET', '/api/platform/saas-finance', admin.headers);
+  assert.equal(finance.statusCode, 200);
+  const payments = await request('GET', '/api/platform/traction', admin.headers);
+  assert.equal(Number(payments.json().revenueVnd), 990000 + 1779000 + 1423200);
+  assert.equal(finance.json().revenueThisMonthVnd, Number(payments.json().revenueVnd),
+    'One approved VietQR transfer must count once across the monthly and all-time reports in this fresh database');
+  assert.equal(finance.json().pendingVietqrCount, 0);
+  await db.pool.query('RESET ROLE');
+  await db.pool.query(`INSERT INTO platform_store_access (store_id,pro_until) VALUES ($1,now()+interval '2 days')
+    ON CONFLICT (store_id) DO UPDATE SET pro_until=EXCLUDED.pro_until`, [admin.storeId]);
+  const granted = await request('GET', '/api/platform/saas-finance', admin.headers);
+  assert.equal(granted.json().activeProStores, finance.json().activeProStores + 1);
+  assert.equal(granted.json().mrrVnd, finance.json().mrrVnd, 'A grant without a receipt adds no revenue');
+  await db.pool.query('RESET ROLE');
+  await db.pool.query(`INSERT INTO platform_subscription_refunds(store_id,payment_id,reference,amount_vnd,recorded_by)
+    SELECT store_id,id,'TEST-PARTIAL-QR',123200,$1 FROM platform_subscription_payments WHERE reference=$2`,
+    [admin.userId,qrRes.json().order.transfer_ref]);
+  const adjusted = (await request('GET','/api/platform/saas-finance',admin.headers)).json();
+  assert.equal(adjusted.refundedThisMonthVnd,123200);
+  assert.equal(adjusted.netProfitThisMonthVnd,4192200-123200);
+  const history = (await request('GET', `/api/stores/${legacyOwner.storeId}/subscription-status`,legacyOwner.headers)).json();
+  assert.equal(history.transactions.find(t => t.channel === 'vietqr').status, 'partially_refunded');
+});
+
+test('pricing rejects duplicate codes and oversize catalogs without silently losing entries', () => {
+  const { validateConfig, sanitizePublicPricing, DEFAULT_PRICING_PLANS } = require('../platform-config');
+  const validate = plans => validateConfig('pricing',0,{ plans, trialDays:14, enforceAiQuota:true, trialAi:30, proAi:200, freeAi:10 });
+  const [month, year] = DEFAULT_PRICING_PLANS;
+  assert.throws(() => validate([month,{ ...year, code:month.code.toUpperCase() }]),{ code:'invalid_config' });
+  const terms = Array.from({ length:13 }, (_,i) => ({ months:i+1, priceVnd:10000 }));
+  assert.throws(() => validate(terms), { code:'invalid_config' });
+  assert.deepEqual(sanitizePublicPricing(validate([{...month, hidden:true}])).plans, []);
+  assert.deepEqual(sanitizePublicPricing({plans:[]}).plans, []);
 });

@@ -1,4 +1,5 @@
 'use strict';
+const { stockValueSql } = require('./stock-cost');
 
 const { ApiError, authenticate } = require('./auth');
 const { UUID_PATTERN, withStore } = require('./db');
@@ -80,7 +81,7 @@ const EXPORTS = {
     sql: `SELECT w.id AS warehouse_id, w.name AS warehouse_name,
                  p.id, p.sku, p.name, p.category, p.unit, b.on_hand::text AS on_hand,
                  b.reserved::text AS reserved, b.version AS inventory_version, p.low_stock_threshold::text AS low_stock_threshold,
-                 p.cost_vnd::text AS cost_vnd, (p.cost_vnd * b.on_hand)::text AS stock_value_vnd,
+                 p.cost_vnd::text AS cost_vnd, ${stockValueSql}::text AS stock_value_vnd,
                  p.inventory_tracked::text AS inventory_tracked, p.status,
                  latest.movement_type AS latest_movement_type, latest.quantity_delta::text AS latest_quantity_delta,
                  latest.reason AS latest_reason, latest.occurred_at AS latest_occurred_at, p.updated_at

@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test');const assert=require('node:assert/strict');
-const money=require('../../money-inputs');
+const money=require('../../client/shared/money-inputs');
 test('VND input groups whole dong without losing large values or accepting fractions',()=>{
   assert.equal(money.format('230000'),'230.000');
   assert.equal(money.raw('1.234.567'),'1234567');

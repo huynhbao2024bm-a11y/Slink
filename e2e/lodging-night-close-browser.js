@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
-const {bootTempApp}=require('./commercial-responsive');
+const {bootTempApp,enterBusinessWorkspace}=require('./commercial-responsive');
 const {randomUUID}=require('node:crypto');
 const {withStore}=require('../server/db');
 async function run(){
@@ -36,27 +36,7 @@ async function run(){
       email:'night-close-browser-'+randomUUID()+'@example.com',password:'Password12345!',displayName:'Chủ QA',storeName:'Khách sạn kiểm thử QA',
     }});
     assert.equal(registered.status(),201,await registered.text());
-    await p.goto(app.origin,{waitUntil:'networkidle'});
-    await p.locator('.app-shell').waitFor({state:'visible'});
-    const onboard=p.locator("button[form='business-profile-onboarding']");
-    await onboard.waitFor({state:'visible',timeout:4000}).catch(()=>{});
-    if(await onboard.isVisible()){
-      await p.locator('.business-profile-choices .business-profile-choice:visible').filter({hasText:'Cửa hàng bán lẻ'}).first().click();
-      await onboard.click();
-      await p.locator('#modal').waitFor({state:'hidden'});
-    }
-    const tour=p.locator("[data-action='guided-tour-skip']:visible").first();
-    await tour.waitFor({state:'visible',timeout:2500}).catch(()=>{});
-    if(await tour.isVisible())await tour.click();
-    const settings=p.locator(".sidebar [data-route='settings']").first();
-    if(!await settings.isVisible())await settings.locator('xpath=ancestor::details[1]/summary').click();
-    await settings.click();
-    const profile=p.locator('form[data-workflow-profile]');
-    await profile.locator('[name=model]').selectOption('hotel');
-    const [setProfile]=await Promise.all([p.waitForResponse(r=>r.url().endsWith('/workflow-profile')&&r.request().method()==='PUT'),
-      profile.getByRole('button',{name:'Lưu nghiệp vụ chuyên ngành'}).click()]);
-    assert.equal(setProfile.status(),200);
-    await p.waitForFunction(()=>window.Slink.state.store.workspaceWorkflow?.version===2);
+    await enterBusinessWorkspace(p, app.origin, 'hotel', { registered: true });
 
 
     const setup=await p.evaluate(async()=>{
@@ -101,7 +81,7 @@ async function run(){
     await nativeCall('/lodging/reservations/'+setup.b.id+'/status',{status:'in_house',version:setup.b.version});
     await seed(setup.b,plus(setup.night,-1),setup.night,true);
     await seed(setup.c,setup.night,setup.today,false);
-    const nav=p.locator(".sidebar [data-route='lodging']").first();
+    const nav=p.locator(".sidebar [data-route='lodging'][data-subtab='audit']").first();
     if(!await nav.isVisible())await nav.locator('xpath=ancestor::details[1]/summary').click();
     await nav.click();
     const section=p.locator('section.panel').filter({has:p.getByRole('heading',{name:'Chốt ngày lưu trú',exact:true})});
@@ -118,14 +98,16 @@ async function run(){
     await noShow.locator('[name=reason]').fill('Khách xác nhận không đến');
     await noShow.getByRole('button',{name:'Khách không đến'}).click();
     await chiRow.waitFor({state:'hidden'}); // On today's calendar the old no-show is no longer pending.
+    await nav.click();
     const binh=section.locator('li').filter({hasText:'B201 · Khách Bình'});
     await binh.getByRole('button',{name:'Tìm kỳ ở'}).click();
     const bRow=p.locator('#lodging-reservation-'+setup.b.id);
-    await bRow.getByText('Gia hạn kỳ ở',{exact:true}).click();
+    await bRow.getByText('Gia hạn',{exact:true}).click();
     const extend=bRow.locator('[data-lodging="booking-extend"]');
     await extend.locator('[name=departure]').fill(plus(setup.today,2));
     await extend.getByRole('button',{name:'Xác nhận gia hạn'}).click();
     await bRow.getByText(plus(setup.night,-1)+' → '+plus(setup.today,2),{exact:true}).waitFor();
+    await nav.click();
     await inspect.click();
     await section.getByText('550.000 ₫',{exact:true}).waitFor();
     await section.getByRole('button',{name:'Chốt ngày lưu trú',exact:true}).click();

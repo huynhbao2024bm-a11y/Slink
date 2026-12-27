@@ -3808,6 +3808,17 @@ test('a receipt entered by total keeps exact VND and an independent sale price',
   assert.equal(sale.statusCode, 201, sale.body);
   assert.equal(sale.json().order.totalVnd, '2000');
   assert.equal(Number((await read('/products?productId=' + productId)).products[0].on_hand), 1499);
+  const stockValue = async () => (await read('/inventory')).summary.stockValueVnd;
+  assert.equal(await stockValue(), '199867');
+  const second = { ...payload, amountPaidVnd: 0, items: [{ productId, quantity: '1', unitCostVnd: '300' }] };
+  assert.equal((await post('/purchases', second, 'receipt-total-record-02')).statusCode, 201);
+  assert.equal(await stockValue(), '200167');
+  await post('/purchases', second, 'receipt-total-record-02');
+  assert.equal(await stockValue(), '200167');
+  assert.equal((await read('/finance')).summary.supplierPayableVnd, '150300');
+  const current = (await read('/products?productId=' + productId)).products[0];
+  assert.equal(current.cost_vnd, '133');
+  assert.equal(current.sale_price_vnd, '2000');
 });
 
 test('product pack defaults persist without rewriting stock or previous receipts', async t => {
@@ -3837,4 +3848,69 @@ test('product pack defaults persist without rewriting stock or previous receipts
   assert.equal(bad.statusCode,400);
   const clear=await app.inject({method:'PUT',url:base+'/products/'+product.id,headers,payload:{version:stock.version,purchasePack:null}});
   assert.equal(clear.statusCode,200,clear.body);assert.equal(clear.json().product.purchase_pack,null);
+});
+
+test('two sellers share the last unit and reconcile a transfer and concurrent drawer updates', async t => {
+  const app = await testApp(t);
+  const owner = await registerAndLogin(app, {
+    email: 'sync-owner@example.com', displayName: 'Chủ cửa hàng', storeName: 'Đối chiếu',
+  });
+  const storeId = owner.store.id;
+  const headers = { cookie: cookieHeader(owner.cookies), origin, 'x-csrf-token': owner.cookies.slink_csrf };
+  const staff = [];
+  for (const n of [1, 2]) {
+    const member = await inviteAndLogin(app, {
+      storeId, ownerHeaders: headers, email: 'sync-seller-' + n + '@example.com', role: 'cashier',
+    });
+    staff.push(member.headers);
+  }
+  const send = (path, payload, actor = headers, key = require('node:crypto').randomUUID()) => app.inject({
+    url: '/api/stores/' + storeId + path, method: payload ? 'POST' : 'GET',
+    headers: payload ? { ...actor, 'idempotency-key': key } : actor, payload,
+  });
+  async function ok(...args) {
+    const r = await send(...args);
+    assert.ok([200, 201].includes(r.statusCode), args[0] + ' ' + r.body);
+    return r.json();
+  }
+  const [product] = (await ok('/products/import', { items: [
+    { sku: 'LAST-01', name: 'Sổ tay', salePriceVnd: 15000, costVnd: 9000, openingQuantity: '2' },
+  ] })).products;
+  const productId = product.id;
+  const sourceWarehouseId = (await ok('/warehouses')).warehouses[0].id;
+  const destinationWarehouseId = (await ok('/warehouses', { code: 'DB2', name: 'Kho 2' })).warehouse.id;
+  const stock = async id => Number((await ok('/inventory?warehouseId=' + id)).products[0].on_hand);
+  const transfer = (await ok('/warehouse-transfers', {
+    sourceWarehouseId, destinationWarehouseId, items: [{ productId, quantity: '1' }],
+  })).transfer;
+  const route = '/warehouse-transfers/' + transfer.id;
+  await ok(route + '/dispatch', {});
+  const line = (await ok('/warehouse-transfers')).transfers[0].lines[0];
+  const receive = () => send(route + '/receipts', { items: [{ transferLineId: line.id, quantity: '1' }] });
+  const receipts = await Promise.all([receive(), receive()]);
+  assert.deepEqual(receipts.map(r => r.statusCode).sort(), [200, 409]);
+  assert.equal(await stock(sourceWarehouseId), 1);
+  assert.equal(await stock(destinationWarehouseId), 1);
+  const session = (await ok('/cash-register/open', { openingFloatVnd: '100000' })).session;
+  const close = '/cash-register/' + session.id + '/close';
+  const sale = { warehouseId: sourceWarehouseId, items: [{ productId, quantity: 1 }],
+    tenders: [{ method: 'cash', amountReceivedVnd: '15000' }] };
+  const sell = i => send('/sales', sale, staff[i], 'last-unit-seller-0' + i);
+  const sales = await Promise.all([sell(0), sell(1)]);
+  assert.deepEqual(sales.map(r => r.statusCode).sort(), [201, 409], sales.map(r=>r.json().error?.code).join(','));
+  const winner = sales.findIndex(r => r.statusCode === 201);
+  assert.equal(sales[1 - winner].json().error.code, 'insufficient_stock');
+  assert.equal((await sell(winner)).headers['idempotent-replayed'], 'true');
+  assert.equal(await stock(sourceWarehouseId), 0);
+  assert.equal(await stock(destinationWarehouseId), 1);
+  assert.equal((await ok('/finance')).summary.todayInVnd, '15000');
+  const stale = await send(close, { countedCashVnd: '99000', expectedCashVnd: '100000', note: 'Thiếu 1.000 đ' });
+  assert.equal(stale.statusCode, 409);
+  assert.equal(stale.json().error.code, 'cash_balance_changed');
+  assert.equal((await ok('/cash-register')).session.expectedCashVnd, '115000');
+  assert.equal((await ok('/finance')).summary.todayOutVnd, '0');
+  const confirmed = { countedCashVnd: '115000', expectedCashVnd: '115000' };
+  const results = await Promise.all([send(close, confirmed), send(close, confirmed)]);
+  assert.deepEqual(results.map(r => r.statusCode).sort(), [201, 409]);
+  assert.equal((await ok('/cash-register')).lastClosed.varianceVnd, '0');
 });

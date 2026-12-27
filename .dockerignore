@@ -40,3 +40,7 @@ server/dev.js
 server/pglite-runtime.js
 server/pglite-test-pool.js
 server/import-pglite-to-postgres.js
+graphify-out
+playwright-report
+test-results
+.idea

@@ -3,11 +3,13 @@
 const {
   ApiError, authenticate, authenticateAdmin, requireCsrf,
 } = require('./auth');
+const { createHash } = require('node:crypto');
+const { requireKey, reserveIdempotency, saveResponse } = require('./stock-request');
 const { withStore, withUser } = require('./db');
 const {
   DOCUMENTS, DEFAULT_CONFIG_ENTRIES, validateConfig, readPublicConfig,
   clearPublicConfigCache, publicBanner, sanitizePublicPricing, sanitizePublicFeatureFlags,
-  computeConfigRevision,
+  computeConfigRevision, checkSubscriptionPlan,
 } = require('./platform-config');
 const { sendLifecycleEmail } = require('./lifecycle-emails');
 
@@ -284,7 +286,7 @@ function registerControlPlaneRoutes(app, { pool, env }) {
       return result.rows[0].value;
     } catch (error) {
       if (error.code === '42501') {
-        if (operation === 'vietqr-order-create' || operation === 'vietqr-orders-list') {
+        if (operation === 'create-order' || operation === 'orders') {
           throw new ApiError(403, 'owner_required', 'Chỉ chủ cửa hàng được quản lý thanh toán gói.');
         }
         throw new ApiError(403, 'forbidden', 'Bạn không có quyền truy cập tài nguyên của cửa hàng này.');
@@ -396,7 +398,31 @@ function registerControlPlaneRoutes(app, { pool, env }) {
       throw new ApiError(400, 'invalid_plan', 'Mã gói không hợp lệ.');
     }
     if (code && !/^[A-Z0-9_-]{3,32}$/.test(code)) throw new ApiError(400, 'invalid_promo', 'Mã khuyến mãi không hợp lệ.');
-    return withStore(pool, auth.userId, storeId, (client) => callStore(client, 'create-order', storeId, { months, tier, planCode, code, senderNote }));
+    const { expectedAmount } = request.body;
+    const key = request.headers['idempotency-key'] === undefined ? null : requireKey(request);
+    const selection = { months, tier, planCode, code, senderNote };
+    return withStore(pool, auth.userId, storeId, async client => {
+      if (key) {
+        const digest = createHash('sha256').update(JSON.stringify(['subscription-vietqr', selection, expectedAmount])).digest();
+        const saved = await reserveIdempotency(client, storeId, auth.userId, key, digest);
+        if (saved) {
+          // Re-check ownership and status rather than replaying payment instructions for a closed order.
+          const orders = await callStore(client, 'orders', storeId);
+          const order = orders.find(item => item.id === saved.body.order.id);
+          if (!order || order.status !== 'pending') {
+            throw new ApiError(409, 'subscription_order_closed', 'Yêu cầu đã thay đổi. Hãy kiểm tra lịch sử giao dịch.');
+          }
+          return saved.body;
+        }
+      }
+      await checkSubscriptionPlan(client, { months, tier, planCode });
+      const result = await callStore(client, 'create-order', storeId, selection);
+      if (expectedAmount !== undefined && expectedAmount !== Number(result.order.amount_vnd)) {
+        throw new ApiError(409, 'subscription_price_changed', 'Giá hoặc ưu đãi đã thay đổi. Hãy tải lại bảng giá.');
+      }
+      if (key) await saveResponse(client, storeId, auth.userId, key, 200, result);
+      return result;
+    });
   });
 
   // 4. Admin Global Search (Ctrl/Cmd + K)
@@ -476,7 +502,10 @@ function registerControlPlaneRoutes(app, { pool, env }) {
 
   app.get('/api/platform/vietqr-orders', async (request) => {
     const { auth } = await identifyAdmin(request, ['super', 'ops', 'auditor']);
-    return { items: await callAdmin(auth, 'vietqr-list') };
+    return withVerifiedAdmin(auth, async client => {
+      const result = await client.query('SELECT public.platform_admin_vietqr_queue() AS items');
+      return result.rows[0];
+    });
   });
 
   app.post('/api/platform/vietqr-orders/:id/review', async (request) => {

@@ -1,6 +1,6 @@
 # Đánh giá sẵn sàng production và kế hoạch phát hành Slink
 
-Cập nhật ngày **30/11/2026**, giờ Việt Nam. Phạm vi gồm web/PWA, APK Android, máy chủ, cơ sở dữ liệu, ứng dụng Windows, thu phí Slink và quản trị nền tảng. Bản này tổng hợp trạng thái tại thời điểm kiểm tra. Nhật ký theo phiên nằm trong [Delivery roadmap](DELIVERY_ROADMAP.md).
+Cập nhật ngày **30/11/2026**, giờ Việt Nam. Phạm vi gồm web/PWA, APK Android, máy chủ, cơ sở dữ liệu, ứng dụng Windows, thu phí Slink và quản trị nền tảng. Bản này tổng hợp trạng thái tại thời điểm kiểm tra. Nhật ký theo phiên nằm trong [Delivery roadmap](../DELIVERY_ROADMAP.md).
 
 ## 1. Quyết định phát hành
 

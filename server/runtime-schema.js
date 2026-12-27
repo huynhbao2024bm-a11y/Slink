@@ -5,6 +5,10 @@
 // pg_catalog metadata lets readiness validate the installed schema without
 // granting access to customer data.
 const REQUIRED_COLUMNS = [
+  ['products', 'cost_basis_vnd'],
+  ['products', 'cost_basis_qty'],
+  ['orders', 'ghn_status_at'],
+  ['orders', 'ghn_fee_at'],
   ['inventory_movements', 'selected_batch_id'],
   ['inventory_movements', 'batch_allocations'],
   ['product_batches', 'quarantined'],
@@ -101,7 +105,9 @@ async function assertRuntimeSchema(pool) {
         SELECT 1 FROM pg_catalog.pg_trigger
         WHERE tgrelid = pg_catalog.to_regclass('public.inventory_movements')
           AND tgname = 'slink_inventory_batch_posting' AND tgenabled IN ('O','A')
-      ) AS compatible
+      )
+      AND pg_catalog.to_regprocedure('public.platform_settle_subscription(bigint,text,text,bigint)') IS NOT NULL
+      AND pg_catalog.to_regprocedure('public.platform_admin_vietqr_queue()') IS NOT NULL AS compatible
   `, [
     REQUIRED_COLUMNS.map(([table]) => table),
     REQUIRED_COLUMNS.map(([, column]) => column),
@@ -109,7 +115,7 @@ async function assertRuntimeSchema(pool) {
   ]);
 
   if (result.rows[0]?.compatible !== true) {
-    throw new Error('Database schema is behind this application. Apply migrations through 20261218103000_inventory_batch_ledger.sql before deploying.');
+    throw new Error('Database schema is behind this application. Apply migrations through 20261227090000_platform_subscription_reporting.sql before deploying.');
   }
 }
 

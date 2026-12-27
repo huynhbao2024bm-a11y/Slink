@@ -104,7 +104,7 @@ async function verifyActiveProduct(client, storeId, productId, { requireTracked 
     throw new ApiError(400, 'validation_error', 'Sản phẩm không hợp lệ.');
   }
   const res = await client.query(
-    `SELECT id, status, inventory_tracked, serial_tracked, sale_price_vnd::text AS sale_price_vnd,
+    `SELECT id, version, status, inventory_tracked, serial_tracked, sale_price_vnd::text AS sale_price_vnd,
             cost_vnd::text AS cost_vnd, low_stock_threshold::text AS low_stock_threshold, category, sku, unit, name
      FROM products WHERE store_id = $1 AND id = $2${lock ? ' FOR UPDATE' : ''}`,
     [storeId, productId]
@@ -201,7 +201,7 @@ const SIK_TOOL_DEFINITIONS = [
   },
   {
     name: 'propose_receive_stock',
-    description: 'Tạo đề xuất nhập thêm tồn kho (ở trạng thái PENDING chờ người dùng bấm Xác nhận).',
+    description: 'Chỉ điều chỉnh tăng số lượng, không ghi giá vốn, tiền hay công nợ. Nếu có mua hàng, giá nhập, thanh toán hoặc nợ nhà cung cấp thì hướng dẫn mở Kho hàng → Nhập hàng để lập phiếu mua.',
     parameters: {
       type: 'object',
       properties: {
@@ -364,7 +364,7 @@ async function findMatchingProducts(client, storeId, membership, query) {
   const canViewCost = hasPermission(membership, 'view_cost_price');
   const whIds = allowedWarehouseIds(membership);
   const res = await client.query(
-    `SELECT p.id, p.sku, COALESCE(p.barcode, '') AS barcode, p.name, p.unit,
+    `SELECT p.id, p.version, p.sku, COALESCE(p.barcode, '') AS barcode, p.name, p.unit,
             p.sale_price_vnd::text AS sale_price_vnd,
             CASE WHEN $2::boolean THEN p.cost_vnd::text ELSE NULL END AS cost_vnd,
             p.low_stock_threshold::text AS low_stock_threshold,
@@ -397,7 +397,7 @@ async function findMatchingProducts(client, storeId, membership, query) {
 async function resolveSingleProduct(client, storeId, membership, { productId, productQuery }) {
   if (productId && UUID_PATTERN.test(productId)) {
     const res = await client.query(
-      `SELECT id, sku, name, unit, sale_price_vnd::text AS sale_price_vnd, inventory_tracked, serial_tracked
+      `SELECT id, version, sku, name, unit, sale_price_vnd::text AS sale_price_vnd, inventory_tracked, serial_tracked
        FROM products WHERE store_id = $1 AND id = $2 AND status = 'active'`,
       [storeId, productId]
     );
@@ -552,7 +552,7 @@ async function executeSikTool({ pool, userId, storeId, toolCall, pendingCollecto
       const warehouse = await resolveWarehouseByHint(client, storeId, membership, args.warehouseId, args.warehouseName);
       if (!warehouse) return { ok: false, error: 'warehouse_not_found', message: 'Không tìm thấy kho đang hoạt động.' };
       const qtyText = formatQty(qtyMilli);
-      const summary = `Nhập thêm ${qtyText} ${resolved.product.unit} "${resolved.product.name}" vào ${warehouse.name}`;
+      const summary = `Chỉ tăng tồn ${qtyText} ${resolved.product.unit} "${resolved.product.name}" vào ${warehouse.name}`;
       const pending = await insertPendingAction(client, {
         storeId,
         userId,
@@ -622,6 +622,7 @@ async function executeSikTool({ pool, userId, storeId, toolCall, pendingCollecto
         payload: {
           productId: resolved.product.id,
           productName: resolved.product.name,
+          productVersion: resolved.product.version,
           oldSalePriceVnd: String(resolved.product.sale_price_vnd),
           newSalePriceVnd: newPrice.toString(),
           note: String(args.note || 'Cập nhật giá qua trợ lý SIK').trim().slice(0, 240),
@@ -870,7 +871,7 @@ async function applyConfirmedAction(client, { storeId, userId, membership, row }
     const afterOnHand = updated.rows[0].on_hand;
     await client.query(
       `INSERT INTO inventory_movements (store_id, warehouse_id, product_id, movement_type, quantity_delta, quantity_after, reason, source_type, source_id, actor_user_id)
-       VALUES ($1, $2, $3, 'purchase_receipt', $4::numeric, $5::numeric, $6, 'sik_action', $7, $8)`,
+       VALUES ($1, $2, $3, 'adjustment', $4::numeric, $5::numeric, $6, 'sik_action', $7, $8)`,
       [storeId, payload.warehouseId, payload.productId, qtyText, afterOnHand, payload.note || 'Nhập kho SIK', row.id, userId]
     );
     return {
@@ -878,7 +879,7 @@ async function applyConfirmedAction(client, { storeId, userId, membership, row }
       afterSnapshot: { warehouseId: payload.warehouseId, productId: payload.productId, onHand: afterOnHand, quantity: qtyText },
       entityType: 'product',
       entityId: payload.productId,
-      resultSummary: `Đã nhập +${qtyText} ${payload.unit || ''} "${payload.productName}" (tồn mới: ${afterOnHand}).`,
+      resultSummary: `Đã tăng tồn +${qtyText} ${payload.unit || ''} "${payload.productName}" (tồn mới: ${afterOnHand}).`,
     };
   }
 
@@ -925,6 +926,9 @@ async function applyConfirmedAction(client, { storeId, userId, membership, row }
     const newPrice = parseNonNegativeIntVnd(payload.newSalePriceVnd, 'Giá bán mới');
     const product = await verifyActiveProduct(client, storeId, payload.productId, { lock: true });
     const oldPrice = product.sale_price_vnd;
+    if (String(payload.oldSalePriceVnd) !== oldPrice || Number(payload.productVersion) !== Number(product.version)) {
+      throw new ApiError(409, 'sik_price_changed', 'Mặt hàng đã thay đổi. Giá hiện tại là ' + formatVndText(oldPrice) + '. Hãy tạo lại đề xuất.');
+    }
     const updProd = await client.query(
       `UPDATE products SET sale_price_vnd = $3, version = version + 1, updated_at = now()
        WHERE store_id = $1 AND id = $2 AND status = 'active'`,
@@ -940,7 +944,7 @@ async function applyConfirmedAction(client, { storeId, userId, membership, row }
     }
     return {
       beforeSnapshot: { productId: payload.productId, salePriceVnd: oldPrice },
-      afterSnapshot: { productId: payload.productId, salePriceVnd: newPrice.toString() },
+      afterSnapshot: { productId: payload.productId, salePriceVnd: newPrice.toString(), productVersion: Number(product.version) + 1 },
       entityType: 'product',
       entityId: payload.productId,
       resultSummary: `Đã đổi giá "${payload.productName}": ${formatVndText(oldPrice)} -> ${formatVndText(newPrice)}.`,
@@ -1153,6 +1157,9 @@ async function reverseConfirmedAction(client, { storeId, userId, membership, row
   if (row.action_type === 'update_price') {
     const restoredPrice = parseNonNegativeIntVnd(before.salePriceVnd, 'Giá bán cũ');
     const product = await verifyActiveProduct(client, storeId, before.productId, { lock: true });
+    if (String(after.salePriceVnd) !== product.sale_price_vnd || Number(after.productVersion) !== Number(product.version)) {
+      throw new ApiError(409, 'sik_price_changed', 'Mặt hàng đã được sửa sau lần đổi giá này. Giá hiện tại được giữ nguyên.');
+    }
     const updProd = await client.query(
       `UPDATE products SET sale_price_vnd = $3, version = version + 1, updated_at = now()
        WHERE store_id = $1 AND id = $2 AND status = 'active'`,
@@ -1332,7 +1339,7 @@ function registerSikRoutes(app, {
          WHERE store_id = $1
            AND ((status = 'pending' AND expires_at > now())
              OR (status = 'confirmed' AND undo_deadline_at > now()))
-         ORDER BY created_at DESC
+         ORDER BY (status = 'pending') DESC, created_at DESC, id
          LIMIT 20`,
         [storeId]
       );
@@ -2095,9 +2102,11 @@ function registerSikRoutes(app, {
     const batchGroupId = request.body?.batchGroupId && UUID_PATTERN.test(String(request.body.batchGroupId))
       ? String(request.body.batchGroupId)
       : null;
-    const rawIds = Array.isArray(request.body?.actionIds)
-      ? request.body.actionIds.filter((id) => typeof id === 'string' && UUID_PATTERN.test(id)).slice(0, 20)
-      : [];
+    const rawIds = request.body?.actionIds ?? [];
+    if (!Array.isArray(rawIds) || rawIds.length > 10 || rawIds.some(id => typeof id !== 'string' || !UUID_PATTERN.test(id)) ||
+        new Set(rawIds).size !== rawIds.length || (batchGroupId && rawIds.length)) {
+      throw new ApiError(400, 'validation_error', 'Chọn tối đa 10 đề xuất khác nhau mỗi lần duyệt.');
+    }
     if (!batchGroupId && !rawIds.length) {
       throw new ApiError(400, 'validation_error', 'Cần chọn ít nhất 1 đề xuất để duyệt.');
     }
@@ -2106,13 +2115,21 @@ function registerSikRoutes(app, {
       assertNotAffiliate(membership);
       const locked = batchGroupId
         ? await client.query(
-          `SELECT * FROM sik_pending_actions WHERE store_id = $1 AND batch_group_id = $2 AND status = 'pending' AND expires_at > now() ORDER BY created_at ASC FOR UPDATE`,
+          `SELECT *, (status = 'pending' AND expires_at > now()) AS batch_ready FROM sik_pending_actions
+           WHERE store_id = $1 AND batch_group_id = $2 ORDER BY created_at ASC, id FOR UPDATE`,
           [storeId, batchGroupId]
         )
         : await client.query(
-          `SELECT * FROM sik_pending_actions WHERE store_id = $1 AND id = ANY($2::uuid[]) AND status = 'pending' AND expires_at > now() ORDER BY created_at ASC FOR UPDATE`,
+          `SELECT * FROM sik_pending_actions WHERE store_id = $1 AND id = ANY($2::uuid[]) AND status = 'pending' AND expires_at > now() ORDER BY created_at ASC, id FOR UPDATE`,
           [storeId, rawIds]
         );
+      // Legacy group approval is limited to stock rebalancing. Monetary
+      // actions must always be selected explicitly by id.
+      const changedGroup = batchGroupId && locked.rows.some(row =>
+        !row.batch_ready || !['transfer_stock', 'receive_stock'].includes(row.action_type));
+      if (changedGroup || !locked.rowCount || locked.rowCount > 10 || (!batchGroupId && locked.rowCount !== rawIds.length)) {
+        throw new ApiError(409, 'sik_selection_changed', 'Danh sách đã thay đổi. Kiểm tra lại từng khoản trước khi duyệt.');
+      }
       const confirmedActions = [];
       for (const row of locked.rows) {
         const applied = await applyConfirmedAction(client, { storeId, userId: auth.userId, membership, row });

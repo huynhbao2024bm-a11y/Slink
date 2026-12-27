@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
-const {bootTempApp}=require('./commercial-responsive');
+const {bootTempApp,enterBusinessWorkspace}=require('./commercial-responsive');
 const {randomUUID}=require('node:crypto');
 async function run(){
   const driver=process.env.SLINK_PLAYWRIGHT_MODULE || 'playwright';
@@ -35,27 +35,7 @@ async function run(){
       email:'room-move-browser-'+randomUUID()+'@example.com',password:'Password12345!',displayName:'Chủ QA',storeName:'Khách sạn kiểm thử QA',
     }});
     assert.equal(registered.status(),201,await registered.text());
-    await p.goto(app.origin,{waitUntil:'networkidle'});
-    await p.locator('.app-shell').waitFor({state:'visible'});
-    const onboard=p.locator("button[form='business-profile-onboarding']");
-    await onboard.waitFor({state:'visible',timeout:4000}).catch(()=>{});
-    if(await onboard.isVisible()){
-      await p.locator('.business-profile-choices .business-profile-choice:visible').filter({hasText:'Cửa hàng bán lẻ'}).first().click();
-      await onboard.click();
-      await p.locator('#modal').waitFor({state:'hidden'});
-    }
-    const tour=p.locator("[data-action='guided-tour-skip']:visible").first();
-    await tour.waitFor({state:'visible',timeout:2500}).catch(()=>{});
-    if(await tour.isVisible())await tour.click();
-    const settings=p.locator(".sidebar [data-route='settings']").first();
-    if(!await settings.isVisible())await settings.locator('xpath=ancestor::details[1]/summary').click();
-    await settings.click();
-    const profile=p.locator('form[data-workflow-profile]');
-    await profile.locator('[name=model]').selectOption('hotel');
-    const [setProfile]=await Promise.all([p.waitForResponse(r=>r.url().endsWith('/workflow-profile')&&r.request().method()==='PUT'),
-      profile.getByRole('button',{name:'Lưu nghiệp vụ chuyên ngành'}).click()]);
-    assert.equal(setProfile.status(),200);
-    await p.waitForFunction(()=>window.Slink.state.store.workspaceWorkflow?.version===2);
+    await enterBusinessWorkspace(p, app.origin, 'hotel', { registered: true });
 
 
     const setup=await p.evaluate(async()=>{
@@ -80,7 +60,7 @@ async function run(){
       await api('/cash-register/open',{openingFloatVnd:100000});
       return {base,today,a,b,c,stay:stay.id,folio};
     });
-    const nav=p.locator(".sidebar [data-route='lodging']").first();
+    const nav=p.locator(".sidebar [data-route='lodging'][data-subtab='reservations']").first();
     if(!await nav.isVisible())await nav.locator('xpath=ancestor::details[1]/summary').click();
     await nav.click();
     const stay=p.locator('#lodging-reservation-'+setup.stay);
@@ -89,7 +69,7 @@ async function run(){
     await stay.getByRole('button',{name:'Mở sổ phòng'}).click();
     await p.getByRole('heading',{name:'Sổ phòng · Khách An'}).waitFor();
     await stay.getByText('Thao tác',{exact:true}).click();
-    await stay.getByText('Chuyển phòng đang ở',{exact:true}).click();
+    await stay.getByText('Đổi phòng',{exact:true}).click();
     const move=stay.locator('form[data-lodging="room-move"]');
     const submit=move.getByRole('button',{name:'Xác nhận chuyển phòng'});
     await move.locator('[name=roomId]').selectOption(setup.c.id);
@@ -106,8 +86,11 @@ async function run(){
     await stay.getByText('250.000 ₫/đêm',{exact:true}).waitFor();
     await p.getByText('Lịch sử chuyển phòng',{exact:true}).waitFor();
     await p.getByText('A101 → B201',{exact:true}).waitFor();
+    await p.locator(".sidebar [data-route='lodging'][data-subtab='housekeeping']").click();
     const buong=p.locator('section').filter({has:p.getByRole('heading',{name:'Tình trạng buồng',exact:true})});
     assert.equal(await buong.locator('.lodging-room').filter({hasText:'A101'}).locator('[name=condition]').inputValue(),'dirty');
+    await nav.click();
+    await stay.getByRole('button',{name:'Mở sổ phòng'}).click();
     const snap=()=>p.evaluate(async s=>{
       const fetchJSON=async route=>await (await fetch(s.base+route)).json();
       const [state,folio,cash]=await Promise.all([fetchJSON('/lodging'),fetchJSON(s.folio),fetchJSON('/cash-register')]);

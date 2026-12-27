@@ -7,7 +7,6 @@ let storeId = params.get('store') || '';
 const money = value => new Intl.NumberFormat('vi-VN', { style:'currency', currency:'VND' }).format(Number(value || 0));
 
 let busy = false;
-let refreshSeq = 0;
 let currentReward = null;
 let activePromoCode = '';
 let activePromoInfo = null;
@@ -28,132 +27,26 @@ function csrfToken() {
   return decodeURIComponent(token || '');
 }
 
-const DEFAULT_PUBLIC_PLANS = [
-  { code: 'pro_monthly', tier: 'pro', billingCycle: 'monthly', months: 1, name: 'Pro Tháng', badge: 'Phổ biến nhất', priceVnd: 99000, promoVnd: null, savingsLabel: '', description: 'Đầy đủ nghiệp vụ cho 1 cửa hàng chuyên nghiệp.', features: ['Đủ 5 mô hình: Cà phê, Nhà hàng, Khách sạn, Thời trang & Bán sỉ', 'Tối đa 10 thiết bị & phân quyền 5 vai trò nhân viên', 'Báo cáo lãi lỗ & sổ sách kế toán TT152', 'Trợ lý AI tiêu chuẩn (hóa đơn, lên đơn nhanh)'] },
-  { code: 'pro_yearly', tier: 'pro', billingCycle: 'yearly', months: 12, name: 'Pro Năm', badge: 'Tặng 2 tháng', priceVnd: 1188000, promoVnd: 990000, savingsLabel: 'Tiết kiệm 198.000 ₫ (tặng 2 tháng)', description: 'Thanh toán 1 năm chỉ tính 10 tháng, cộng dồn ngày còn lại.', features: ['Toàn bộ tính năng gói Pro theo tháng', 'Tiết kiệm 198.000 ₫/năm (~82.500 ₫/tháng)', 'Cộng dồn thời hạn khi gia hạn sớm', 'Bảo toàn toàn bộ dữ liệu cửa hàng'] },
-  { code: 'business_monthly', tier: 'business', billingCycle: 'monthly', months: 1, name: 'Business Tháng', badge: 'Đa chi nhánh', priceVnd: 179000, promoVnd: null, savingsLabel: '', description: 'Cho cửa hàng quy mô lớn, chuỗi đa kho & hóa đơn điện tử.', features: ['Toàn bộ tính năng gói Pro', 'Không giới hạn thiết bị, nhân viên & kho hàng', 'Phát hành Hóa đơn điện tử (e-Invoice) & AI hạn mức cao', 'Hỗ trợ kỹ thuật ưu tiên SLA nhanh'] },
-  { code: 'business_yearly', tier: 'business', billingCycle: 'yearly', months: 12, name: 'Business Năm', badge: 'Tiết kiệm 369k', priceVnd: 2148000, promoVnd: 1779000, savingsLabel: 'Tiết kiệm 369.000 ₫ + Setup 1-1', description: 'Trọn gói cao cấp, ưu đãi năm lớn nhất & hỗ trợ cài đặt 1-1.', features: ['Toàn bộ tính năng Business (~148.250 ₫/tháng)', 'Tiết kiệm 369.000 ₫/năm so với trả từng tháng', 'Tặng hỗ trợ nhập dữ liệu & đào tạo vận hành 1-1', 'Ưu tiên SLA cao nhất & Hóa đơn điện tử'] },
-];
-
-function normalizePlan(raw) {
-  const months = Number(raw?.months) || 1;
-  const inferredTier = raw?.tier ? String(raw.tier).toLowerCase() : (months >= 12 && Number(raw?.promoVnd ?? raw?.priceVnd) >= 1500000 ? 'business' : 'pro');
-  const tier = inferredTier === 'business' ? 'business' : 'pro';
-  const cycle = raw?.billingCycle ? String(raw.billingCycle).toLowerCase() : (months >= 12 ? 'yearly' : 'monthly');
-  const code = raw?.code ? String(raw.code).toLowerCase() : `${tier}_${months}m`;
-  const priceVnd = Number(raw?.priceVnd || 0);
-  const promoVnd = raw?.promoVnd == null ? null : Number(raw.promoVnd);
-  const effectiveBase = promoVnd ?? priceVnd;
-  const fallback = DEFAULT_PUBLIC_PLANS.find(p => p.code === code || (p.tier === tier && p.billingCycle === cycle)) || DEFAULT_PUBLIC_PLANS[0];
-  return {
-    ...raw,
-    code,
-    tier,
-    billingCycle: cycle,
-    months,
-    name: raw?.name || (months === 12 ? (tier === 'business' ? 'Business Năm' : 'Pro Năm') : (tier === 'business' ? 'Business Tháng' : `${tier === 'business' ? 'Business' : 'Pro'} ${months} tháng`)),
-    badge: raw?.badge ?? (tier === 'business' ? (cycle === 'yearly' ? 'Tiết kiệm 369k' : 'Đa chi nhánh') : (months >= 12 ? 'Tặng 2 tháng' : months >= 6 ? 'Phổ biến' : 'Phổ biến nhất')),
-    priceVnd,
-    promoVnd,
-    effectiveBase,
-    savingsLabel: raw?.savingsLabel || (priceVnd > effectiveBase ? `Tiết kiệm ${money(priceVnd - effectiveBase)}` : (cycle === 'yearly' && months >= 12 ? fallback.savingsLabel : '')),
-    description: raw?.description || fallback.description,
-    features: Array.isArray(raw?.features) && raw.features.length ? raw.features : fallback.features,
-  };
-}
-
-function setNotice(message, isHtml = false) {
-  const el = $('billing-notice');
-  if (!el) return;
-  const text = String(message || '');
-  if (isHtml) el.innerHTML = text;
-  else el.textContent = text;
-  el.hidden = !el.textContent.trim();
+function setNotice(message) {
+  $('billing-notice').textContent = message;
+  $('billing-notice').hidden = !message;
 }
 
 function planDiscountBreakdown(plan, includePromo = true) {
-  const listPrice = Number(plan.priceVnd || 0);
   const base = Number(plan.promoVnd ?? plan.priceVnd ?? 0);
-  const yearSavings = Math.max(0, listPrice - base);
 
   let afterReferral = base;
-  let referralDiscount = 0;
   if (currentReward && currentReward.monthsLeft) {
     const applied = Math.min(plan.months, currentReward.monthsLeft);
     afterReferral = Math.max(1, base - Math.round(base * currentReward.percent * applied / (100 * plan.months)));
-    referralDiscount = Math.max(0, base - afterReferral);
   }
 
-  let finalAmount = afterReferral;
-  let promoDiscount = 0;
-  if (includePromo && activePromoInfo) {
-    if (activePromoInfo.discountType === 'percent') {
-      finalAmount = Math.max(1, afterReferral - Math.floor(afterReferral * Number(activePromoInfo.discountValue || 0) / 100));
-    } else if (activePromoInfo.discountType === 'fixed') {
-      finalAmount = Math.max(1, afterReferral - Number(activePromoInfo.discountValue || 0));
-    }
-    promoDiscount = Math.max(0, afterReferral - finalAmount);
-  }
-  return { listPrice, base, yearSavings, afterReferral, referralDiscount, promoDiscount, finalAmount };
+  const finalAmount = includePromo && activePromoInfo ? Number(activePromoInfo.finalAmountVnd) : base;
+  return { base, afterReferral, finalAmount };
 }
 
-async function request(payload, suffix = '') {
-  const options = { credentials:'same-origin', cache:'no-store' };
-  if (payload) {
-    Object.assign(options, {
-      method:'POST',
-      headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken()},
-      body:JSON.stringify(payload),
-    });
-  }
-  const response = await fetch(checkoutEndpoint() + suffix, options);
-  const data = await response.json();
-  if (!response.ok) {
-    const error = new Error(data.error?.message || data.message || 'Chưa kiểm tra được giao dịch.');
-    error.code = data.error?.code;
-    throw error;
-  }
-  return data;
-}
-
-async function autoDetectOwnerStore() {
-  if (!csrfToken()) return;
-  if (storeId) {
-    try {
-      const me = await fetch('/api/auth/me', { credentials:'same-origin', cache:'no-store' }).then(r => r.ok ? r.json() : null);
-      if (me?.stores?.length) renderStoreSwitcher(me.stores.filter(s => s.role === 'owner'));
-    } catch {}
-    return;
-  }
-  try {
-    const me = await fetch('/api/auth/me', { credentials:'same-origin', cache:'no-store' }).then(r => r.ok ? r.json() : null);
-    const owned = (me?.stores || []).filter(s => s.role === 'owner');
-    if (owned.length) {
-      storeId = owned[0].id;
-      const url = new URL(window.location.href);
-      url.searchParams.set('store', storeId);
-      window.history.replaceState({}, '', url.pathname + url.search);
-      renderStoreSwitcher(owned);
-    }
-  } catch {}
-}
-
-function renderStoreSwitcher(ownedStores) {
-  const wrap = $('store-switcher-wrap');
-  const sel = $('billing-store-select');
-  if (!wrap || !sel || !ownedStores?.length) return;
-  wrap.hidden = false;
-  sel.innerHTML = ownedStores.map(s => `<option value="${esc(s.id)}" ${s.id === storeId ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
-  sel.onchange = () => {
-    storeId = sel.value;
-    const url = new URL(window.location.href);
-    url.searchParams.set('store', storeId);
-    window.history.replaceState({}, '', url.pathname + url.search);
-    activePromoCode = '';
-    activePromoInfo = null;
-    if ($('promo-status')) $('promo-status').textContent = '';
-    refresh();
-  };
+function request(payload, suffix = '') {
+  return loadJson(checkoutEndpoint() + suffix, payload);
 }
 
 function showOrder(order) {
@@ -205,7 +98,7 @@ function showOrder(order) {
 async function create(plan, existingRequestId = null, fixedAmount = null) {
   if (busy) return;
   if (!storeId) {
-    setNotice('Vui lòng đăng nhập với tài khoản Chủ cửa hàng để tạo thanh toán. <a href="/">Đăng nhập ngay →</a>', true);
+    setNotice('Đăng nhập bằng tài khoản chủ cửa hàng để thanh toán.');
     return;
   }
   busy = true;
@@ -216,7 +109,7 @@ async function create(plan, existingRequestId = null, fixedAmount = null) {
     const amount = fixedAmount ?? planDiscountBreakdown(plan, false).afterReferral;
     const key = getPendingKey();
     const pending = JSON.parse(sessionStorage.getItem(key) || 'null');
-    if (pending && !existingRequestId && (pending.months !== plan.months || (pending.tier || 'pro') !== (plan.tier || 'pro') || pending.expectedAmount !== amount)) {
+    if (pending && !existingRequestId && (pending.months !== plan.months || (pending.tier || 'pro') !== (plan.tier || 'pro') || pending.planCode !== plan.code || pending.expectedAmount !== amount)) {
       throw new Error('Còn một yêu cầu đang chờ. Kiểm tra hoặc hủy giao dịch cũ trước khi đổi gói.');
     }
     const payload = existingRequestId
@@ -225,12 +118,14 @@ async function create(plan, existingRequestId = null, fixedAmount = null) {
     sessionStorage.setItem(key, JSON.stringify(payload));
     const order = await request(payload);
     showOrder(order);
+    await refreshTransactions();
     if (!$('billing-link').hidden) $('billing-link').focus();
   } catch (error) {
-    if (['subscription_price_changed','subscription_referral_manual','subscription_invalid','subscription_checkout_open'].includes(error.code)) {
+    if (['subscription_plan_changed','subscription_price_changed','subscription_referral_manual','subscription_invalid','subscription_checkout_open'].includes(error.code)) {
       sessionStorage.removeItem(getPendingKey());
     }
     setNotice(error.message);
+    $('billing-notice').scrollIntoView({block:'center'});
   } finally {
     busy = false;
     for (const button of $('billing-plans').querySelectorAll('button')) button.disabled = false;
@@ -238,307 +133,243 @@ async function create(plan, existingRequestId = null, fixedAmount = null) {
   }
 }
 
-function visiblePaidPlans() {
-  const active = lastPlans.filter(p => !p.hidden);
-  const matches = active.filter(p => billingCycle === 'yearly' ? p.months >= 12 : p.months < 12);
-  return matches.length ? matches : active;
+function resetPromo() {
+  activePromoInfo = null;
+  activePromoCode = '';
+  $('promo-code-input').value = '';
+  $('promo-status').textContent = '';
 }
 
-function renderSummaryPanel() {
-  const card = $('checkout-summary-card');
-  if (!card) return;
-  const paid = visiblePaidPlans();
-  if (!paid.length) { card.hidden = true; return; }
-  let plan = paid.find(p => p.code === selectedPlanCode) || paid[0];
-  selectedPlanCode = plan.code;
-  card.hidden = false;
+function selectedPlan() {
+  return lastPlans.find(p => p.code === selectedPlanCode && p.billingCycle === billingCycle);
+}
 
-  const bd = planDiscountBreakdown(plan, true);
-  const payosAmount = bd.afterReferral;
-  const vietqrAmount = bd.finalAmount;
-
-  $('summary-plan-title').textContent = `${plan.name} · ${plan.months} tháng`;
-  const badgeEl = $('summary-plan-badge');
-  badgeEl.textContent = plan.tier === 'business' ? 'Gói Business' : 'Gói Pro';
-  badgeEl.hidden = false;
-
-  const rows = [
-    ['Giá niêm yết', money(bd.listPrice)],
-    bd.yearSavings > 0 ? ['Ưu đãi thanh toán năm', `-${money(bd.yearSavings)}`] : null,
-    bd.referralDiscount > 0 ? [`Ưu đãi giới thiệu (-${currentReward.percent}%)`, `-${money(bd.referralDiscount)}`] : null,
-    bd.promoDiscount > 0 ? [`Mã giảm giá (${activePromoCode})`, `-${money(bd.promoDiscount)}`] : null,
-    ['Tổng thanh toán', `<strong>${esc(money(activePromoInfo ? vietqrAmount : payosAmount))}</strong>`, true],
-  ].filter(Boolean);
-  $('summary-lines').innerHTML = rows.map(([k, v, isTotal]) =>
-    `<div class="sub-summary-row ${isTotal ? 'is-total' : ''}"><span>${esc(k)}</span><span>${isTotal ? v : esc(v)}</span></div>`
-  ).join('');
-
-  const ctas = $('summary-cta-row');
-  ctas.replaceChildren();
-  if (storeId) {
-    if (currentCheckoutEnabled) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'btn btn-primary btn-sm';
-      b.textContent = `Thanh toán payOS (${money(payosAmount)})`;
-      b.onclick = () => create(plan);
-      ctas.append(b);
-    }
-    if (currentVietqrCfg.enabled && currentVietqrCfg.bankBin && currentVietqrCfg.accountNo) {
-      const q = document.createElement('button');
-      q.type = 'button';
-      q.className = 'btn btn-outline btn-sm';
-      q.textContent = `Chuyển khoản VietQR (${money(vietqrAmount)})`;
-      q.onclick = () => startVietqr(plan, currentVietqrCfg);
-      ctas.append(q);
-    }
-    if (!currentCheckoutEnabled && !(currentVietqrCfg.enabled && currentVietqrCfg.bankBin && currentVietqrCfg.accountNo)) {
-      const msg = document.createElement('span');
-      msg.className = 'muted-small';
-      msg.textContent = 'Cổng thanh toán tự động đang bảo trì. Vui lòng liên hệ hỗ trợ để kích hoạt.';
-      ctas.append(msg);
-    }
-  } else {
-    const loginCta = document.createElement('a');
-    loginCta.className = 'btn btn-primary btn-sm';
-    loginCta.href = '/';
-    loginCta.textContent = 'Đăng nhập để thanh toán →';
-    ctas.append(loginCta);
+function renderPayment() {
+  const plan = selectedPlan();
+  $('checkout-summary-card').hidden = !plan;
+  if (!plan) return;
+  const { base, afterReferral, finalAmount } = planDiscountBreakdown(plan);
+  $('plan-name').textContent = plan.name + ' · ' + plan.months + ' tháng';
+  $('plan-price').textContent = 'Giá gói ' + money(base);
+  $('promo-form').hidden = !currentVietqrCfg.enabled;
+  const buttons = $('summary-cta-row');
+  buttons.replaceChildren();
+  function method(label, amount, handler) {
+    const button = document.createElement('button');
+    button.innerHTML = '<span>' + label + '</span><strong>' + esc(money(amount)) + ' →</strong>';
+    button.addEventListener('click', handler);
+    buttons.append(button);
   }
+  if (currentCheckoutEnabled) method('Qua payOS', afterReferral, () => create(plan));
+  if (currentVietqrCfg.enabled) method('Tạo mã VietQR', finalAmount, () => startVietqr(plan));
+  if (!buttons.children.length) buttons.innerHTML = '<a href="/lien-he">Liên hệ hỗ trợ để gia hạn</a>';
 }
+
+function storeIcon(tier) {
+  const path = {
+    free: 'M6 27h20M9 27V13h14v14M7 13l3-6h12l3 6H7M14 27v-8h4v8',
+    pro: 'M4 27h24M7 27V15m18 12V15M4 12l4-7h16l4 7Q26 18 22 13Q19 18 16 13Q13 18 10 13Q6 18 4 12ZM12 27v-8h8v8',
+    business: 'M2 27h28M5 27V5h14v22M19 12h8v15M10 10h4m-4 5h4m-4 5h4m9-3h.1M23 22h.1',
+  }[tier];
+  return `<svg aria-hidden="true" viewBox="0 0 32 32" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
+}
+
+const narrowPlans = matchMedia('(max-width:650px)');
+narrowPlans.addEventListener('change', () => {
+  for (const panel of $('billing-plans').querySelectorAll('details')) {
+    panel.open = !narrowPlans.matches || panel.dataset.expanded === 'true';
+  }
+});
+$('billing-plans').addEventListener('toggle', event => {
+  if (narrowPlans.matches && event.target.matches('details')) {
+    event.target.dataset.expanded = String(event.target.open);
+  }
+}, true);
 
 function renderPricingGrid() {
-  const plansEl = $('billing-plans');
-  if (!plansEl) return;
-  plansEl.replaceChildren();
-
-  // 1. Free Tier Card (no <button> inside so #billing-plans button.first() hits the first paid plan checkout!)
-  const freeCard = document.createElement('article');
-  freeCard.className = 'plan-card is-free-tier';
-  freeCard.innerHTML = `
-    <span class="plan-badge is-free-badge">Khởi đầu dễ dàng</span>
-    <strong class="plan-title">Miễn phí</strong>
-    <div class="plan-price">${esc(money(0))} <span class="plan-unit">/ mãi mãi</span></div>
-    <div class="plan-per-month">Kèm 14 ngày dùng thử Pro cho cửa hàng mới</div>
-    <p class="plan-desc">Phù hợp hộ kinh doanh cá thể mới bắt đầu bán hàng gọn nhẹ trên 1 thiết bị.</p>
-    <ul class="plan-feature-list">
-      <li>1 thiết bị &amp; 1 kho hàng mặc định</li>
-      <li>Bán hàng POS tại quầy &amp; ngoại tuyến</li>
-      <li>Sổ quỹ số nguyên VND &amp; VietQR tại quầy</li>
-      <li>Lưu giữ toàn bộ dữ liệu vĩnh viễn</li>
-    </ul>
-    <div class="plan-cta-stack">
-      ${storeId
-        ? '<span class="plan-included-pill">Luôn khả dụng · Không mất dữ liệu</span>'
-        : '<a class="btn btn-outline btn-sm" href="/">Đăng ký dùng thử 14 ngày →</a>'}
-    </div>
-  `;
-  plansEl.append(freeCard);
-
-  // 2. Paid Tier Cards (Pro & Business for the active billing cycle)
-  const visiblePaid = visiblePaidPlans();
-  if (!visiblePaid.length) return;
-  if (!visiblePaid.some(p => p.code === selectedPlanCode)) selectedPlanCode = visiblePaid[0].code;
-
-  for (const plan of visiblePaid) {
-    const isBusiness = plan.tier === 'business';
-    const isFeatured = plan.tier === 'pro';
-    const isSelected = plan.code === selectedPlanCode;
-    const bd = planDiscountBreakdown(plan, Boolean(storeId));
-    const displayFinal = activePromoInfo ? bd.finalAmount : bd.afterReferral;
-    const perMonth = Math.round(displayFinal / Math.max(1, plan.months));
-
-    const card = document.createElement('article');
-    card.className = 'plan-card'
-      + (isFeatured ? ' is-featured' : '')
-      + (isBusiness ? ' is-business-tier' : '')
-      + (isSelected ? ' is-selected' : '');
-    card.dataset.planCode = plan.code;
-    card.dataset.planTier = plan.tier;
-
-    const badgeText = plan.badge || (isBusiness ? 'Toàn diện' : 'Phổ biến nhất');
-    const unitLabel = plan.months === 12 ? '/ năm' : plan.months === 1 ? '/ tháng' : `/ ${plan.months} tháng`;
-    const priceCompareHtml = displayFinal < bd.listPrice
-      ? `<div class="plan-list-strike"><del>${esc(money(bd.listPrice))}</del>${plan.savingsLabel ? ` <span class="plan-save-tag">${esc(plan.savingsLabel)}</span>` : ''}</div>`
-      : '';
-
-    const featuresHtml = (plan.features || []).slice(0, 5).map(f => `<li>${esc(f)}</li>`).join('');
-    card.innerHTML = `
-      <span class="plan-badge ${isBusiness ? 'is-biz-badge' : ''}">${esc(badgeText)}</span>
-      <strong class="plan-title">${esc(plan.name)}</strong>
-      <div class="plan-price">${esc(money(displayFinal))} <span class="plan-unit">${esc(unitLabel)}</span></div>
-      ${priceCompareHtml}
-      <div class="plan-per-month">~${esc(money(perMonth))} / tháng</div>
-      <p class="plan-desc">${esc(plan.description || '')}</p>
-      <ul class="plan-feature-list">${featuresHtml}</ul>
-    `;
-
-    const btnWrap = document.createElement('div');
-    btnWrap.className = 'plan-cta-stack';
-
-    if (storeId) {
-      if (currentCheckoutEnabled) {
-        const payosBtn = document.createElement('button');
-        payosBtn.type = 'button';
-        payosBtn.className = 'btn btn-primary btn-sm';
-        payosBtn.textContent = 'Thanh toán payOS';
-        payosBtn.addEventListener('click', () => { selectedPlanCode = plan.code; renderSummaryPanel(); create(plan); });
-        btnWrap.append(payosBtn);
-      }
-      if (currentVietqrCfg.enabled && currentVietqrCfg.bankBin && currentVietqrCfg.accountNo) {
-        const qrBtn = document.createElement('button');
-        qrBtn.type = 'button';
-        qrBtn.className = 'btn btn-outline btn-sm';
-        qrBtn.textContent = 'Chuyển khoản VietQR';
-        qrBtn.addEventListener('click', () => { selectedPlanCode = plan.code; renderSummaryPanel(); startVietqr(plan, currentVietqrCfg); });
-        btnWrap.append(qrBtn);
-      }
-      const selectBtn = document.createElement('button');
-      selectBtn.type = 'button';
-      selectBtn.className = 'btn btn-subtle btn-sm';
-      selectBtn.textContent = isSelected ? '✓ Đang xem tóm tắt gói này' : 'Chọn gói & nhập mã ưu đãi';
-      selectBtn.addEventListener('click', () => {
-        selectedPlanCode = plan.code;
-        renderPricingGrid();
-        renderSummaryPanel();
-        $('checkout-summary-card')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      });
-      btnWrap.append(selectBtn);
-    } else {
-      const pickBtn = document.createElement('a');
-      pickBtn.className = isFeatured ? 'btn btn-primary btn-sm' : 'btn btn-outline btn-sm';
-      pickBtn.href = '/';
-      pickBtn.textContent = isBusiness ? 'Dùng thử & Nâng cấp Business →' : 'Dùng thử & Nâng cấp Pro →';
-      btnWrap.append(pickBtn);
-    }
-
-    card.append(btnWrap);
-    plansEl.append(card);
+  const plans = lastPlans.filter(p => p.billingCycle === billingCycle);
+  const grid = $('billing-plans');
+  for (const button of $('billing-cycle-toggle').children) {
+    button.setAttribute('aria-pressed', String(button.dataset.cycle === billingCycle));
+    button.hidden = !lastPlans.some(p => p.billingCycle === button.dataset.cycle);
   }
-
-  renderSummaryPanel();
+  $('billing-cycle-toggle').hidden = !lastPlans.length;
+  const free = { name:'Miễn phí', tier:'free', description:'Để bắt đầu với Slink.', features:['Tạo cửa hàng', 'Thêm sản phẩm', 'Bán hàng tại quầy'] };
+  grid.innerHTML = [free, ...plans].map(plan => {
+    const paid = plan.tier !== 'free';
+    const amount = paid ? plan.promoVnd ?? plan.priceVnd : 0;
+    const savings = paid ? plan.priceVnd - amount : 0;
+    const cycle = plan.months === 12 ? 'năm' : plan.months === 1 ? 'tháng' : plan.months + ' tháng';
+    const action = !storeId
+      ? '<a class="btn' + (plan.tier === 'pro' ? ' primary' : '') + '" href="/">' + (paid ? 'Đăng nhập để chọn' : 'Mở Slink') + '</a>'
+      : !paid ? '<a class="btn" href="/">Về cửa hàng</a>'
+      : `<button class="btn-subtle ${plan.tier === 'pro' ? 'primary' : ''}" aria-pressed="${selectedPlanCode === plan.code}">Chọn ${esc(plan.name)}</button>`;
+    return `<article class="plan-card ${plan.tier}" data-plan-code="${esc(plan.code || 'free')}">
+      <div class="title">${storeIcon(plan.tier)}<h2>${esc(plan.name)}</h2></div>
+      <p>${esc(plan.description)}</p>
+      <div class="price">${money(amount)}${paid ? ` <small>/ ${cycle}</small>` : ''}</div>
+      <div class="saving">${savings ? 'Tiết kiệm ' + money(savings) : esc(plan.badge)}</div>
+      ${action}
+      ${plan.features?.length ? `<details class="plan-benefits" ${narrowPlans.matches ? '' : 'open'}>
+        <summary>Quyền lợi gói ${esc(plan.name)}</summary>
+        <ul>${plan.features.map(f => '<li>' + esc(f) + '</li>').join('')}</ul>
+      </details>` : ''}
+    </article>`;
+  }).join('');
+  renderPayment();
 }
 
-function wireCycleToggle() {
-  const host = $('billing-cycle-toggle');
-  if (!host || host.dataset.wired) return;
-  host.dataset.wired = 'true';
-  host.addEventListener('click', (event) => {
-    const btn = event.target.closest('button[data-cycle]');
-    if (!btn) return;
-    billingCycle = btn.dataset.cycle === 'yearly' ? 'yearly' : 'monthly';
-    for (const tab of host.querySelectorAll('button[data-cycle]')) {
-      const active = tab.dataset.cycle === billingCycle;
-      tab.classList.toggle('active', active);
-      tab.setAttribute('aria-selected', String(active));
-    }
-    renderPricingGrid();
-  });
+$('billing-plans').addEventListener('click', event => {
+  const btn = event.target.closest('button');
+  if (!btn || busy) return;
+  const code = btn.closest('article').dataset.planCode;
+  if (code !== selectedPlanCode) {
+    resetPromo();
+    selectedPlanCode = code;
+    $('vietqr-panel').hidden = true;
+    for (const b of $('billing-plans').querySelectorAll('button')) b.setAttribute('aria-pressed', String(btn === b));
+    renderPayment();
+  }
+  $('checkout-summary-card').focus();
+});
+$('billing-cycle-toggle').addEventListener('click', event => {
+  const cycle = event.target.dataset.cycle;
+  if (!cycle || busy || billingCycle === cycle) return;
+  billingCycle = cycle;
+  selectedPlanCode = '';
+  resetPromo();
+  $('vietqr-panel').hidden = true;
+  renderPricingGrid();
+});
+$('promo-code-input').addEventListener('input', () => {
+  activePromoCode = '';
+  activePromoInfo = null;
+  $('promo-status').textContent = '';
+  renderPayment();
+});
+$('promo-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const code = $('promo-code-input').value.trim().toUpperCase();
+  const plan = selectedPlan();
+  if (!plan || !code || busy) return;
+  busy = true;
+  $('promo-apply-btn').disabled = true;
+  $('promo-code-input').readOnly = true;
+  try {
+    const { base } = planDiscountBreakdown(plan);
+    const data = await loadJson(storePath('promo-preview'), { code, amountVnd: base });
+    const final = Number(data.finalAmountVnd);
+    if (data.code !== code || !Number.isSafeInteger(final) || final < 1 || final > base) throw Error('Chưa kiểm tra được mã.');
+    activePromoCode = code;
+    activePromoInfo = data;
+    $('promo-status').textContent = code + ' · Giảm ' + money(base - final) + ' qua VietQR';
+    renderPayment();
+  } catch (err) {
+    $('promo-status').textContent = err.message;
+  } finally {
+    busy = false;
+    $('promo-code-input').readOnly = false;
+    $('promo-apply-btn').disabled = false;
+  }
+});
+
+const storePath = suffix => '/api/stores/' + encodeURIComponent(storeId) + '/' + suffix;
+async function loadJson(path, payload, key) {
+  const options = { cache: 'no-store', credentials: 'same-origin' };
+  if (payload) {
+    options.method = 'POST';
+    options.body = JSON.stringify(payload);
+    options.headers = { 'Content-Type':'application/json', 'X-CSRF-Token':csrfToken() };
+    if (key) options.headers['Idempotency-Key'] = key;
+  }
+  const res = await fetch(path, options);
+  const data = await res.json();
+  if (!res.ok) {
+    const error = Error(data.error?.message || 'Chưa lấy được dữ liệu.');
+    error.status = res.status;
+    error.code = data.error?.code;
+    throw error;
+  }
+  return data;
 }
 
 async function refresh() {
   if (busy) return;
-  const seq = ++refreshSeq;
+  busy = true;
+  $('loading').hidden = false;
+  $('billing-plans').replaceChildren();
+  for (const id of ['retry','billing-cycle-toggle','checkout-summary-card','billing-order','account','owner-tools','vietqr-panel']) $(id).hidden = true;
+  setNotice('');
+  resetPromo();
+  selectedPlanCode = '';
   try {
-    await autoDetectOwnerStore();
-    if (seq !== refreshSeq) return;
-
-    const bootstrap = await fetch('/api/platform/bootstrap', { credentials: 'same-origin', cache: 'no-store' })
-      .then((r) => r.ok ? r.json() : {})
-      .catch(() => ({}));
-    if (seq !== refreshSeq) return;
-
-    currentVietqrCfg = bootstrap.vietqrPublic || { enabled: false };
-    const pubPlans = (bootstrap.pricing?.plans?.length ? bootstrap.pricing.plans : DEFAULT_PUBLIC_PLANS).map(normalizePlan);
-
-    if (!storeId) {
-      currentCheckoutEnabled = false;
-      currentReward = null;
-      lastPlans = pubPlans;
-      setNotice('');
-      const promoBox = $('promo-apply-btn')?.closest('.promo-bar');
-      if (promoBox) promoBox.hidden = true;
-      renderPricingGrid();
-      return;
+    const [boot, me] = await Promise.all([
+      loadJson('/api/platform/bootstrap'),
+      csrfToken() ? loadJson('/api/auth/me').catch(e => { if (e.status !== 401) throw e; }) : null,
+    ]);
+    const stores = me?.stores?.filter(s => s.role === 'owner') || [];
+    if (storeId && !stores.some(s => s.id === storeId)) throw Error('store');
+    if (!storeId && stores.length) {
+      storeId = stores[0].id;
+      history.replaceState({}, '', '?store=' + encodeURIComponent(storeId));
     }
-
-    const current = await request();
-    if (seq !== refreshSeq) return;
-    currentReward = current.reward || null;
-    currentCheckoutEnabled = Boolean(current.checkoutEnabled);
-    showOrder(current.order);
-
-    const anyPaymentEnabled = Boolean(currentCheckoutEnabled || (currentVietqrCfg.enabled && currentVietqrCfg.bankBin && currentVietqrCfg.accountNo));
-    const promoBox = $('promo-apply-btn')?.closest('.promo-bar');
-    if (promoBox) promoBox.hidden = !anyPaymentEnabled;
-
-    setNotice(anyPaymentEnabled
-      ? (currentReward ? `Đang áp dụng ưu đãi giới thiệu -${currentReward.percent}% (còn ${currentReward.monthsLeft} tháng).` : '')
-      : 'Cổng thanh toán trực tuyến đang tạm đóng. Liên hệ hỗ trợ Slink để được kích hoạt thủ công.');
-
-    const rawList = current.plans?.length ? current.plans : pubPlans;
-    lastPlans = rawList.map(normalizePlan);
-    renderPricingGrid();
-
-    if (currentVietqrCfg.enabled) await refreshVietqrHistory();
-    await refreshSubscriptionStatus();
-  } catch (error) {
-    if (seq === refreshSeq) setNotice(error.message);
-  }
-}
-
-async function refreshSubscriptionStatus() {
-  const box = $('billing-history');
-  const sum = $('billing-plan-summary');
-  const list = $('billing-tx-list');
-  if (!box || !sum || !list || !storeId) return;
-  try {
-    const res = await fetch('/api/stores/' + encodeURIComponent(storeId) + '/subscription-status', { credentials: 'same-origin', cache: 'no-store' });
-    if (!res.ok) return;
-    const st = await res.json();
-    box.hidden = false;
-    const planLabels = {
-      business: `Đang dùng gói Business (còn ${st.daysLeft} ngày — đầy đủ đa chi nhánh & e-Invoice)`,
-      pro: `Đang dùng gói Pro (còn ${st.daysLeft} ngày)`,
-      trial: `Đang dùng thử Pro miễn phí (còn ${st.daysLeft} ngày)`,
-      grace: `Gói vừa hết hạn — đang trong 3 ngày ân hạn (còn ${st.daysLeft} ngày trước khi chuyển về gói Miễn phí, dữ liệu giữ nguyên)`,
-      free: 'Đang dùng gói Miễn phí (dữ liệu được giữ nguyên; nâng cấp Pro hoặc Business bất cứ lúc nào)',
-    };
-    sum.textContent = planLabels[st.plan] || '';
-    const txs = st.transactions || [];
-    list.innerHTML = txs.length
-      ? txs.map((t) => `<div class="drawer-kv"><span><code>${esc(t.reference)}</code> · ${esc(t.channel.toUpperCase())} · ${esc(t.tier === 'business' ? 'Business' : 'Pro')} · ${esc(t.months)} tháng · ${esc(new Date(t.created_at).toLocaleDateString('vi-VN'))}</span><strong>${esc(money(Number(t.amount_vnd)))} (${esc(t.status)})</strong></div>`).join('')
-      : '<p class="muted-small" style="margin:0">Chưa có giao dịch thanh toán nào.</p>';
-  } catch {}
-}
-
-$('promo-apply-btn')?.addEventListener('click', async () => {
-  const code = ($('promo-code-input')?.value || '').trim().toUpperCase();
-  if (!code) { activePromoCode = ''; activePromoInfo = null; $('promo-status').textContent = ''; renderPricingGrid(); return; }
-  try {
-    const paid = visiblePaidPlans();
-    const targetPlan = paid.find(p => p.code === selectedPlanCode) || paid[0];
-    const sampleAmount = targetPlan ? planDiscountBreakdown(targetPlan, false).base : 99000;
-    const res = await fetch('/api/stores/' + encodeURIComponent(storeId || '') + '/promo-preview', {
-      method: 'POST', credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken() },
-      body: JSON.stringify({ code, amountVnd: sampleAmount }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error?.message || 'Mã không hợp lệ');
-    activePromoCode = data.code;
-    activePromoInfo = {
-      discountType: data.discountType,
-      discountValue: Number(data.discountValue ?? data.discountVnd ?? 0),
-    };
-    $('promo-status').textContent = `Đã áp dụng mã ${data.code} — giảm ${money(data.discountVnd || 0)} khi chuyển khoản VietQR.`;
+    currentVietqrCfg = boot.vietqrPublic || { enabled:false };
+    let plans = boot.pricing?.plans;
+    if (storeId) {
+      const [current, status] = await Promise.all([request(), loadJson(storePath('subscription-status'))]);
+      plans = current.plans;
+      currentReward = current.reward;
+      currentCheckoutEnabled = current.checkoutEnabled;
+      if (currentReward?.monthsLeft && currentCheckoutEnabled) setNotice('Ưu đãi giới thiệu qua payOS · Giảm ' + currentReward.percent + '% trong ' + currentReward.monthsLeft + ' tháng.');
+      showOrder(current.order);
+      renderAccount(stores, status);
+      if (current.order && ['returned','cancelled'].includes(params.get('billing'))) $('billing-order').scrollIntoView();
+    }
+    if (!Array.isArray(plans) || plans.some(p => !p.code || !['pro','business'].includes(p.tier)
+      || !Number.isSafeInteger(p.months) || p.months < 1 || !['monthly','yearly'].includes(p.billingCycle)
+      || !Number.isSafeInteger(p.priceVnd) || p.priceVnd <= 0
+      || (p.promoVnd != null && (!Number.isSafeInteger(p.promoVnd) || p.promoVnd < 1 || p.promoVnd > p.priceVnd)))) throw Error('pricing');
+    lastPlans = plans;
+    if (!plans.some(p => p.billingCycle === billingCycle)) billingCycle = plans[0]?.billingCycle || 'monthly';
     renderPricingGrid();
   } catch (err) {
-    activePromoCode = '';
-    activePromoInfo = null;
-    $('promo-status').textContent = err.message;
+    setNotice(err.message === 'store' ? 'Hãy đăng nhập bằng tài khoản chủ cửa hàng.' : 'Chưa tải được bảng giá. Kiểm tra kết nối rồi thử lại.');
+    $('retry').hidden = false;
+  } finally {
+    busy = false;
+    $('loading').hidden = true;
   }
-});
+}
+
+function renderAccount(stores, status) {
+  const sel = $('billing-store-select');
+  sel.replaceChildren(...stores.map(s => new Option(s.name, s.id, false, s.id === storeId)));
+  sel.onchange = () => location.assign('?store=' + encodeURIComponent(sel.value));
+  const labels = { trial:'Đang dùng thử', grace:'Đang gia hạn tạm', business:'Business', pro:'Pro', free:'Miễn phí' };
+  $('billing-plan-summary').textContent = (labels[status.plan] || 'Chưa rõ gói') +
+    (status.daysLeft != null && status.plan !== 'free' ? ' · Còn ' + status.daysLeft + ' ngày' : '');
+  renderTransactions(status);
+  $('owner-tools').hidden = $('account').hidden = false;
+}
+
+function renderTransactions(status) {
+  const pendingRefs = new Set();
+  for (const tx of status.transactions || []) {
+    if (tx.channel === 'vietqr' && tx.status === 'pending') pendingRefs.add(tx.reference);
+  }
+  const key = getPendingKey() + '.vietqr';
+  const intent = JSON.parse(sessionStorage.getItem(key) || 'null');
+  if (intent?.reference && !pendingRefs.has(intent.reference)) sessionStorage.removeItem(key);
+  $('transactions').innerHTML = status.transactions?.map(t => `<div class="drawer-kv">
+    <span>${esc(new Date(t.created_at).toLocaleDateString('vi-VN'))} · ${esc(t.reference)} · ${esc(t.channel)} · ${esc(t.tier)} · ${esc(t.months)} tháng</span>
+    <strong>${esc(money(t.amount_vnd))} · ${esc(statusText(t.status))}</strong></div>`).join('') || 'Chưa có giao dịch.';
+}
+function statusText(key) {
+  return ({ pending:'Đang chờ', approved:'Đã duyệt', rejected:'Từ chối', paid:'Đã trả',
+    refunded:'Đã hoàn tiền', partially_refunded:'Hoàn một phần', cancelled:'Đã hủy', expired:'Hết hạn' })[key] || key;
+}
+$('view-history').onclick = () => { $('history').open = true; };
+$('retry').onclick = refresh;
 
 async function copyText(value, button) {
   try {
@@ -549,21 +380,26 @@ async function copyText(value, button) {
   } catch {}
 }
 
-async function startVietqr(plan, bank) {
+async function startVietqr(plan) {
+  if (busy) return;
   const panel = $('vietqr-panel');
   const content = $('vietqr-content');
-  if (!panel || !content) return;
+  busy = true;
   panel.hidden = false;
-  content.textContent = 'Đang tạo mã chuyển khoản VietQR...';
+  content.textContent = 'Đang tạo mã chuyển khoản VietQR…';
+  panel.focus();
+  const key = getPendingKey() + '.vietqr';
   try {
-    const res = await fetch('/api/stores/' + encodeURIComponent(storeId || '') + '/vietqr-orders', {
-      method: 'POST', credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken() },
-      body: JSON.stringify({ months: plan.months, tier: plan.tier || 'pro', planCode: plan.code || null, promoCode: activePromoCode || null }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error?.message || 'Chưa tạo được yêu cầu VietQR.');
-    const o = data.order;
+    const payload = { months:plan.months, tier:plan.tier, planCode:plan.code,
+      promoCode:activePromoCode || null, expectedAmount:planDiscountBreakdown(plan).finalAmount };
+    const pending = JSON.parse(sessionStorage.getItem(key) || 'null');
+    const intent = pending && JSON.stringify(pending.payload) === JSON.stringify(payload)
+      ? pending : { requestId:crypto.randomUUID(), payload };
+    sessionStorage.setItem(key, JSON.stringify(intent));
+    const data = await loadJson(storePath('vietqr-orders'), intent.payload, intent.requestId);
+    const { order:o, bank } = data;
+    if (o?.status !== 'pending' || Number(o.amount_vnd) !== payload.expectedAmount) throw Error('Hãy kiểm tra lại giao dịch.');
+    sessionStorage.setItem(key, JSON.stringify({ ...intent, reference:o.transfer_ref }));
     const qrUrl = `https://img.vietqr.io/image/${encodeURIComponent(bank.bankBin)}-${encodeURIComponent(bank.accountNo)}-compact2.png?amount=${encodeURIComponent(o.amount_vnd)}&addInfo=${encodeURIComponent(o.transfer_ref)}&accountName=${encodeURIComponent(bank.accountName || '')}`;
     content.innerHTML = `
       <div class="vietqr-grid">
@@ -580,26 +416,22 @@ async function startVietqr(plan, bank) {
     for (const btn of content.querySelectorAll('button[data-copy]')) {
       btn.addEventListener('click', () => copyText(btn.dataset.copy, btn));
     }
-    await refreshVietqrHistory();
+    await refreshTransactions();
   } catch (err) {
-    content.textContent = err.message;
+    if (err.status >= 400 && err.status < 500) sessionStorage.removeItem(key);
+    content.textContent = err.status ? err.message : 'Chưa xác nhận được yêu cầu. Hãy thử lại cùng gói.';
+  } finally {
+    busy = false;
   }
 }
 
-async function refreshVietqrHistory() {
-  const panel = $('vietqr-panel');
-  const hist = $('vietqr-history');
-  if (!panel || !hist) return;
+async function refreshTransactions() {
   try {
-    const res = await fetch('/api/stores/' + encodeURIComponent(storeId || '') + '/vietqr-orders', { credentials: 'same-origin', cache: 'no-store' });
-    if (!res.ok) return;
-    const data = await res.json();
-    const items = data.items || [];
-    if (items.length) panel.hidden = false;
-    hist.innerHTML = items.length ? '<h3>Yêu cầu VietQR gần đây</h3>' + items.map((i) => `<div class="drawer-kv"><span><code>${esc(i.transfer_ref)}</code> · ${esc(i.plan_tier === 'business' ? 'Business' : 'Pro')} · ${esc(i.plan_months)} tháng · ${esc(money(Number(i.amount_vnd)))}</span><strong>${esc(i.status)}</strong></div>`).join('') : '';
-  } catch {}
+    renderTransactions(await loadJson(storePath('subscription-status')));
+  } catch {
+    $('transactions').textContent = 'Chưa tải được lịch sử. Bấm Kiểm tra giao dịch để thử lại.';
+  }
 }
 
-$('billing-refresh')?.addEventListener('click', refresh);
-wireCycleToggle();
+$('billing-refresh').addEventListener('click', refresh);
 refresh();

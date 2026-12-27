@@ -1,42 +1,38 @@
-# Slink — Quản lý bán hàng
+# Slink
 
-Slink là ứng dụng bán lẻ ưu tiên điện thoại, giao diện tiếng Việt và tiền tệ VND. Mục tiêu là giúp cửa hàng quản lý sản phẩm, bán hàng, tồn kho, khách hàng, công nợ và dòng tiền trong một nơi.
+Quản lý cửa hàng bằng điện thoại hoặc máy tính. Chủ cửa hàng theo dõi **thu chi, công nợ và tồn kho**. Nhân viên bán hàng, nhận hàng và chốt ca theo quyền được cấp.
 
-> **Trạng thái: đang phát triển, chưa sẵn sàng cho giao dịch thật.** PWA hiện gọi API và các luồng bán hàng, trả hàng, nhập hàng, công nợ, tồn kho, báo cáo và hồ sơ cửa hàng đã có trong mã nguồn. Chúng chưa được nghiệm thu với PostgreSQL triển khai, iPhone hoặc Android 10+. Không dùng dữ liệu khách hàng thật cho đến khi các cổng phát hành trong [`docs/DELIVERY_ROADMAP.md`](docs/DELIVERY_ROADMAP.md) được đóng.
+[Tiến độ và việc cần làm](docs/DELIVERY_ROADMAP.md) · [Tài liệu](docs/README.md) · [Đóng góp](CONTRIBUTING.md) · [Báo lỗi bảo mật](SECURITY.md)
 
-## Chức năng đã có trong mã nguồn
+## Chạy thử trên máy
 
-- Tài khoản, xác nhận email, đăng nhập, đăng xuất, khôi phục mật khẩu và phiên đăng nhập trên máy chủ.
-- Tìm mặt hàng theo tên, SKU hoặc mã vạch; bán hàng với tối đa năm phương thức thanh toán, tính tiền thối và cập nhật tồn kho/công nợ trong một giao dịch.
-- Danh sách đơn hàng, xem chi tiết, hủy đơn chưa thu tiền có lý do, trả hàng một phần, quản lý khách, thu nợ và hồ sơ cửa hàng.
-- Kiểm kê, nhập hàng, giá vốn, công nợ nhà cung cấp, thanh toán nhà cung cấp, sổ thu chi, báo cáo và xuất CSV có phân quyền từ máy chủ.
-- Mã voucher giảm cố định hoặc theo phần trăm đã có trong source; migration 0018 cần được áp dụng sau backup trước khi dùng trên CSDL local.
-- Giao diện responsive và vỏ PWA có thể thêm vào màn hình chính khi được phục vụ qua HTTPS.
+Dùng Node.js 24.22.0 và pnpm 11.25.0 theo cấu hình dự án. Trong thư mục dự án, chạy
 
-Các luồng này cần kiểm tra nghiệp vụ, dữ liệu và quyền truy cập trước khi dùng thật. Thanh toán QR, chuyển khoản và thẻ hiện do nhân viên xác nhận; chưa có kết nối ngân hàng. Hóa đơn điện tử, nhân viên, nhập dữ liệu an toàn, sao lưu/khôi phục, hoạt động khi mất mạng và hỗ trợ vận hành vẫn đang thiếu.
+```sh
+pnpm install --frozen-lockfile
+pnpm dev
+```
 
-## Chạy Slink trên máy phát triển
+Mở [Slink trên máy](http://127.0.0.1:3000) và tạo cửa hàng thử. Lệnh trên chạy cả web lẫn API, lưu dữ liệu vào `.local-data/pglite`. Tệp `.env` có thể thay đổi thư mục dữ liệu, cổng và địa chỉ truy cập. Xem [thiết lập máy chủ](docs/BACKEND_SETUP.md) khi dùng PostgreSQL riêng, xác nhận email hoặc truy cập qua điện thoại.
 
-Thành viên mới bắt đầu ở [Hướng dẫn đóng góp](CONTRIBUTING.md) và [Quy trình vận hành đội](docs/TEAM_OPERATIONS.md). Sự cố bảo mật báo riêng theo [SECURITY.md](SECURITY.md).
+## Tìm đúng phần cần sửa
 
-Cần Node.js 24.11 trở lên và pnpm 11.25.0. Tệp `.nvmrc` ghim Node 24.22.0 làm phiên bản chuẩn cho CI và ảnh triển khai. Chạy `pnpm install`, sau đó `pnpm dev` và mở `http://127.0.0.1:3000`. Lệnh này khởi động giao diện, API và PostgreSQL nhúng PGlite; không cần cài dịch vụ PostgreSQL riêng. Dữ liệu được lưu tại `.local-data/pglite`, tồn tại sau khi đóng và mở lại ứng dụng. Không có dữ liệu bán hàng mẫu được nạp vào tài khoản.
+| Công việc | Vị trí |
+| --- | --- |
+| Giao diện, bán hàng, kho, sổ quỹ | [client](client/), [app.js](app.js), [styles.css](styles.css), [workspace.css](workspace.css) |
+| Đồng bộ, lưu tạm, quy đổi đơn vị | [client/data](client/data/) |
+| Tiện ích dùng chung, thiết bị và biểu mẫu | [shared](client/shared/), [devices](client/devices/), [ui](client/ui/) |
+| Danh sách tệp web và Android | [server/public-assets.js](server/public-assets.js), [đóng gói](server/asset-bundles.js) |
+| Nghiệp vụ, dữ liệu, nhà cung cấp | [server](server/), [migrations](server/migrations/), [providers](server/providers/) |
+| Quản trị và Android | [admin](admin/), [android](android/) |
+| Kiểm thử và vận hành | [server/test](server/test/), [e2e](e2e/), [scripts](scripts/), [deploy](deploy/) |
 
-Tạo tài khoản trên trang đăng ký. Trong chế độ phát triển, API trả liên kết xác nhận email để mở trực tiếp; email thật chưa được gửi. Có thể đặt `PORT`, `HOST`, `PUBLIC_ORIGIN` hoặc `SLINK_LOCAL_DATA_DIR` trong `.env` để đổi cổng, địa chỉ nghe, địa chỉ truy cập hoặc nơi lưu database. Nếu truy cập từ điện thoại cùng mạng, đặt `HOST=0.0.0.0` và `PUBLIC_ORIGIN` thành địa chỉ LAN của máy chạy Slink; cần HTTPS để kiểm tra cài PWA đúng như môi trường thực tế.
+## Kiểm tra trước khi bàn giao
 
-PGlite là runtime phát triển trên một máy, không phải database production hay hệ thống nhiều máy. Nó không thay thế kiểm tra PostgreSQL native, role-grant và vận hành cloud. Khi đã có PostgreSQL cùng hai vai trò riêng, chạy `pnpm db:migrate` rồi `pnpm start`; đây là đường chạy PostgreSQL của server. `pnpm dev:watch` bật chế độ theo dõi mã nguồn và dùng cùng database PGlite cục bộ.
+- `pnpm test` chạy bộ kiểm thử tự động của dự án.
+- `node e2e/merchant-acceptance.js` đối chiếu kho, thanh toán, công nợ, GHN và SIK trên cửa hàng tạm. Các nhà cung cấp được mô phỏng.
+- `pnpm prod:preflight` kiểm tra tài nguyên, cấu trúc dữ liệu và các trang chính trước khi đóng gói.
 
-`node tools/serve.js` chỉ mở bản xem giao diện tại `http://127.0.0.1:4173`; bản xem này **không** có API hay lưu giao dịch. Không dùng nó làm máy chủ cho cửa hàng.
+Slink đang phát triển. Bản trên máy có thể đi trước bản đang chạy. Xem [kết quả nghiệm thu](docs/acceptance/MERCHANT_ACCEPTANCE_20261219.md) và [điều kiện triển khai](docs/DEPLOYMENT.md) trước khi sử dụng dữ liệu thật. Không đưa khóa, dữ liệu cửa hàng hay bản sao lưu vào Git.
 
-Chi tiết thiết lập vai trò và dịch vụ email xem tại [`docs/BACKEND_SETUP.md`](docs/BACKEND_SETUP.md). Quy trình tạo ảnh container và cổng triển khai ghi tại [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md); trạng thái tích hợp thương mại xem tại [`docs/COMMERCIAL_READINESS.md`](docs/COMMERCIAL_READINESS.md). Không đưa bí mật vào mã nguồn hoặc commit tệp `.env`.
-
-## Hồ sơ giới thiệu sản phẩm
-
-Pitch deck tiếng Việt 9 trang: [`pitch/Slink_Pitch_Vietnamese_2026-10-20-v2.pptx`](pitch/Slink_Pitch_Vietnamese_2026-10-20-v2.pptx). Deck ghi rõ giả thuyết kinh doanh, bằng chứng hiện có và các cổng còn mở; đây không phải tuyên bố sản phẩm đã sẵn sàng phát hành.
-
-## iPhone và Android
-
-Slink hiện là PWA, không phải ứng dụng đã phát hành trên App Store hoặc Google Play. Khi có máy chủ HTTPS, người dùng có thể thêm web app vào màn hình chính qua Safari trên iPhone hoặc Chrome trên Android. Hướng dẫn cài web app phụ thuộc vào trình duyệt và phiên bản hệ điều hành ([Apple Support](https://support.apple.com/guide/iphone/open-as-web-app-iphea86e5236/27/ios/27), [Chrome for Developers](https://developer.chrome.com/blog/how_chrome_helps_users_install_the_apps_they_value)). Chưa có kiểm tra trên iOS hoặc Android 10+ thật, và các giao dịch cần máy chủ không làm việc ngoại tuyến.
-
-## Phạm vi và kế hoạch
-
-Đặc tả sản phẩm và nghiên cứu tham khảo nằm trong [`docs/PRODUCT.md`](docs/PRODUCT.md). Trạng thái hiện tại, bằng chứng kiểm tra và các phụ thuộc chưa có được ghi trong [`docs/DELIVERY_ROADMAP.md`](docs/DELIVERY_ROADMAP.md). Hoàn tất mã nguồn không thay thế được triển khai cơ sở dữ liệu, email, thiết bị thử nghiệm, bảo mật, sao lưu/khôi phục, tích hợp thanh toán/hóa đơn và nghiệm thu với cửa hàng thật.
+[Giới thiệu sản phẩm](pitch/Slink_Pitch_Vietnamese_2026-10-20-v2.pptx) · [Quy trình làm việc nhóm](docs/operations/TEAM_OPERATIONS.md)

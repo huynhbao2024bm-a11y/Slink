@@ -7,7 +7,8 @@
   const cp = window.SlinkControlPlane;
 
   const TAB_TITLES = {
-    overview: 'Tổng quan & Điều hành Hệ thống',
+    overview: 'Tổng quan',
+    pricing: 'Gói dịch vụ',
     traction: 'Tăng trưởng & Doanh thu SaaS',
     stores: 'Quản lý Cửa hàng & Gói',
     users: 'Tài khoản & Phân quyền',
@@ -136,7 +137,18 @@
   function setActiveNav(tab) {
     document.querySelectorAll('#sidebar-nav .nav-item').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.tab === tab);
+      if (btn.dataset.tab === tab) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
     });
+    el.searchForm.hidden = ['overview','settings','pricing','traction','security','vietqr-orders','saas-finance'].includes(tab);
+    el.clearCacheBtn.hidden = tab !== 'settings' || state.session?.role !== 'super';
+    if (el.workspaceSection.dataset.tab !== tab) {
+      el.workspaceSection.dataset.tab = tab;
+      el.summaryArea.replaceChildren();
+      el.toolbarArea.replaceChildren();
+      el.list.textContent = 'Đang tải…';
+      el.pager.classList.add('hidden');
+    }
     el.viewTitle.textContent = TAB_TITLES[tab] || 'Bảng điều hành Nội bộ';
   }
 
@@ -221,7 +233,7 @@
         <div class="drawer-kv"><span>Chủ sở hữu</span><strong>${escapeHtml(store.owner_email || '—')}</strong></div>
         <div class="drawer-kv"><span>Trạng thái gói</span><strong>${escapeHtml(store.access_status)} (${escapeHtml(store.status)})</strong></div>
         <div class="drawer-kv"><span>Demo Sandbox</span><strong>${store.is_demo_sandbox ? 'Có (cho phép Reset Demo)' : 'Không'}</strong></div>
-        <div class="drawer-kv"><span>Hạn Pro</span><strong>${escapeHtml(formatDateTime(store.pro_until))}</strong></div>
+        <div class="drawer-kv"><span>Hạn gói</span><strong>${escapeHtml(formatDateTime(store.pro_until))}</strong></div>
         <div class="drawer-kv"><span>Hạn dùng thử</span><strong>${escapeHtml(formatDateTime(store.trial_until))}</strong></div>
         <div class="drawer-kv"><span>Số đơn đã bán</span><strong>${formatNumber(store.order_count)}</strong></div>
         <div class="drawer-kv"><span>Đơn gần nhất</span><strong>${escapeHtml(formatDateTime(store.last_sale_at))}</strong></div>
@@ -281,11 +293,6 @@
 
     if (state.tab === 'overview') {
       summaryHtml = views.renderExecutiveSummary(state.overview, state.traction, state, role);
-      toolbarHtml = views.renderStoreFilterToolbar(state);
-      listHtml = state.items.length
-        ? state.items.map((s) => views.renderStoreRow(s, role)).join('')
-        : '<div class="row">Chưa có cửa hàng nào phù hợp bộ lọc.</div>';
-      showPager = true;
     } else if (state.tab === 'traction') {
       const v = views.renderTractionView(state.traction);
       summaryHtml = v.summaryHtml;
@@ -334,8 +341,8 @@
       toolbarHtml = v.toolbarHtml;
       listHtml = v.listHtml || '<div class="row">Chưa có yêu cầu quyền riêng tư nào.</div>';
       showPager = true;
-    } else if (state.tab === 'settings') {
-      const v = views.renderSettingsView(state.settings, role);
+    } else if (['settings','pricing'].includes(state.tab)) {
+      const v = views.renderSettingsView(state.settings, role, state.tab);
       toolbarHtml = v.toolbarHtml;
       listHtml = v.listHtml;
     } else if (state.tab === 'security') {
@@ -363,6 +370,13 @@
     el.pageIndicator.textContent = `Trang ${Math.floor(state.offset / 50) + 1}`;
   }
 
+  function showLoadFailure(error) {
+    if (el.list.textContent === 'Đang tải…') {
+      el.list.textContent = 'Chưa tải được dữ liệu. Bấm Làm mới để thử lại.';
+    }
+    showToast(error?.message || 'Chưa tải được dữ liệu.', true);
+  }
+
   let tabLoadGeneration = 0;
   async function loadCurrentTab() {
     const requestId = ++tabLoadGeneration;
@@ -378,19 +392,14 @@
     }
 
     if (draft.tab === 'overview') {
-      const [overview, traction, storesRes] = await Promise.all([
-        api('/api/platform/overview'),
-        api('/api/platform/traction'),
-        api('/api/platform/stores?' + q.toString()),
+      [draft.overview, draft.traction] = await Promise.all([
+        api('/api/platform/overview'), api('/api/platform/traction'),
       ]);
-      draft.overview = overview;
-      draft.traction = traction;
-      draft.items = storesRes.items || [];
-      draft.hasMore = Boolean(storesRes.hasMore);
-      if (!draft.storeFilter && !draft.search) draft.storesCache = draft.items;
+      draft.items = [];
+      draft.hasMore = false;
     } else if (draft.tab === 'traction') {
       draft.traction = await api('/api/platform/traction');
-    } else if (draft.tab === 'settings') {
+    } else if (['settings','pricing'].includes(draft.tab)) {
       draft.settings = await api('/api/platform/settings');
     } else if (draft.tab === 'security') {
       draft.securitySummary = await api('/api/platform/security-summary');
@@ -438,26 +447,64 @@
       await loadCurrentTab();
     } catch (err) {
       if (err?.status === 401) return;
-      showToast(err?.message || 'Không thể tải phiên quản trị.', true);
+      showLoadFailure(err);
     }
   }
 
-  // Sidebar & Topbar Listeners
+  // Move the existing controls so keyboard shortcuts and form state survive a resize.
+  const compact = matchMedia('(max-width:960px)');
+  const quickSearch = document.getElementById('cmdk-trigger');
+  const compactActions = document.querySelector('.compact-actions');
+  function placeControls() {
+    el.sidebar.classList.remove('collapsed', 'mobile-open');
+    el.sidebarToggle.setAttribute('aria-expanded', String(!compact.matches));
+    if (compact.matches) {
+      document.querySelector('.compact-title').append(el.viewTitle);
+      el.sidebarToggle.before(quickSearch);
+      compactActions.append(el.sessionPill, el.refreshBtn, el.logoutBtn);
+    } else {
+      document.querySelector('.topbar-title-wrap').append(el.viewTitle, el.sessionPill);
+      el.searchForm.before(quickSearch);
+      el.clearCacheBtn.before(el.refreshBtn);
+      el.clearCacheBtn.after(el.logoutBtn);
+    }
+  }
+  placeControls();
+  compact.addEventListener('change', placeControls);
+  function closeNavigation() {
+    if (!el.sidebar.classList.contains('mobile-open')) return;
+    el.sidebar.classList.remove('mobile-open');
+    el.sidebarToggle.setAttribute('aria-expanded','false');
+    el.sidebarToggle.focus({ preventScroll:true });
+  }
+  el.sidebar.addEventListener('keydown', event => {
+    if (event.key === 'Escape') closeNavigation();
+  });
+  el.refreshBtn.addEventListener('click', closeNavigation);
   el.sidebarToggle.addEventListener('click', () => {
-    el.sidebar.classList.toggle('collapsed');
+    if (compact.matches) {
+      const expanded = el.sidebar.classList.toggle('mobile-open');
+      el.sidebarToggle.setAttribute('aria-expanded', String(expanded));
+    } else {
+      const collapsed = el.sidebar.classList.toggle('collapsed');
+      el.sidebarToggle.setAttribute('aria-expanded', String(!collapsed));
+    }
   });
 
   document.getElementById('sidebar-nav').addEventListener('click', async (event) => {
     const btn = event.target.closest('[data-tab]');
     if (!btn) return;
     const nextTab = btn.dataset.tab;
+    closeNavigation();
     if (nextTab === state.tab && state.offset === 0) return;
+    state.search = el.searchInput.value = '';
+    state.storeFilter = '';
     state.tab = nextTab;
     state.offset = 0;
     try {
       await loadCurrentTab();
     } catch (err) {
-      showToast(err?.message || 'Lỗi tải dữ liệu tab.', true);
+      showLoadFailure(err);
     }
   });
 
@@ -578,18 +625,27 @@
   });
 
   // Delegated Listeners for Workspace (#summary-area, #toolbar-area, #list)
+  el.summaryArea.addEventListener('change', event => {
+    if (!event.target.matches('[data-chart-select]')) return;
+    state.chartMetric = event.target.value;
+    renderActiveTab();
+    el.summaryArea.querySelector('[data-chart-select]')?.focus({ preventScroll:true });
+  });
   el.summaryArea.addEventListener('click', async (event) => {
     const chartBtn = event.target.closest('[data-chart-metric]');
     if (chartBtn) {
       state.chartMetric = chartBtn.dataset.chartMetric;
       renderActiveTab();
+      el.summaryArea.querySelector('[aria-pressed=true]')?.focus({ preventScroll:true });
       return;
     }
     const jumpBtn = event.target.closest('[data-jump-tab]');
     if (jumpBtn) {
+      state.search = el.searchInput.value = '';
+      state.storeFilter = jumpBtn.dataset.filter || '';
       state.tab = jumpBtn.dataset.jumpTab;
       state.offset = 0;
-      await loadCurrentTab().catch((err) => showToast(err.message, true));
+      await loadCurrentTab().catch(showLoadFailure);
       return;
     }
     const ksBtn = event.target.closest('[data-action="ai-killswitch-reset"]');
@@ -666,6 +722,20 @@
     }
   });
 
+  el.list.addEventListener('input', event => {
+    const row = event.target.closest('[data-pricing-plan-row]');
+    if (!row) return;
+    const field = name => row.querySelector('[data-plan-field="' + name + '"]').value.trim();
+    row.querySelector('[data-summary-name]').textContent = field('name') || 'Gói mới';
+    row.querySelector('[data-summary-term]').textContent = field('months') ? field('months') + ' tháng' : '—';
+    const price = field('promoVnd') || field('priceVnd');
+    row.querySelector('summary strong').textContent = Number(price) > 0 ? formatVnd(price) : '—';
+    const hidden = field('hidden') === 'true';
+    const badge = row.querySelector('summary .badge');
+    badge.className = 'badge ' + (hidden ? 'badge-neutral' : 'badge-success');
+    badge.textContent = hidden ? 'Đang ẩn' : 'Công khai';
+  });
+
   el.list.addEventListener('submit', (event) => {
     const form = event.target.closest('[data-config-key]');
     if (!form) return;
@@ -684,18 +754,39 @@
           trainingSamples: Boolean(form.querySelector('[name="trainingSamples"]')?.checked),
         };
       } else if (key === 'pricing') {
-        const plans = Array.from(form.querySelectorAll('[data-pricing-plan-row]')).map((row) => {
-          const months = Number(row.querySelector('[data-plan-field="months"]')?.value || 1);
-          const priceVnd = Number(row.querySelector('[data-plan-field="priceVnd"]')?.value || 0);
-          const promoRaw = String(row.querySelector('[data-plan-field="promoVnd"]')?.value || '').trim();
-          const description = String(row.querySelector('[data-plan-field="description"]')?.value || '').trim();
-          const item = { months, priceVnd };
-          if (promoRaw !== '') item.promoVnd = Number(promoRaw);
-          if (description) item.description = description;
-          return item;
-        });
+        const rows = [...form.querySelectorAll('[data-pricing-plan-row]')];
+        if (!rows.length) return showToast('Cần giữ lại ít nhất một gói. Bạn có thể chọn Ẩn.', true);
+        const codes = new Set();
+        const terms = new Set();
+        const plans = [];
+        for (const row of rows) {
+          const fields = Object.fromEntries([...row.querySelectorAll('[data-plan-field]')]
+            .map(input => [input.dataset.planField, input.value.trim()]));
+          const term = fields.tier + ':' + Number(fields.months);
+          const features = fields.features.split('\n').map(s => s.trim()).filter(Boolean);
+          const issue = codes.has(fields.code) ? 'Mã gói đã có trong bảng.'
+            : terms.has(term) ? 'Hạng và số tháng trùng với gói khác.'
+            : Number(fields.promoVnd) > Number(fields.priceVnd) ? 'Giá ưu đãi vượt giá cả kỳ.'
+            : features.length > 15 || features.some(s => s.length > 160) ? 'Tối đa 15 quyền lợi, mỗi dòng 160 ký tự.'
+            : !fields.name ? 'Nhập tên gói.' : '';
+          if (issue) {
+            row.open = true;
+            const target = codes.has(fields.code) ? 'code' : terms.has(term) ? 'months'
+              : Number(fields.promoVnd) > Number(fields.priceVnd) ? 'promoVnd' : !fields.name ? 'name' : 'features';
+            const input = row.querySelector('[data-plan-field="' + target + '"]');
+            input.closest('details').open = true;
+            input.focus();
+            input.scrollIntoView({ block:'center' });
+            return showToast(issue, true);
+          }
+          codes.add(fields.code);
+          terms.add(term);
+          plans.push({ ...fields, features, hidden:fields.hidden === 'true', months:Number(fields.months),
+            priceVnd:Number(fields.priceVnd), promoVnd:fields.promoVnd ? Number(fields.promoVnd) : null });
+        }
         value = {
           plans,
+          freeAllMode: Boolean(state.settings.pricing.value.freeAllMode),
           trialDays: Number(fd.get('trialDays')),
           enforceAiQuota: Boolean(form.querySelector('[name="enforceAiQuota"]')?.checked),
           enforceAccountingExport: Boolean(form.querySelector('[name="enforceAccountingExport"]')?.checked),
@@ -782,15 +873,17 @@
     }
 
     openConfirm({
-      title: `Lưu cấu hình "${key}"`,
-      summary: `Cập nhật cấu hình hệ thống (phiên bản hiện tại: rev ${revision}).`,
+      title: key === 'pricing' ? 'Xác nhận bảng giá mới' : `Lưu cấu hình "${key}"`,
+      summary: key === 'pricing'
+        ? value.plans.map(p => p.name + ' · ' + p.months + ' tháng · ' + (p.hidden ? 'Ẩn' : (p.promoVnd ?? p.priceVnd).toLocaleString('vi-VN') + ' đ')).join(' / ')
+        : `Cập nhật cấu hình hệ thống (phiên bản hiện tại: rev ${revision}).`,
       requireWord: true,
       onSubmit: async ({ requestId, reason, confirmation }) => {
         await api('/api/platform/settings', {
           method: 'POST',
           body: { requestId, reason, confirmation, key, revision, value },
         });
-        showToast(`Đã lưu cấu hình "${key}".`);
+        showToast(key === 'pricing' ? 'Đã lưu bảng giá.' : `Đã lưu cấu hình "${key}".`);
         await loadCurrentTab();
       },
     });
@@ -963,7 +1056,7 @@
             <label>Mã giao dịch hoàn <input name="reference" type="text" required placeholder="REFUND-01"></label>
             <label>Số tiền hoàn (VND) <input name="amountVnd" type="text" value="${escapeHtml(max)}" required></label>
           </div>
-          ${mayRevoke ? '<label class="check-inline"><input type="checkbox" name="revokeEntitlement"> Thu hồi thời hạn Pro tương ứng</label>' : ''}
+          ${mayRevoke ? '<label class="check-inline"><input type="checkbox" name="revokeEntitlement"> Thu hồi thời hạn gói tương ứng</label>' : ''}
         `,
         onSubmit: async ({ requestId, reason, confirmation, form }) => {
           const reference = String(form.querySelector('[name="reference"]').value || '').trim();
@@ -1136,7 +1229,9 @@
     const addPlanBtn = event.target.closest('[data-add-pricing-plan]');
     if (addPlanBtn) {
       const list = addPlanBtn.closest('form')?.querySelector('[data-pricing-plans-list]');
-      if (list) list.insertAdjacentHTML('beforeend', `<div class="form-grid-3" data-pricing-plan-row style="align-items:end;padding:8px;border:1px solid var(--border);border-radius:8px"><label>Số tháng <input type="number" data-plan-field="months" min="1" max="60" required value="3"></label><label>Giá gốc (VND) <input type="number" data-plan-field="priceVnd" min="0" required value="270000"></label><label>Giá KM (tùy chọn) <input type="number" data-plan-field="promoVnd" min="0" value=""></label><label style="grid-column:1 / span 2">Mô tả ngắn <input type="text" data-plan-field="description" maxlength="120" value=""></label><button type="button" class="btn btn-danger btn-sm" data-remove-row>Xóa gói</button></div>`);
+      if (list.children.length >= 12) return showToast('Tối đa 12 gói.', true);
+      list.insertAdjacentHTML('beforeend', views.renderPricingRow());
+      list.lastElementChild.querySelector('[data-plan-field="name"]').focus();
       return;
     }
     if (event.target.closest('[data-add-cms-faq]')) {
@@ -1178,10 +1273,22 @@
     try {
       if (act === 'vietqr-approve' || act === 'vietqr-reject') {
         const status = act === 'vietqr-approve' ? 'approved' : 'rejected';
-        const noteInput = document.querySelector(`[data-vietqr-note="${CSS.escape(id)}"]`);
-        const note = noteInput?.value.trim() || (status === 'approved' ? 'Đã đối soát chuyển khoản' : 'Chưa nhận được chuyển khoản');
-        await api(`/api/platform/vietqr-orders/${id}/review`, { method: 'POST', body: { status, note } });
-        showToast(status === 'approved' ? 'Đã duyệt & kích hoạt Pro cho cửa hàng.' : 'Đã từ chối giao dịch VietQR.');
+        const item = state.cpData.items.find(v => v.id === id);
+        if (!item || item.status !== 'pending') return showToast('Hãy tải lại giao dịch.', true);
+        const tier = item.plan_tier === 'business' ? 'Business' : 'Pro';
+        const approving = status === 'approved';
+        openConfirm({
+          title: approving ? 'Kiểm tra tiền đã vào tài khoản' : 'Từ chối chuyển khoản',
+          summary: [item.store_name, tier, item.plan_months + ' tháng', formatVnd(item.amount_vnd), item.transfer_ref].join(' · '),
+          requireWord: false,
+          submitLabel: approving ? 'Đã nhận đủ tiền · Kích hoạt ' + tier : 'Xác nhận từ chối',
+          onSubmit: async ({ reason }) => {
+            await api(`/api/platform/vietqr-orders/${id}/review`, { method:'POST', body:{ status, note:reason } });
+            showToast(approving ? 'Đã kích hoạt gói ' + tier + '.' : 'Đã từ chối giao dịch VietQR.');
+            await loadCurrentTab();
+          },
+        });
+        return;
       } else if (act === 'promo-toggle') {
         await api(`/api/platform/promos/${encodeURIComponent(id)}/toggle`, { method: 'POST', body: {} });
         showToast('Đã cập nhật trạng thái mã khuyến mãi.');

@@ -154,8 +154,12 @@ test('platform admin: authorization, store isolation, locks, session revocation 
         const page = await context.newPage(), errors = [];
         page.on('pageerror', error => errors.push(error.message));
         await page.goto(origin + '/quan-tri-noi-bo');
+        await page.locator('.ops-overview [data-stores]').waitFor();
+        if (viewport.width === 390) await page.locator('#sidebar-toggle').click();
+        await page.locator('[data-tab="stores"]').click();
         await page.locator('#list .row').first().waitFor();
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+        if (viewport.width === 390) await page.locator('#sidebar-toggle').click();
         await page.locator('[data-tab="users"]').click();
         await page.getByRole('button', { name: 'Đăng xuất các thiết bị' }).first().waitFor();
         await page.getByRole('button', { name: 'Đăng xuất các thiết bị' }).first().click();
@@ -163,6 +167,7 @@ test('platform admin: authorization, store isolation, locks, session revocation 
         await page.getByLabel('Gõ XAC NHAN để tiếp tục').fill('XAC NHAN');
         await page.locator('#submit').click();
         await page.locator('#confirm').waitFor({ state: 'hidden' });
+        if (viewport.width === 390) await page.locator('#sidebar-toggle').click();
         await page.locator('[data-tab="events"]').click();
         await page.getByText('Kiểm thử giao diện quản trị').first().waitFor();
         assert.deepEqual(errors, []);

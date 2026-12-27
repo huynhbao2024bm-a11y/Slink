@@ -8,7 +8,7 @@ const { buildServer } = require('../index');
 const { createPGlitePool } = require('../pglite-test-pool');
 const { assertSafeOutboundUrl, requestProvider } = require('../providers/safe-url');
 const { buildStoreEnv, decryptStoreCredentials, encryptStoreCredentials, isCurrentCredentialVersion } = require('../providers/credentials');
-const createOfflineStore = require('../../offline-store');
+const createOfflineStore = require('../../client/data/offline-store');
 
 const migrationsDirectory = path.join(__dirname, '..', 'migrations');
 const origin = 'http://slink.test';

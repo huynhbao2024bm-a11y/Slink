@@ -18,17 +18,16 @@ function safeFeeVnd(value) {
   return Number.isSafeInteger(num) && num >= 0 ? String(num) : '0';
 }
 
-function parseVietnameseAddressParts(rawAddress, explicit = {}, fallbackDefaults = {}) {
+function parseVietnameseAddressParts(rawAddress, explicit = {}) {
   const address = String(rawAddress || '').trim();
-  const parts = address.split(',').map((s) => s.trim()).filter(Boolean);
-  const wardName = String(explicit.wardName || (parts.length >= 3 ? parts[parts.length - 3] : '') || fallbackDefaults.wardName || 'Phường Bến Nghé').trim().slice(0, 80);
-  const districtName = String(explicit.districtName || (parts.length >= 3 ? parts[parts.length - 2] : '') || fallbackDefaults.districtName || 'Quận 1').trim().slice(0, 80);
-  const provinceName = String(explicit.provinceName || (parts.length >= 3 ? parts[parts.length - 1] : '') || fallbackDefaults.provinceName || 'Hồ Chí Minh').trim().slice(0, 80);
+  const parts = address.split(',').map(s => s.trim()).filter(Boolean);
+  if (/^(việt nam|vietnam)$/i.test(parts.at(-1))) parts.pop();
+  const tail = parts.length >= 4 ? parts.slice(-3) : [];
   return {
-    fullAddress: address || fallbackDefaults.fullAddress || '72 Lê Thánh Tôn, Phường Bến Nghé, Quận 1, Hồ Chí Minh',
-    wardName,
-    districtName,
-    provinceName,
+    fullAddress: address,
+    wardName: String(explicit.wardName || tail[0] || '').trim().slice(0, 80),
+    districtName: String(explicit.districtName || tail[1] || '').trim().slice(0, 80),
+    provinceName: String(explicit.provinceName || tail[2] || '').trim().slice(0, 80),
   };
 }
 
@@ -49,6 +48,9 @@ function resolveGhnEndpoints(env = process.env) {
       provincesUrl: `${origin}/shiip/public-api/v3/master-data/province/all?offset=0&limit=200`,
     };
   }
+  if (!['true', 'false'].includes(env.GHN_SANDBOX)) {
+    return { error: { ok: false, statusCode: 409, code: 'ghn_environment_required', message: 'Chọn môi trường GHN trong Cài đặt → Thanh toán trước khi tiếp tục.' } };
+  }
   const origin = env.GHN_SANDBOX === 'true'
     ? 'https://dev-online-gateway.ghn.vn'
     : 'https://online-gateway.ghn.vn';
@@ -66,14 +68,13 @@ async function verifyGhnConnection(env = process.env) {
   if (!token) {
     return { ok: false, statusCode: 503, code: 'integration_not_configured', message: 'Chưa gắn khóa Giao Hàng Nhanh (GHN_TOKEN).' };
   }
+  const configuredShopId = String(env.GHN_SHOP_ID || '').trim();
+  if (configuredShopId && !/^\d{1,12}$/.test(configuredShopId)) {
+    return { ok: false, statusCode: 400, code: 'ghn_shop_invalid', message: 'Shop ID GHN phải là số nguyên do GHN cấp.' };
+  }
   const endpoints = resolveGhnEndpoints(env);
   if (endpoints.error) return endpoints.error;
-
-  const configuredShopId = String(env.GHN_SHOP_ID || '').trim();
   if (configuredShopId) {
-    if (!/^\d{1,12}$/.test(configuredShopId) || !Number.isSafeInteger(Number(configuredShopId))) {
-      return { ok: false, statusCode: 400, code: 'ghn_shop_invalid', message: 'Shop ID GHN phải là số nguyên do GHN cấp.' };
-    }
     let provinceRes;
     try {
       provinceRes = await requestProvider(endpoints.provincesUrl, {
@@ -96,7 +97,6 @@ async function verifyGhnConnection(env = process.env) {
       address: '',
       provinceCount: provinceJson.data.length,
     };
-    shopCache.set(`${endpoints.origin}:${token}`, resolved);
     return { ok: true, ...resolved };
   }
 
@@ -173,9 +173,15 @@ function buildGhnPayload(order, validated, shippingInput = {}, storeProfile = {}
     districtName: shippingInput.fromDistrictName,
     provinceName: shippingInput.fromProvinceName,
   });
-  const rawPhone = String(storeProfile.phone || shopInfo.phone || '').replace(/[^\d+]/g, '');
-  const fromPhone = /^0\d{9,10}$/.test(rawPhone) ? rawPhone : (/^0\d{9,10}$/.test(String(shopInfo.phone || '')) ? String(shopInfo.phone) : '0901234567');
-  const fromName = String(storeProfile.name || shopInfo.shopName || 'Cửa hàng Slink').trim().slice(0, 120) || 'Cửa hàng Slink';
+  const hasLocationCodes = String(shippingInput.wardCode || '').trim() && Number.isSafeInteger(Number(shippingInput.districtId)) && Number(shippingInput.districtId) > 0;
+  if (!hasLocationCodes && !(toParts.wardName && toParts.districtName && toParts.provinceName)) {
+    return { error: { ok: false, statusCode: 400, code: 'ghn_address_incomplete', message: 'Bổ sung phường/xã, quận/huyện và tỉnh/thành của người nhận.' } };
+  }
+  // A partial pickup override must never replace the carrier's registered shop.
+  const fromPhone = String(storeProfile.phone || shopInfo.phone || '').replace(/[^\d+]/g, '');
+  const fromName = String(storeProfile.name || shopInfo.shopName || '').trim().slice(0, 120);
+  const hasPickup = fromName && /^0\d{9,10}$/.test(fromPhone) && fromParts.fullAddress &&
+    fromParts.wardName && fromParts.districtName && fromParts.provinceName;
   const weight = Math.max(100, validated.weightRaw);
   const lines = Array.isArray(order.lines) && order.lines.length
     ? order.lines.map((l) => ({
@@ -192,12 +198,11 @@ function buildGhnPayload(order, validated, shippingInput = {}, storeProfile = {}
     required_note: ['CHOTHUHANG', 'CHOXEMHANGKHONGTHU', 'KHONGCHOXEMHANG'].includes(shippingInput.requiredNote)
       ? shippingInput.requiredNote
       : 'CHOXEMHANGKHONGTHU',
-    from_name: fromName,
-    from_phone: fromPhone,
-    from_address: fromParts.fullAddress,
-    from_ward_name: fromParts.wardName,
-    from_district_name: fromParts.districtName,
-    from_province_name: fromParts.provinceName,
+    ...(hasPickup ? {
+      from_name: fromName, from_phone: fromPhone, from_address: fromParts.fullAddress,
+      from_ward_name: fromParts.wardName, from_district_name: fromParts.districtName,
+      from_province_name: fromParts.provinceName,
+    } : {}),
     to_name: validated.receiverName,
     to_phone: validated.receiverPhone,
     to_address: toParts.fullAddress,
@@ -236,6 +241,7 @@ async function previewShippingOrder(provider, order, shippingInput = {}, env = p
   if (!shopInfo.ok) return shopInfo;
 
   const payload = buildGhnPayload(order, validated, shippingInput, storeProfile, shopInfo);
+  if (payload.error) return payload.error;
   let res;
   try {
     res = await requestProvider(endpoints.previewUrl, {
@@ -291,6 +297,7 @@ async function createShippingOrder(provider, order, shippingInput = {}, env = pr
     if (!shopInfo.ok) return shopInfo;
 
     const payload = buildGhnPayload(order, validated, shippingInput, storeProfile, shopInfo);
+    if (payload.error) return payload.error;
     let res;
     try {
       res = await requestProvider(endpoints.createUrl, {

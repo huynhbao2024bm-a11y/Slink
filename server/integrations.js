@@ -3,7 +3,7 @@
 const { createHash, randomUUID, timingSafeEqual } = require('node:crypto');
 const { ApiError, authenticate, requireCsrf } = require('./auth');
 const { UUID_PATTERN, withStore } = require('./db');
-const { findBankByBin } = require('../banks-vn');
+const { findBankByBin } = require('../client/shared/banks-vn');
 const { getIntegrationCatalog } = require('./providers');
 const {
   buildStoreEnv,
@@ -85,6 +85,27 @@ function resolveOrigin(request, env) {
   return `${proto}://${rawHost}`;
 }
 
+async function checkShippingBalance(client, storeId, orderId, order, input) {
+  if (order.status === 'voided') throw new ApiError(409, 'order_voided', 'Không thể giao đơn đã hủy.');
+  const requested = Number(input?.codAmountVnd ?? 0);
+  if (!Number.isSafeInteger(requested) || requested < 0) throw new ApiError(400, 'invalid_cod', 'Tiền thu hộ phải là số nguyên không âm.');
+  if (!requested) return;
+  const balance = await client.query(
+    `SELECT
+       COALESCE((SELECT SUM(amount_vnd) FROM payments WHERE store_id = $1 AND order_id = $2 AND status = 'succeeded'), 0)::text AS paid,
+       COALESCE((SELECT SUM(refund_total_vnd) FROM returns WHERE store_id = $1 AND order_id = $2 AND status = 'completed'), 0)::text AS returned,
+       COALESCE((SELECT SUM(f.amount_vnd) FROM refunds f JOIN returns r ON r.id = f.return_id AND r.store_id = f.store_id
+                 WHERE r.store_id = $1 AND r.order_id = $2 AND r.status = 'completed' AND f.status = 'succeeded'), 0)::text AS refunded`,
+    [storeId, orderId]
+  );
+  const { paid, returned, refunded } = balance.rows[0];
+  const remaining = BigInt(order.total_vnd) - BigInt(paid) - BigInt(returned) + BigInt(refunded);
+  if (BigInt(requested) > remaining) {
+    const max = remaining > 0n ? remaining : 0n;
+    throw new ApiError(409, 'cod_exceeds_balance', 'Tiền thu hộ tối đa là ' + max.toLocaleString('vi-VN') + ' đ. Kiểm tra lại số tiền khách còn nợ.');
+  }
+}
+
 function registerIntegrationRoutes(app, { pool, env }) {
   app.get('/api/stores/:storeId/integrations/status', async (request) => {
     const auth = await authenticate(pool, request);
@@ -158,6 +179,10 @@ function registerIntegrationRoutes(app, { pool, env }) {
         merged = mergeCredentialUpdates(existingCreds, request.body?.credentials, request.body?.clearCredentials);
       } catch (err) {
         throw new ApiError(400, 'validation_error', err.message || 'Thông tin khóa kết nối không hợp lệ.');
+      }
+      if (merged.next.GHN_SANDBOX === 'false' && existingCreds.GHN_SANDBOX !== 'false' &&
+          request.body?.confirmGhnProduction !== true) {
+        throw new ApiError(409, 'ghn_live_confirmation_required', 'Cần xác nhận trước khi chuyển sang GHN thật. Mở lại Cài đặt để kiểm tra.');
       }
       const encoded = cur.rows[0].integration_secrets_enc;
       const needsRotation = encoded && !isCurrentCredentialVersion(encoded, env);
@@ -447,6 +472,7 @@ function registerIntegrationRoutes(app, { pool, env }) {
       if (!ord.rowCount) throw new ApiError(404, 'order_not_found', 'Không tìm thấy đơn hàng.');
       if (ord.rows[0].status === 'voided') throw new ApiError(409, 'order_voided', 'Không thể tạo vận đơn cho đơn đã hủy.');
       if (ord.rows[0].shipping_tracking_code) throw new ApiError(409, 'shipping_already_created', 'Đơn hàng đã có mã vận đơn.');
+      await checkShippingBalance(client, storeId, orderId, ord.rows[0], request.body);
       const lines = await client.query(
         `SELECT product_name_snapshot, quantity, unit_price_vnd::text FROM order_lines WHERE store_id = $1 AND order_id = $2`,
         [storeId, orderId]
@@ -494,6 +520,7 @@ function registerIntegrationRoutes(app, { pool, env }) {
         [storeId, orderId]
       );
       if (!ord.rowCount) throw new ApiError(404, 'order_not_found', 'Không tìm thấy đơn hàng.');
+      await checkShippingBalance(client, storeId, orderId, ord.rows[0], request.body);
       const lines = await client.query(
         `SELECT product_name_snapshot, quantity, unit_price_vnd::text FROM order_lines WHERE store_id = $1 AND order_id = $2`,
         [storeId, orderId]
@@ -956,7 +983,10 @@ function registerIntegrationRoutes(app, { pool, env }) {
     if (!orderCode || !rawStatus || !/^[a-z0-9_-]{1,40}$/.test(rawStatus)) {
       throw new ApiError(400, 'validation_error', 'Thiếu hoặc sai định dạng mã vận đơn (OrderCode) / trạng thái (Status) từ GHN.');
     }
-    const externalEventId = `ghn:${orderCode}:${rawStatus}:${String(body.Time || body.UpdatedDate || '')}`.slice(0, 190);
+    const eventType = String(body.Type || 'switch_status').toLowerCase().trim();
+    const time = String(body.Time || body.UpdatedDate || '').trim();
+    const eventAt = /^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(time) ? Date.parse(time) : NaN;
+    const externalEventId = `ghn:${orderCode}:${rawStatus}:${time}:${eventType}`.slice(0, 190);
     const digest = createHash('sha256').update(JSON.stringify(body)).digest();
 
     const client = await pool.connect();
@@ -996,6 +1026,11 @@ function registerIntegrationRoutes(app, { pool, env }) {
       if (!ownerUserId) throw new ApiError(409, 'store_owner_missing', 'Không xác định được chủ cửa hàng.');
       await client.query("SELECT set_config('app.user_id', $1, true)", [ownerUserId]);
 
+      const shipment = (await client.query(
+        `SELECT id, order_number, shipping_status, ghn_status_at, ghn_fee_at
+         FROM orders WHERE store_id = $1 AND shipping_provider = 'ghn' AND shipping_tracking_code = $2 FOR UPDATE`,
+        [storeId, orderCode]
+      )).rows[0];
       const dup = await client.query(
         `SELECT id FROM integration_webhook_events WHERE store_id = $1 AND provider = 'ghn' AND external_event_id = $2`,
         [storeId, externalEventId]
@@ -1005,30 +1040,34 @@ function registerIntegrationRoutes(app, { pool, env }) {
         return reply.code(200).send({ ok: true, status: 'duplicate' });
       }
 
-      const rawTotalFee = Number(body.TotalFee ?? body.total_fee ?? 0);
-      const boundedFee = Number.isFinite(rawTotalFee) ? Math.min(100_000_000, Math.max(0, Math.round(rawTotalFee))) : 0;
-      const ordRes = await client.query(
-        `UPDATE orders
-         SET shipping_status = $3,
-             shipping_fee_vnd = CASE WHEN $4::bigint > 0 THEN $4::bigint ELSE shipping_fee_vnd END,
-             updated_at = now()
-         WHERE store_id = $1 AND shipping_provider = 'ghn' AND shipping_tracking_code = $2
-         RETURNING id, order_number`,
-        [storeId, orderCode, rawStatus, boundedFee]
-      );
-
-      const matchedOrderId = ordRes.rowCount ? ordRes.rows[0].id : null;
-      const evtStatus = ordRes.rowCount ? 'processed' : 'ignored';
-      const detail = ordRes.rowCount
-        ? `GHN cập nhật vận đơn ${orderCode} (${ordRes.rows[0].order_number}) sang trạng thái ${rawStatus}`
-        : `Không tìm thấy đơn hàng có mã vận đơn GHN ${orderCode}`;
-
-      if (ordRes.rowCount) {
+      const rawFee = body.TotalFee ?? body.total_fee;
+      const fee = Number(rawFee);
+      const validFee = /^\d+$/.test(String(rawFee)) && Number.isSafeInteger(fee) && fee <= 100_000_000;
+      const newer = previous => Number.isFinite(eventAt) && (!previous || eventAt > new Date(previous).getTime());
+      const statusEvent = ['switch_status', 'create'].includes(eventType);
+      const applyStatus = shipment && statusEvent && newer(shipment.ghn_status_at);
+      // A separate fee update cannot rewind delivery, or vice versa.
+      const applyFee = shipment && validFee && (applyStatus || eventType === 'update_fee') && newer(shipment.ghn_fee_at);
+      const matchedOrderId = shipment?.id || null;
+      const effectiveStatus = applyStatus ? rawStatus : shipment?.shipping_status;
+      const evtStatus = applyStatus || applyFee ? 'processed' : 'ignored';
+      const detail = !shipment ? 'Không tìm thấy đơn có mã vận đơn ' + orderCode
+        : evtStatus === 'ignored' ? 'Giữ nguyên vận đơn ' + orderCode + ' vì thông báo cũ hoặc thiếu dữ liệu.'
+        : 'GHN cập nhật ' + orderCode + ' · ' + effectiveStatus;
+      if (applyStatus || applyFee) {
+        await client.query(
+          `UPDATE orders SET shipping_status = $3,
+             ghn_status_at = CASE WHEN $4 THEN $5::timestamptz ELSE ghn_status_at END,
+             shipping_fee_vnd = COALESCE($6::bigint, shipping_fee_vnd),
+             ghn_fee_at = CASE WHEN $6::bigint IS NOT NULL THEN $5::timestamptz ELSE ghn_fee_at END,
+             updated_at = now() WHERE store_id = $1 AND id = $2`,
+          [storeId, matchedOrderId, effectiveStatus, applyStatus, new Date(eventAt).toISOString(), applyFee ? fee : null]
+        );
         await client.query(
           `INSERT INTO audit_events (store_id, actor_user_id, action, entity_type, entity_id, reason, metadata)
            VALUES ($1, $2, 'order.shipping_status_updated', 'order', $3, $4,
-                   jsonb_build_object('provider', 'ghn', 'trackingCode', $5::text, 'shippingStatus', $6::text))`,
-          [storeId, ownerUserId, matchedOrderId, detail, orderCode, rawStatus]
+                   jsonb_build_object('provider', 'ghn', 'trackingCode', $5::text, 'shippingStatus', $6::text, 'eventTime', $7::text, 'feeVnd', $8::bigint))`,
+          [storeId, ownerUserId, matchedOrderId, detail, orderCode, effectiveStatus, time, applyFee ? fee : null]
         );
       }
       await client.query(
@@ -1037,7 +1076,7 @@ function registerIntegrationRoutes(app, { pool, env }) {
         [storeId, externalEventId, digest, matchedOrderId, evtStatus, detail]
       );
       await client.query('COMMIT');
-      return reply.code(200).send({ ok: true, status: evtStatus, matchedOrderId, shippingStatus: rawStatus });
+      return reply.code(200).send({ ok: true, status: evtStatus, matchedOrderId, shippingStatus: effectiveStatus });
     } catch (error) {
       await client.query('ROLLBACK').catch(() => {});
       throw error;
