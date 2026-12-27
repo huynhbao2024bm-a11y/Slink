@@ -1,6 +1,6 @@
 # Slink · Tiến độ và điều kiện bàn giao
 
-**Cập nhật ngày 27/12/2026.** Bản phát hành gần nhất có bằng chứng là [#125](history/2026-12.md) tại `4f33b22`. Nhánh `codex/merchant-acceptance-125` đã sửa kho, GHN, SIK, bán sỉ, gói dịch vụ và quản trị, sắp xếp lại mã nguồn và tài liệu. Các thay đổi này mới được kiểm tra trên máy.
+**Cập nhật ngày 27/12/2026.** [PR #127](https://github.com/huynhbao2024bm-a11y/Slink/pull/127) đã gộp vào `main` tại `206465d` và được triển khai trên Render. Đã kiểm tra trang công khai. Còn cần nghiệm thu giao dịch với tài khoản thử riêng.
 
 ## Ưu tiên tiếp theo
 
@@ -9,7 +9,7 @@
 | 1. Giữ đúng tiền và hàng | Đã đối chiếu hai phiên đăng nhập độc lập trên máy. Đã thử hai thu ngân, hai kho và tranh chấp mặt hàng cuối. Tiếp theo thử nhiều ca, phân quyền khác kho và các bản ứng dụng khác phiên bản. | [Bài kiểm tra ngày 19/12](acceptance/MERCHANT_ACCEPTANCE_20261219.md) đạt 27/27 trên PGlite và PostgreSQL 18.6 tạm. Cần lặp lại trên bản triển khai thử, kiểm tra số liệu cũ và nhiều thiết bị. |
 | 2. Kiểm tra thao tác từng ngành | Đã chạy xong 10 luồng quán ăn, lưu trú và bán sỉ từng bị kẹt. Dùng cửa hàng thử để kiểm tra chéo giữa hai tài khoản. | Cùng một chứng từ, số dư và tồn kho phải khớp sau khi đổi máy, mở lại trang hoặc đăng nhập lại. |
 | 3. Xác nhận tích hợp | Cần cửa hàng thử tách biệt, GHN thử nghiệm và Gemini với ảnh đã che thông tin riêng. | Xác nhận gửi đơn, cập nhật phí, hoàn hàng, đối soát thu hộ và chất lượng nhận dạng ảnh. Phản hồi mô phỏng chỉ chứng minh cách Slink xử lý. |
-| 4. Kiểm soát phát hành | Xác minh bản sao lưu, cập nhật đến [20261227090000](../server/migrations/20261227090000_platform_subscription_reporting.sql), kiểm tra quyền và cấu trúc trước khi triển khai. | [Quy trình phát hành](DEPLOYMENT.md), kiểm tra sau triển khai, diễn tập khôi phục và quay lui, kiểm tra nâng cấp ứng dụng. |
+| 4. Kiểm soát phát hành | Đã xác minh bản sao lưu, áp dụng đến [20261227090000](../server/migrations/20261227090000_platform_subscription_reporting.sql) và kiểm tra quyền trước khi triển khai #127. Tiếp tục áp dụng thứ tự này khi có thay đổi mới. | [Quy trình phát hành](DEPLOYMENT.md), kiểm tra sau triển khai, diễn tập khôi phục và quay lui, kiểm tra nâng cấp ứng dụng. |
 
 ## Các điều kiện còn mở
 
@@ -22,6 +22,13 @@
 - **Nghiệm thu cửa hàng** — chủ và nhân viên tự thiết lập, bán, nhập kho và chốt ngày trên dữ liệu đại diện.
 
 ## Nhật ký gần nhất
+
+### 27/12 · Phát hành web #127
+
+- **Mục tiêu và phạm vi.** Đưa bản đã kiểm tra lên cả hai tên miền. Nội dung tệp của `206465d` trùng với bản được kiểm tra tại `6e0e24f`. [CI trên main](https://github.com/huynhbao2024bm-a11y/Slink/actions/runs/52089336168) đạt cả kiểm tra API, PostgreSQL và dựng ứng dụng.
+- **Dữ liệu và triển khai.** [Bản sao lưu mã hóa](https://github.com/huynhbao2024bm-a11y/Slink/actions/runs/52089348366) đã được xác minh. [Quy trình cập nhật](https://github.com/huynhbao2024bm-a11y/Slink/actions/runs/52089916114) áp dụng 20261219140000, 20261227090000 và kiểm tra quyền thành công. GitHub chưa có RENDER_API_KEY nên đã triển khai từ main qua kết nối Render sau khi đối chiếu mã phiên bản.
+- **Bằng chứng.** Render báo Live lúc 16 giờ 46 ngày 27/12 theo giờ Việt Nam. [Kiểm tra sau triển khai](https://github.com/huynhbao2024bm-a11y/Slink/actions/runs/52090247784) đạt. Hai tên miền trả ready và phục vụ cùng bản b19088a0d293c33ab006. HTML trang gói, JS và CSS công khai của ứng dụng, trang gói và quản trị khớp bản đã gộp sau chuẩn hóa xuống dòng. Chrome trên slink.com.vn hiển thị đúng giá tháng và năm so với API ở 320, 390 và 1.440 px. Mở quản trị khi chưa đăng nhập dẫn đến cổng đăng nhập, API cấu hình nội bộ trả 401.
+- **Giới hạn.** Chưa thao tác quản trị sau đăng nhập trên production, chưa phát sinh thanh toán thật hay phát hành APK. Cần đối chiếu các giao dịch cũ với sao kê và kiểm tra tích hợp trên cửa hàng thử riêng.
 
 ### 27/12 · Đối chiếu tiền gói, bảng giá và quản trị
 
