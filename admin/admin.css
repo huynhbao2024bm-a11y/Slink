@@ -1292,3 +1292,36 @@ kbd {
   .cp-form .form-grid-3 > *, .config-card .form-grid-3 > * { grid-column: 1 / -1 !important; min-width: 0; }
   .config-head { flex-wrap: wrap; gap: 8px; }
 }
+
+/* Settings and access controls */
+.cp-form .field > :is(input:not([type=checkbox]),select,textarea),
+#cp-store-override-form :is(input,select,textarea) {
+  border:1px solid var(--border); background:white; color:var(--text-primary);
+  font:inherit; font-size:15px; border-radius:9px; padding:10px 12px; min-height:44px;
+}
+.cp-form .field > :focus-visible, #cp-store-override-form :focus-visible {
+  outline:2px solid var(--emerald); outline-offset:2px;
+}
+.cp-form :is(button[type=submit],.toggle-item), .config-card button[type=submit] { min-height:42px; }
+.cp-form .flag-policy { background:white; padding:clamp(16px,2vw,24px); border-radius:16px; display:grid; gap:18px; }
+.flag-policy .flag-name { font-size:17px; font-weight:700; color:var(--text-primary); }
+.flag-policy .field { display:grid; gap:7px; }
+.flag-policy .field label:not(.flag-name) {font-size:14px;}
+.flag-policy select:has([value=stopped]:checked) { color:#a82929; background:#fff5f5; }
+.flag-policy .check-grid { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:5px 12px; }
+.flag-policy .check-grid span { grid-column:1 / -1; font-size:14px; }
+.flag-policy .check-grid label { min-height:42px; font-size:15px; cursor:pointer; }
+.flag-policy .check-grid input { height:18px; width:18px; accent-color:var(--emerald); }
+.cp-form[data-dirty] button[type=submit], .config-card[data-dirty] button[type=submit] { font-weight:700; }
+@media(max-width:768px){
+  .flag-policy .check-grid { grid-template-columns:repeat(2, minmax(0,1fr)); }
+  .flag-policy .form-grid-3 { gap:14px; }
+  .cp-form .field > :is(input,select,textarea) { font-size:16px; }
+  .cp-form button[type=submit] { min-height:46px; }
+}
+.store-picker { align-content:start; }
+.store-picker :is([data-store-matches],[data-picked-stores]):empty { display:none; }
+.store-picker button { max-width:100%; min-height:42px; background:#eef7f4; color:#0a6449; font:inherit; font-size:14px; padding:8px 10px; border:0; border-radius:8px; text-align:left; white-space:normal; overflow-wrap:anywhere; cursor:pointer; }
+.store-picker button:hover { background:#dcf1e9; }
+.store-picker [data-store-matches] button { width:100%; margin-bottom:4px; }
+.store-picker [data-picked-stores] { display:flex; gap:5px; flex-wrap:wrap; }

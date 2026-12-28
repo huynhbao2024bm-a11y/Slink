@@ -140,7 +140,8 @@
       if (btn.dataset.tab === tab) btn.setAttribute('aria-current', 'page');
       else btn.removeAttribute('aria-current');
     });
-    el.searchForm.hidden = ['overview','settings','pricing','traction','security','vietqr-orders','saas-finance'].includes(tab);
+    el.searchForm.hidden = ['overview','pricing','traction','security','saas-finance','ops-inspector'].includes(tab);
+    el.searchInput.placeholder = isConfigTab(tab) ? 'Tìm trong mục này…' : ({promos:'Mã hoặc ghi chú', 'support-tickets':'Mã, tiêu đề, nội dung', 'vietqr-orders':'Cửa hàng, mã chuyển khoản'})[tab] || 'Tìm kiếm…';
     el.clearCacheBtn.hidden = tab !== 'settings' || state.session?.role !== 'super';
     if (el.workspaceSection.dataset.tab !== tab) {
       el.workspaceSection.dataset.tab = tab;
@@ -223,7 +224,7 @@
   async function inspectEntity(kind, id) {
     if (kind === 'store') {
       if (cp?.openStoreDeepDrawer) {
-        await cp.openStoreDeepDrawer(id, openDrawer, showToast, () => loadCurrentTab().catch(() => {}));
+        await cp.openStoreDeepDrawer(id, openDrawer, showToast, () => loadCurrentTab().catch(showLoadFailure), state.session?.role);
         return;
       }
       const store = state.items.find((s) => s.id === id) || state.storesCache.find((s) => s.id === id);
@@ -281,6 +282,37 @@
         <div><strong>Input:</strong><pre class="json-box">${escapeHtml(JSON.stringify(detail.input, null, 2))}</pre></div>
         <div><strong>Output chuẩn:</strong><pre class="json-box">${escapeHtml(JSON.stringify(detail.output, null, 2))}</pre></div>
       `);
+    }
+  }
+
+  const isConfigTab = tab => ['settings','cms','feature-flags','tax-compliance'].includes(tab);
+  function filterSettings() {
+    if (!isConfigTab(state.tab)) return;
+    const selector = state.tab === 'feature-flags' ? '[data-flag-card]' : 'form';
+    const cards = [...el.list.querySelectorAll(selector)];
+    const query = cp.normalize(el.searchInput.value.trim());
+    const words = query.split(/\s+/);
+    let shown = 0;
+    for (const card of cards) {
+      const text = cp.normalize([card.dataset.configKey, card.dataset.flagKey, card.textContent].join(' '));
+      card.hidden = !words.every(word => text.includes(word));
+      if (!card.hidden) shown++;
+    }
+    const message = el.list.querySelector('[data-setting-results]');
+    if (message) {
+      message.hidden = !query;
+      message.textContent = shown ? 'Hiện ' + shown + ' / ' + cards.length + ' mục' : 'Không tìm thấy. Xóa từ khóa để xem tất cả.';
+    }
+    if (state.tab === 'feature-flags') el.list.querySelector('form')?.toggleAttribute('hidden', !shown);
+  }
+
+  let controlId = 0;
+  function labelFields(container) {
+    for (const label of container.querySelectorAll('.field > label:not([for])')) {
+      const input = label.parentElement.querySelector('input, textarea, select');
+      if (!input || label.contains(input)) continue;
+      if (!input.id) input.id = 'setting-' + (++controlId);
+      label.htmlFor = input.id;
     }
   }
 
@@ -356,14 +388,29 @@
       listHtml = v.listHtml || '<div class="row">Chưa có nhật ký thao tác nào.</div>';
       showPager = true;
     } else if (cp?.isControlPlaneTab(state.tab)) {
-      const v = cp.renderTab(state.tab, state.cpData || {}, role);
+      const v = cp.renderTab(state.tab, state.cpData || {}, role, state.search);
       toolbarHtml = v.toolbarHtml || '';
       listHtml = v.listHtml || '';
     }
 
+    // Keep unsaved sibling forms and their original revision when a save refreshes this tab.
+    const drafts = [...el.workspaceSection.querySelectorAll('form[data-dirty]')];
+    const focused = document.activeElement;
     el.summaryArea.innerHTML = summaryHtml;
     el.toolbarArea.innerHTML = toolbarHtml;
     el.list.innerHTML = listHtml;
+    for (const draft of drafts) {
+      const replacement = [...el.workspaceSection.querySelectorAll('form')].find(node =>
+        ['cpForm','configKey','id'].every(key => node.dataset[key] === draft.dataset[key]));
+      if (!replacement) continue;
+      replacement.replaceWith(draft);
+      if (draft.contains(focused)) focused.focus({preventScroll:true});
+    }
+    labelFields(el.workspaceSection);
+    if (isConfigTab(state.tab)) {
+      el.list.insertAdjacentHTML('afterbegin', '<div class="muted-small" data-setting-results role="status" hidden></div>');
+      filterSettings();
+    }
     el.pager.classList.toggle('hidden', !showPager);
     el.prevPage.disabled = state.offset <= 0;
     el.nextPage.disabled = !state.hasMore;
@@ -491,12 +538,29 @@
     }
   });
 
+  const markDraft = event => {
+    const form = event.target.closest('form[data-cp-form],form[data-config-key]');
+    if (form) form.dataset.dirty = '1';
+  };
+  el.workspaceSection.addEventListener('input', markDraft);
+  el.workspaceSection.addEventListener('change', markDraft);
+  el.workspaceSection.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (button && Object.keys(button.dataset).some(key => /^(add|removeRow)/.test(key))) {
+      markDraft(event);
+      queueMicrotask(() => labelFields(el.workspaceSection));
+    }
+  });
+  function canLeaveTab() {
+    return !el.workspaceSection.querySelector('form[data-dirty]') || window.confirm('Bỏ các thay đổi chưa lưu và chuyển mục?');
+  }
   document.getElementById('sidebar-nav').addEventListener('click', async (event) => {
     const btn = event.target.closest('[data-tab]');
     if (!btn) return;
     const nextTab = btn.dataset.tab;
     closeNavigation();
     if (nextTab === state.tab && state.offset === 0) return;
+    if (nextTab !== state.tab && !canLeaveTab()) return;
     state.search = el.searchInput.value = '';
     state.storeFilter = '';
     state.tab = nextTab;
@@ -508,15 +572,23 @@
     }
   });
 
+  el.searchInput.addEventListener('input', filterSettings);
   el.searchForm.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (isConfigTab(state.tab)) return filterSettings();
     state.search = String(el.searchInput.value || '').trim();
     state.offset = 0;
     await loadCurrentTab().catch((err) => showToast(err.message, true));
   });
 
   el.refreshBtn.addEventListener('click', () => {
-    loadCurrentTab().then(() => showToast('Đã làm mới dữ liệu.')).catch((err) => showToast(err.message, true));
+    const drafts = [...el.workspaceSection.querySelectorAll('form[data-dirty]')];
+    if (drafts.length && !window.confirm('Bỏ các thay đổi chưa lưu và tải dữ liệu mới nhất?')) return;
+    for (const form of drafts) delete form.dataset.dirty;
+    loadCurrentTab().catch(err => {
+      for (const form of drafts) form.dataset.dirty = '1';
+      throw err;
+    }).then(() => showToast('Đã làm mới dữ liệu.')).catch((err) => showToast(err.message, true));
   });
 
   el.clearCacheBtn.addEventListener('click', () => {
@@ -738,7 +810,7 @@
 
   el.list.addEventListener('submit', (event) => {
     const form = event.target.closest('[data-config-key]');
-    if (!form) return;
+    if (!form || form.matches('[data-cp-form]')) return;
     event.preventDefault();
     const key = form.dataset.configKey;
     const revision = Number(form.dataset.revision || 0);
@@ -883,6 +955,7 @@
           method: 'POST',
           body: { requestId, reason, confirmation, key, revision, value },
         });
+        delete form.dataset.dirty;
         showToast(key === 'pricing' ? 'Đã lưu bảng giá.' : `Đã lưu cấu hình "${key}".`);
         await loadCurrentTab();
       },
@@ -1187,7 +1260,7 @@
 
   el.confirmForm.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (!pendingConfirm) return;
+    if (!pendingConfirm || el.submitBtn.disabled) return;
     el.confirmError.classList.add('hidden');
     const reason = String(el.reasonInput.value || '').trim();
     const confirmation = String(el.confirmWordInput.value || '').trim();
@@ -1259,12 +1332,6 @@
       if (list) list.insertAdjacentHTML('beforeend', `<div class="form-grid-3" data-tax-rule style="padding:8px;border:1px solid var(--border);border-radius:8px;align-items:end"><div class="field"><label>Mã</label><input data-tax-field="code" value="NEW_RULE" /></div><div class="field"><label>Tên nhóm ngành</label><input data-tax-field="name" value="" /></div><div class="field"><label>Ngành</label><select data-tax-field="industry"><option value="retail">Bán lẻ</option><option value="fnb">F&amp;B</option><option value="service">Dịch vụ</option><option value="other">Khác</option></select></div><div class="field"><label>Thông tư</label><input data-tax-field="circularRef" value="TT 40/2021 & TT 152" /></div><div class="field"><label>Thuế GTGT (%)</label><input data-tax-field="vatRatePct" value="1.0" /></div><div class="field"><label>Thuế TNCN (%)</label><input data-tax-field="pitRatePct" value="0.5" /></div><div class="field"><label>Ngưỡng DT (VND)</label><input type="number" data-tax-field="revenueThresholdVnd" value="100000000" /></div><div class="field"><label>Hiệu lực từ</label><input data-tax-field="effectiveFrom" value="2026-01-01" /></div><div class="field"><label>Ghi chú</label><input data-tax-field="note" value="" /></div><button type="button" class="btn btn-danger btn-sm" data-remove-row>Xóa biểu thuế</button></div>`);
       return;
     }
-    if (event.target.closest('[data-add-einvoice]')) {
-      const list = event.target.closest('form')?.querySelector('[data-einvoice-list]');
-      if (list) list.insertAdjacentHTML('beforeend', `<div class="form-grid-3" data-einvoice-row style="padding:8px;border:1px solid var(--border);border-radius:8px;align-items:end"><div class="field"><label>Mã nhà CC</label><input data-hub-field="provider" value="" /></div><div class="field"><label>Tên hiển thị</label><input data-hub-field="label" value="" /></div><div class="field"><label>Endpoint API</label><input data-hub-field="endpoint" value="" /></div><label class="toggle-item"><input type="checkbox" data-hub-field="enabled" /><span>Kích hoạt</span></label><button type="button" class="btn btn-danger btn-sm" data-remove-row>Xóa</button></div>`);
-      return;
-    }
-
     const cpBtn = event.target.closest('[data-cp-action]');
     if (!cpBtn) return;
     const act = cpBtn.dataset.cpAction;
@@ -1289,16 +1356,28 @@
           },
         });
         return;
+      } else if (act === 'promo-edit') {
+        const promo = state.cpData.items.find(row => row.code === id);
+        const form = el.toolbarArea.querySelector('[data-cp-form="promo-upsert"]');
+        if (!promo || !form) return;
+        if (form.dataset.dirty && !window.confirm('Thay bản đang sửa bằng mã đã chọn?')) return;
+        const fields = { code: promo.code, discountType: promo.discount_type, discountValue: promo.discount_value,
+          maxUses: promo.max_uses, note: promo.note, validUntil: promo.valid_until?.slice(0,10) };
+        for (const [name, value] of Object.entries(fields)) form.elements[name].value = value ?? '';
+        form.elements.discountValue.focus();
+        return;
       } else if (act === 'promo-toggle') {
         await api(`/api/platform/promos/${encodeURIComponent(id)}/toggle`, { method: 'POST', body: {} });
         showToast('Đã cập nhật trạng thái mã khuyến mãi.');
       } else if (act === 'rollback-config') {
+        if (!window.confirm('Khôi phục phiên bản trước của cấu hình này?')) return;
         await api('/api/platform/config/rollback', { method: 'POST', body: { eventId: id } });
         showToast('Đã khôi phục cấu hình về phiên bản trước.');
       } else if (act === 'ticket-close') {
         await api(`/api/platform/support-tickets/${id}/status`, { method: 'POST', body: { status: 'closed' } });
         showToast('Đã đóng Ticket hỗ trợ.');
       } else if (act === 'infra-cost-delete') {
+        if (!window.confirm('Xóa khoản chi hạ tầng này?')) return;
         await api(`/api/platform/saas-finance/costs/${id}/delete`, { method: 'POST', body: {} });
         showToast('Đã xóa khoản chi hạ tầng.');
       }
@@ -1314,7 +1393,40 @@
     const cpForm = event.target.closest('[data-cp-form]');
     if (!cpForm) return;
     event.preventDefault();
+    if (cpForm.dataset.submitting) return;
+    const unmatched = [...cpForm.querySelectorAll('[data-find-store]')].find(input => input.value.trim() && !input.closest('[data-store-picker]').hidden);
+    if (unmatched) {
+      el.searchInput.value = '';
+      filterSettings();
+      unmatched.focus();
+      return showToast('Chọn cửa hàng trong kết quả hoặc xóa từ khóa.', true);
+    }
+    if (cpForm.dataset.cpForm === 'announcement-create') {
+      const target = cpForm.elements.targetSegment;
+      if (target.value === 'store' && !cpForm.elements.storeId.value) {
+        cpForm.querySelector('[data-find-store]').focus();
+        return showToast('Chọn cửa hàng nhận thông báo.', true);
+      }
+      if (target.value !== 'store' && !window.confirm('Gửi thông báo đến nhóm “' + target.selectedOptions[0].textContent + '”?')) return;
+    }
+    if (cpForm.dataset.configKey === 'vietqr') {
+      const fields = cpForm.elements;
+      openConfirm({
+        title:'Xác nhận tài khoản nhận tiền',
+        summary: fields.enabled.checked ? [fields.bankName.value, fields.accountNo.value, fields.accountName.value].join(' · ') : 'Tắt nhận chuyển khoản VietQR.',
+        onSubmit: ({ reason }) => submitControlForm(cpForm, reason),
+      });
+      return;
+    }
+    await submitControlForm(cpForm).catch(err => showToast(err.message || 'Chưa lưu được thay đổi.', true));
+  });
+
+  async function submitControlForm(cpForm, confirmedReason) {
+    if (cpForm.dataset.submitting) return;
     const kind = cpForm.dataset.cpForm;
+    const submit = cpForm.querySelector('button[type=submit]');
+    cpForm.dataset.submitting = '1';
+    if (submit) submit.disabled = true;
     try {
       if (kind === 'promo-upsert') {
         await api('/api/platform/promos', {
@@ -1347,7 +1459,7 @@
           body: {
             key: 'vietqr',
             revision: Number(cpForm.dataset.revision || 0),
-            reason: 'Cập nhật tài khoản VietQR nhận thanh toán',
+            reason: confirmedReason,
             value: {
               enabled: Boolean(cpForm.elements.enabled.checked),
               bankBin: cpForm.elements.bankBin.value,
@@ -1361,22 +1473,23 @@
         });
         showToast('Đã lưu thông tin VietQR.');
       } else if (kind === 'config-flags') {
-        const value = {};
+        const value = { ...state.cpData.settings?.['feature-flags']?.value };
         cpForm.querySelectorAll('[data-flag-card]').forEach((card) => {
           const fk = card.dataset.flagKey;
           const allowedPlans = Array.from(card.querySelectorAll('[data-flag-plan]:checked')).map((cb) => cb.dataset.flagPlan);
           const allowedStoreIds = String(card.querySelector('[data-flag-field="allowedStoreIds"]')?.value || '').split(',').map((s) => s.trim()).filter(Boolean);
+          const status = card.querySelector('[data-flag-field="status"]').value;
           value[fk] = {
-            enabled: Boolean(card.querySelector('[data-flag-field="enabled"]')?.checked),
-            killSwitch: Boolean(card.querySelector('[data-flag-field="killSwitch"]')?.checked),
+            enabled: status === 'enabled',
+            killSwitch: status === 'stopped',
             rolloutPercent: Number(card.querySelector('[data-flag-field="rolloutPercent"]')?.value ?? 100),
-            allowedPlans,
+            explicitPlans: true, allowedPlans,
             allowedStoreIds,
             description: String(card.querySelector('[data-flag-field="description"]')?.value || '').trim(),
           };
         });
         await api('/api/platform/config/extended', { method: 'POST', body: { key: 'feature-flags', revision: Number(cpForm.dataset.revision || 0), reason: cpForm.elements.reason.value, value } });
-        showToast('Đã lưu & phát hành Feature Flags.');
+        showToast('Đã lưu phạm vi sử dụng tính năng.');
       } else if (kind === 'config-cms-home') {
         const faqs = Array.from(cpForm.querySelectorAll('[data-cms-faq-row]')).map((r) => ({ q: r.querySelector('[data-faq-field="q"]').value.trim(), a: r.querySelector('[data-faq-field="a"]').value.trim() })).filter((f) => f.q && f.a);
         const onboardingChecklist = Array.from(cpForm.querySelectorAll('[data-cms-check-row]')).map((r) => ({ key: r.querySelector('[data-check-field="key"]').value.trim(), label: r.querySelector('[data-check-field="label"]').value.trim(), description: r.querySelector('[data-check-field="description"]').value.trim() })).filter((i) => i.key && i.label);
@@ -1386,8 +1499,8 @@
           heroCtaPrimary: cpForm.elements.heroCtaPrimary.value.trim(),
           heroCtaSecondary: cpForm.elements.heroCtaSecondary.value.trim(),
           noticeText: cpForm.elements.noticeText.value.trim(),
-          apkDownloadUrl: cpForm.elements.apkDownloadUrl.value.trim(),
-          apkVersion: cpForm.elements.apkVersion.value.trim(),
+          apkDownloadUrl: state.cpData.settings?.['cms-home']?.value?.apkDownloadUrl || '/download/android',
+          apkVersion: state.cpData.settings?.['cms-home']?.value?.apkVersion || '',
           faqs,
           onboardingChecklist,
         };
@@ -1423,19 +1536,14 @@
           effectiveFrom: r.querySelector('[data-tax-field="effectiveFrom"]').value.trim(),
           note: r.querySelector('[data-tax-field="note"]').value.trim(),
         })).filter((r) => r.code && r.name);
-        const eInvoiceHub = Array.from(cpForm.querySelectorAll('[data-einvoice-row]')).map((r) => ({
-          provider: r.querySelector('[data-hub-field="provider"]').value.trim(),
-          label: r.querySelector('[data-hub-field="label"]').value.trim(),
-          endpoint: r.querySelector('[data-hub-field="endpoint"]').value.trim(),
-          enabled: Boolean(r.querySelector('[data-hub-field="enabled"]').checked),
-        })).filter((h) => h.provider && h.label);
+        const eInvoiceHub = state.cpData.settings?.['tax-rules']?.value?.eInvoiceHub || [];
         const value = { rules, reportHeaderNote: cpForm.elements.reportHeaderNote.value.trim(), eInvoiceHub };
         await api('/api/platform/config/extended', { method: 'POST', body: { key: 'tax-rules', revision: Number(cpForm.dataset.revision || 0), reason: cpForm.elements.reason.value, value } });
         showToast('Đã lưu quy tắc Thuế.');
       } else if (kind === 'config-remote') {
         const value = {
           maxImageUploadMb: Number(cpForm.elements.maxImageUploadMb.value),
-          defaultTrialDays: Number(cpForm.elements.defaultTrialDays.value),
+          defaultTrialDays: state.cpData.settings?.pricing?.value?.trialDays ?? 14,
           sessionIdleMinutes: Number(cpForm.elements.sessionIdleMinutes.value),
           loginMaxAttempts: Number(cpForm.elements.loginMaxAttempts.value),
           pwaVersionNote: cpForm.elements.pwaVersionNote.value.trim(),
@@ -1480,14 +1588,24 @@
         });
         showToast(`Đã lưu & phát hành cấu hình ${cpForm.dataset.configKey}.`);
       }
-      await loadCurrentTab();
-    } catch (err) {
-      showToast(err?.message || 'Lưu cấu hình thất bại.', true);
+      delete cpForm.dataset.dirty;
+      if (cpForm.isConnected) await loadCurrentTab().catch(showLoadFailure);
+    } finally {
+      delete cpForm.dataset.submitting;
+      if (submit) submit.disabled = false;
     }
-  });
+  }
 
   cp?.initCmdK(
-    (tab) => { state.tab = tab; state.offset = 0; loadCurrentTab().catch((e) => showToast(e.message, true)); },
+    (tab, search = '') => {
+      if (tab !== state.tab && !canLeaveTab()) return;
+      closeNavigation();
+      state.tab = tab;
+      state.offset = 0;
+      state.storeFilter = '';
+      state.search = el.searchInput.value = search;
+      loadCurrentTab().catch(showLoadFailure);
+    },
     (storeId) => { inspectEntity('store', storeId).catch((e) => showToast(e.message, true)); },
     showToast
   );

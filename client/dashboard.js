@@ -103,7 +103,10 @@
       S.state.dashboardState.error = '';
       if (S.state.page === 'dashboard') S.fn.render();
     }
-    const auxLoads = [S.fn.loadWarehouses({ includeTransfers: false }), S.fn.loadInventoryPage('', 0, { silentLoading: true })];
+    let notices = S.state.dashboardState.storeId === storeId ? S.state.dashboardState.notices : [];
+    const inbox = S.fn.apiRequest('/api/stores/' + encodeURIComponent(storeId) + '/announcements', { preferFresh: true })
+      .then(res => { notices = (res.items || []).filter(item => item.channel === 'in_app' || item.channel === 'banner'); });
+    const auxLoads = [inbox, S.fn.loadWarehouses({ includeTransfers: false }), S.fn.loadInventoryPage('', 0, { silentLoading: true })];
     if (S.fn.hasPerm('viewOrders')) auxLoads.push(S.fn.loadOrdersPage('', 0));
     if (S.fn.hasPerm('viewFinance') || S.fn.hasPerm('recordCashbook') || S.fn.hasPerm('manageInventory')) auxLoads.push(S.fn.loadFinancePage());
     if (S.fn.hasPerm('viewReports')) auxLoads.push(S.fn.loadAnalytics(7));
@@ -114,6 +117,7 @@
       if (!current()) return;
       S.state.dashboardState = {
         data: result?.dashboard || result,
+        storeId, notices,
         loading: false,
         error: '',
         fallback: false,
@@ -229,9 +233,14 @@
       ? `<section class='panel' style='margin-bottom:18px'><div class='panel-header'><h2>Doanh thu 7 ngày</h2><button class='link-button' data-route='reports'>Xem chi tiết →</button></div>${S.charts?.renderRevenueBarChart ? S.charts.renderRevenueBarChart(S.state.analyticsData?.days || [], { height: 210 }) : ''}</section>`
       : '';
 
+    const messages = S.state.dashboardState.storeId === S.state.store.id ? S.state.dashboardState.notices || [] : [];
+    const inbox = messages.length ? `<section class="panel" aria-label="Thông báo từ Slink">
+      <details><summary>Thông báo từ Slink (${messages.length}) · ${S.fn.esc(messages[0].title)}</summary>
+      ${messages.map(m => `<article><strong>${S.fn.esc(m.title)}</strong>
+        <p style="white-space:pre-line;overflow-wrap:anywhere">${S.fn.esc(m.body)}</p></article>`).join('')}</details></section>` : '';
     return S.fn.pageHeading('Tổng quan', '', '') +
       `<section class='dashboard-real-numbers' aria-label='Chỉ số hôm nay'>${cardRevenue}${cardFunds}${cardProfit}</section>` +
-      chartPanel +
+      inbox + chartPanel +
       actionPanel +
       (S.fn.canAccessRoute('orders') ? `<section class='panel'><div class='panel-header'><h2>Đơn mới nhất</h2><button class='link-button' data-route='orders'>Xem tất cả →</button></div><div class='activity-list'>${(S.state.store.orders.slice(0, 3).map(order => `<button class='activity-item recent-order' data-action='order-detail' data-id='${S.fn.esc(order.id)}'><span class='activity-mark'>${S.fn.icon('receipt', 20)}</span><span class='activity-text'><strong>${S.fn.esc(order.number)}</strong><small>${S.fn.esc(order.customerName || 'Khách lẻ')} · ${S.fn.humanDate(order.createdAt, true)}</small></span><strong>${S.fn.money(order.total)}</strong></button>`).join('') || `<div class='empty-state'>Chưa có đơn hàng.</div>`)}</div></section>` : '');
   }

@@ -245,11 +245,12 @@ async function main() {
         ) AS data_api_tables,
         NOT EXISTS (
           SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace CROSS JOIN pg_roles r
-          WHERE n.nspname = 'public' AND p.proname LIKE 'platform_control_plane_%'
+          WHERE n.nspname = 'public' AND (p.proname LIKE 'platform_control_plane_%' OR p.proname = 'platform_store_feature_policy')
             AND r.rolname IN ('anon','authenticated','service_role') AND has_function_privilege(r.oid,p.oid,'EXECUTE')
         ) AS data_api_functions,
         NOT has_function_privilege('slink_app','public.platform_control_plane_log(text,uuid,text,jsonb)','EXECUTE')
           AND NOT has_function_privilege('slink_app','public.platform_control_plane_save_config_unchecked(text,integer,jsonb,text)','EXECUTE')
+          AND has_function_privilege('slink_app','public.platform_store_feature_policy(uuid)','EXECUTE')
           AND has_function_privilege('slink_app','public.platform_control_plane_admin(text,jsonb)','EXECUTE') AS control_functions,
         EXISTS (SELECT 1 FROM pg_policies WHERE schemaname='public' AND tablename='product_batches'
           AND policyname='batch_member_warehouse_scope' AND permissive='RESTRICTIVE') AS batch_scope,

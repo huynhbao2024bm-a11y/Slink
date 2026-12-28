@@ -1,6 +1,7 @@
 'use strict';
 
 const ExcelJS = require('exceljs');
+const { readStoreFeatures, readPublicConfig } = require('./platform-config');
 const { ApiError, authenticate } = require('./auth');
 const { UUID_PATTERN, withStore } = require('./db');
 const { requirePermission } = require('./rbac');
@@ -134,11 +135,19 @@ function styleDataRow(row, moneyCols = []) {
   });
 }
 
-async function buildAccountingTt152Workbook({ store, range, orders = [], cashMovements = [] }) {
+async function buildAccountingTt152Workbook({ store, range, orders = [], cashMovements = [], report = {} }) {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Slink';
   wb.created = new Date();
 
+  const headerNote = sheet => {
+    const note = report.reportHeaderNote;
+    if (!note) return;
+    const row = sheet.addRow([sanitizeExcelCellText(note)]);
+    sheet.mergeCells(`A${row.number}:F${row.number}`);
+    row.getCell(1).alignment = { wrapText:true, vertical:'middle' };
+    row.height = 18 * (Math.ceil(note.length / 75) + note.split('\n').length - 1);
+  };
   const timezone = store.timezone || 'Asia/Ho_Chi_Minh';
   const periodLabel = `Từ ngày ${formatYmdToVn(range.from)} đến ngày ${formatYmdToVn(range.to)}`;
   const storeNameUpper = sanitizeExcelCellText((store.name || 'Cửa hàng Slink').toUpperCase());
@@ -175,6 +184,7 @@ async function buildAccountingTt152Workbook({ store, range, orders = [], cashMov
   ws1.mergeCells(`A${periodRow1.number}:F${periodRow1.number}`);
   periodRow1.getCell(1).alignment = { horizontal: 'center' };
 
+  headerNote(ws1);
   const unitRow1 = ws1.addRow(['Đơn vị tính: Đồng Việt Nam (Số nguyên VND)']);
   ws1.mergeCells(`A${unitRow1.number}:F${unitRow1.number}`);
   unitRow1.getCell(1).alignment = { horizontal: 'right' };
@@ -261,6 +271,7 @@ async function buildAccountingTt152Workbook({ store, range, orders = [], cashMov
   periodRow2.getCell(1).alignment = { horizontal: 'center' };
 
   ws2.addRow([]);
+  headerNote(ws2);
   const header2 = ws2.addRow([
     'Ngày ghi sổ',
     'Số phiếu thu/chi',
@@ -306,6 +317,20 @@ async function buildAccountingTt152Workbook({ store, range, orders = [], cashMov
   styleDataRow(totalRow2, [4, 5]);
   totalRow2.font = { bold: true, size: 11 };
 
+  // Only include explicitly published reference data. Never change a transaction or its totals.
+  if (report.rules?.length) {
+    ws1.addRow([]);
+    const heading = ws1.addRow(['Mức thuế tham khảo do quản trị viên nhập · Không dùng để tính số tiền trên sổ']);
+    ws1.mergeCells(`A${heading.number}:F${heading.number}`);
+    styleHeaderRow(ws1.addRow(['Mã', 'Tên nhóm', 'GTGT (%)', 'TNCN (%)', 'Ngưỡng doanh thu (đ)', 'Hiệu lực từ']));
+    for (const r of report.rules) {
+      const row = ws1.addRow([sanitizeExcelCellText(r.code), sanitizeExcelCellText(r.name),
+        sanitizeExcelCellText(r.vatRatePct), sanitizeExcelCellText(r.pitRatePct),
+        excelMoneyValue(r.revenueThresholdVnd), sanitizeExcelCellText(r.effectiveFrom)]);
+      row.getCell(2).note = [r.industry, r.circularRef, r.note].filter(Boolean).join('\n');
+      styleDataRow(row, [5]);
+    }
+  }
   return wb.xlsx.writeBuffer();
 }
 
@@ -318,8 +343,12 @@ function registerAccountingTt152Routes(app, { pool }) {
     }
     const range = resolveDateRange(request.query);
 
+    const report = (await readPublicConfig(pool))['tax-rules']?.value;
     const buffer = await withStore(pool, auth.userId, storeId, async (client, membership) => {
       requirePermission(membership, 'view_reports', 'Tài khoản này không có quyền xuất sổ kế toán.');
+      if (!(await readStoreFeatures(client,storeId)).auto_tax_report) {
+        throw new ApiError(403,'accounting_export_disabled','Xuất sổ kế toán đang tắt cho cửa hàng này. Bạn vẫn có thể tải CSV.');
+      }
       const entitlement = await client.query('SELECT public.platform_accounting_export_available($1) AS allowed',[storeId]);
       if (!entitlement.rows[0]?.allowed) {
         throw new ApiError(402,'accounting_export_requires_pro','Xuất sổ kế toán theo mẫu cần gói Pro hoặc còn thời gian dùng thử. Bạn vẫn tải được CSV dữ liệu cửa hàng.');
@@ -373,7 +402,7 @@ function registerAccountingTt152Routes(app, { pool }) {
         [storeId, range.from, range.to, MAX_TT152_ROWS]
       );
       return buildAccountingTt152Workbook({
-        store,
+        store, report,
         range,
         orders: ordersRes.rows,
         cashMovements: cashRes.rows,

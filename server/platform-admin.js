@@ -59,7 +59,12 @@ function registerPlatformAdminRoutes(app, { pool, env, sendOtp = deliverEmail, a
   }
 
   async function execute(request, action, target = null, payload = {}) {
-    const { auth } = await identify(request);
+    const { auth, role } = await identify(request);
+    if (role === 'auditor' && !['overview','traction','stores','payments','payment-export','events',
+      'ai-usage','referrals','subscription-checkouts'].includes(action)) {
+      throw new ApiError(403, 'read_only', 'Tài khoản đối soát chỉ được xem dữ liệu vận hành.');
+    }
+    if (action === 'settings' && role !== 'super') throw new ApiError(403, 'admin_required', 'Cần quyền quản trị hệ thống.');
     try {
       return await withUser(pool, auth.userId, async client => {
         await client.query("SELECT set_config('app.platform_session',$1,true)", [auth.tokenDigest.toString('hex')]);
@@ -318,6 +323,7 @@ function registerPlatformAdminRoutes(app, { pool, env, sendOtp = deliverEmail, a
       settings.pricing = { revision: settings.pricing?.revision ?? 0,
         value: { ...settings.pricing?.value, plans: DEFAULT_PRICING_PLANS } };
     }
+    if (settings) settings.limits = { idleMinutes, loginAttempts:5, productImageMb:8 };
     return settings;
   });
   app.get('/api/platform/security-summary', request => execute(request, 'security-summary'));

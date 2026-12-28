@@ -3,16 +3,90 @@
 (function initControlPlaneUI() {
   const { api, escapeHtml, formatDateTime, formatVnd } = window.SlinkAdminApi;
 
+  const featureLabels = {
+    ai_voice_order: 'Lên đơn bằng giọng nói',
+    ai_invoice_scan: 'Đọc ảnh phiếu nhập',
+    ai_channel_order: 'Đọc đơn bán online',
+    auto_tax_report: 'Xuất sổ kế toán TT152',
+  };
+  const normalize = text => String(text ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
   const TAB_META = {
     'saas-finance': 'Doanh thu gói',
     'vietqr-orders': 'Duyệt VietQR',
     'support-tickets': 'Hỗ trợ Khách hàng (Tickets & SLA)',
     promos: 'Mã Khuyến mãi & Ưu đãi',
-    'feature-flags': 'Feature Flags 3 Cấp & Kill-Switch',
+    'feature-flags': 'Phạm vi sử dụng tính năng',
     cms: 'CMS Trang chủ, Hướng dẫn & Thông báo',
-    'tax-compliance': 'Thuế suất TT152, HĐĐT & Remote Config',
+    'tax-compliance': 'Báo cáo và giới hạn',
     'ops-inspector': 'Data, Webhook & Audit Rollback',
   };
+
+  function storePicker(ids = [], single = false) {
+    return `<div class="field store-picker" data-store-picker ${single ? 'hidden' : ''}>
+      <label>${single ? 'Cửa hàng nhận' : 'Cửa hàng ưu tiên'}</label>
+      <input type="search" autocomplete="off" placeholder="Tìm tên hoặc mã cửa hàng" data-find-store>
+      <div data-store-matches aria-live="polite"></div>
+      <div data-picked-stores>${ids.map(id => storeChip(id, id)).join('')}</div>
+      <input type="hidden" ${single ? 'name="storeId"' : 'data-flag-field="allowedStoreIds"'} value="${escapeHtml(ids.join(','))}">
+    </div>`;
+  }
+
+  function storeChip(id, name) {
+    return `<button type="button" class="btn btn-outline" data-remove-store="${escapeHtml(id)}" aria-label="Bỏ ${escapeHtml(name)}">${escapeHtml(name)} ×</button>`;
+  }
+
+  const timers = new WeakMap();
+  document.addEventListener('change', event => {
+    if (event.target.matches('[data-cp-form=announcement-create] [name=targetSegment]')) {
+      event.target.form.querySelector('[data-store-picker]').hidden = event.target.value !== 'store';
+    }
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && event.target.matches('[data-find-store]')) {
+      event.preventDefault();
+      event.target.closest('[data-store-picker]').querySelector('[data-add-store]')?.focus();
+    }
+  });
+  document.addEventListener('input', event => {
+    const input = event.target;
+    if (!input.matches('[data-find-store]')) return;
+    const results = input.closest('[data-store-picker]').querySelector('[data-store-matches]');
+    const q = input.value.trim();
+    clearTimeout(timers.get(input));
+    results.textContent = '';
+    if (!q) return;
+    const current = () => input.isConnected && input.value.trim() === q;
+    timers.set(input, setTimeout(async () => {
+      try {
+        const response = await api('/api/platform/search?q=' + encodeURIComponent(q));
+        if (!current()) return;
+        results.innerHTML = response.items.filter(item => item.kind === 'store').map(item =>
+          `<button type="button" data-add-store="${escapeHtml(item.id)}" data-name="${escapeHtml(item.title)}">${escapeHtml(item.title)} · ${escapeHtml(item.id.slice(0,8))}</button>`
+        ).join('') || 'Không tìm thấy cửa hàng.';
+      } catch {
+        if (current()) results.textContent = 'Chưa tìm được. Hãy thử lại.';
+      }
+    }, 200));
+  });
+  document.addEventListener('click', event => {
+    const button = event.target.closest('[data-add-store],[data-remove-store]');
+    if (!button) return;
+    const picker = button.closest('[data-store-picker]');
+    const picked = picker.querySelector('[data-picked-stores]');
+    const hidden = picker.querySelector('input[type=hidden]');
+    if (button.dataset.addStore) {
+      if (hidden.name === 'storeId') picked.replaceChildren();
+      if (!hidden.value.split(',').includes(button.dataset.addStore) || hidden.name === 'storeId') {
+        picked.insertAdjacentHTML('beforeend', storeChip(button.dataset.addStore, button.dataset.name));
+      }
+    } else button.remove();
+    hidden.value = [...picked.children].map(node => node.dataset.removeStore).join(',');
+    picker.querySelector('[data-store-matches]').replaceChildren();
+    const input = picker.querySelector('[data-find-store]');
+    input.value = '';
+    input.focus();
+    hidden.dispatchEvent(new Event('change', { bubbles:true }));
+  });
 
   function isControlPlaneTab(tab) {
     return Object.hasOwn(TAB_META, tab);
@@ -27,14 +101,20 @@
     if (['feature-flags', 'cms', 'tax-compliance'].includes(tab)) {
       const [settings, announcements] = await Promise.all([
         api('/api/platform/settings'),
-        tab === 'cms' ? api('/api/platform/announcements').catch(() => ({ items: [] })) : Promise.resolve({ items: [] }),
+        tab === 'cms' ? api('/api/platform/announcements') : Promise.resolve({ items: [] }),
       ]);
       return { settings, announcements: announcements.items || [] };
     }
     return {};
   }
 
-  function renderTab(tab, data, role) {
+  function renderTab(tab, data, role, search = '') {
+    const empty = fallback => '<div class="row" role="status">' + (search ? 'Không tìm thấy trong danh sách. Xóa từ khóa để xem tất cả.' : fallback) + '</div>';
+    const filterRows = rows => !search ? rows : rows.filter(row => [row.code, row.note, row.transfer_ref,
+      row.store_name, row.promo_code, row.sender_note, row.review_note, row.subject, row.ticket_code,
+      row.assigned_to, row.user_email, ...(row.messages || []).flatMap(m => [m.sender_name, m.body])]
+      .some(field => normalize(field).includes(normalize(search))));
+    if (search && Array.isArray(data.items)) data = { ...data, items: filterRows(data.items) };
     if (tab === 'saas-finance') {
       const amount = n => n == null ? '—' : escapeHtml(formatVnd(n));
       const f = data || {};
@@ -120,7 +200,7 @@
                   ${t.status !== 'closed' ? `<button type="button" class="btn btn-outline btn-sm" data-cp-action="ticket-close" data-id="${escapeHtml(t.id)}">Đóng Ticket</button>` : ''}
                 </form>` : ''}
             </article>`;
-        }).join('') : '<div class="row">Chưa có yêu cầu hỗ trợ nào.</div>',
+        }).join('') : empty('Chưa có yêu cầu hỗ trợ nào.'),
       };
     }
 
@@ -153,18 +233,18 @@
               ` : ''}
             </div>
           </article>`;
-        }).join('') : '<div class="row">Chưa có yêu cầu chuyển khoản VietQR.</div>',
+        }).join('') : empty('Chưa có yêu cầu chuyển khoản VietQR.'),
       };
     }
 
     if (tab === 'promos') {
       const items = data.items || [];
       return {
-        toolbarHtml: `
+        toolbarHtml: role === 'auditor' ? '' : `
           <form class="card cp-form" data-cp-form="promo-upsert">
             <h3>Tạo / Cập nhật Mã khuyến mãi</h3>
             <div class="form-grid-3">
-              <div class="field"><label>Mã (VD: SLINK20)</label><input name="code" required pattern="[A-Za-z0-9_-]{3,32}" placeholder="SLINK20" /></div>
+              <div class="field"><label>Mã (VD: SLINK20)</label><input name="code" required pattern="[A-Za-z0-9_\\-]{3,32}" placeholder="SLINK20" /></div>
               <div class="field"><label>Loại giảm</label><select name="discountType"><option value="percent">Phần trăm (%)</option><option value="fixed">Số tiền VND</option></select></div>
               <div class="field"><label>Giá trị giảm</label><input name="discountValue" type="number" min="1" required value="20" /></div>
               <div class="field"><label>Giới hạn lượt (trống = không giới hạn)</label><input name="maxUses" type="number" min="1" /></div>
@@ -187,57 +267,52 @@
               </div>
             </div>
             <div class="row-actions">
-              <button type="button" class="btn btn-outline btn-sm" data-cp-action="promo-toggle" data-id="${escapeHtml(p.code)}">${p.enabled ? 'Tắt mã' : 'Bật lại'}</button>
+              ${role === 'auditor' ? '' : `<button type="button" class="btn btn-outline btn-sm" data-cp-action="promo-edit" data-id="${escapeHtml(p.code)}">Sửa</button>
+              <button type="button" class="btn btn-outline btn-sm" data-cp-action="promo-toggle" data-id="${escapeHtml(p.code)}">${p.enabled ? 'Tắt mã' : 'Bật lại'}</button>`}
             </div>
-          </article>`).join('') : '<div class="row">Chưa có mã khuyến mãi nào.</div>',
+          </article>`).join('') : empty('Chưa có mã khuyến mãi nào.'),
       };
     }
 
     if (tab === 'feature-flags') {
       const entry = data.settings?.['feature-flags'] || { revision: 0, value: {} };
-      const defaults = {
-        ai_voice_order: { enabled: true, killSwitch: false, rolloutPercent: 100, allowedPlans: ['free', 'trial', 'pro'], allowedStoreIds: [], description: 'Lên đơn nhanh bằng giọng nói' },
-        ai_invoice_scan: { enabled: true, killSwitch: false, rolloutPercent: 100, allowedPlans: ['free', 'trial', 'pro'], allowedStoreIds: [], description: 'Đọc ảnh hóa đơn AI' },
-        ai_channel_order: { enabled: true, killSwitch: false, rolloutPercent: 100, allowedPlans: ['free', 'trial', 'pro'], allowedStoreIds: [], description: 'Điền đơn kênh sàn TMĐT bằng AI' },
-        auto_tax_report: { enabled: true, killSwitch: false, rolloutPercent: 100, allowedPlans: ['trial', 'pro'], allowedStoreIds: [], description: 'Xuất sổ kế toán TT152' },
-        offline_pos_sync: { enabled: true, killSwitch: false, rolloutPercent: 100, allowedPlans: ['free', 'trial', 'pro'], allowedStoreIds: [], description: 'Bán hàng ngoại tuyến & Outbox' },
-        e_invoice_beta: { enabled: false, killSwitch: false, rolloutPercent: 0, allowedPlans: ['pro'], allowedStoreIds: [], description: 'Hóa đơn điện tử Beta' },
-      };
-      const flagsObj = entry.value && Object.keys(entry.value).length ? entry.value : defaults;
-      const flagCards = Object.entries(flagsObj).map(([flagKey, cfg]) => {
-        const c = cfg || {};
-        const plans = Array.isArray(c.allowedPlans) ? c.allowedPlans : [];
-        const stores = Array.isArray(c.allowedStoreIds) ? c.allowedStoreIds.join(', ') : '';
+      const flagCards = Object.entries(featureLabels).map(([flagKey, label]) => {
+        const c = entry.value?.[flagKey] || {};
+        const plans = c.allowedPlans?.length || c.explicitPlans ? [...c.allowedPlans] : ['free','trial','pro','business'];
+        if (!c.explicitPlans && plans.includes('pro')) plans.push('business');
+        const stores = Array.isArray(c.allowedStoreIds) ? c.allowedStoreIds : [];
         return `
-          <div class="card" data-flag-card data-flag-key="${escapeHtml(flagKey)}" style="padding:12px;border:1px solid var(--border);border-radius:10px;display:grid;gap:8px">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-              <strong><code>${escapeHtml(flagKey)}</code></strong>
-              <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-                <label class="toggle-item"><input type="checkbox" data-flag-field="enabled" ${c.enabled !== false ? 'checked' : ''} /><span>Bật</span></label>
-                <label class="toggle-item" style="color:var(--danger)"><input type="checkbox" data-flag-field="killSwitch" ${c.killSwitch ? 'checked' : ''} /><span>Kill-Switch</span></label>
-              </div>
+          <div class="flag-policy" data-flag-card data-flag-key="${escapeHtml(flagKey)}">
+            <div class="field">
+              <label class="flag-name">${escapeHtml(label)}</label>
+              <select data-flag-field="status">
+                <option value="enabled" ${!c.killSwitch && c.enabled !== false ? 'selected' : ''}>Bật theo phạm vi</option>
+                <option value="disabled" ${!c.killSwitch && c.enabled === false ? 'selected' : ''}>Tắt, trừ cửa hàng bật riêng</option>
+                <option value="stopped" ${c.killSwitch ? 'selected' : ''}>Dừng cho tất cả cửa hàng</option>
+              </select>
             </div>
             <div class="form-grid-3">
-              <div class="field"><label>Mô tả</label><input type="text" data-flag-field="description" value="${escapeHtml(c.description || '')}" /></div>
-              <div class="field"><label>% Rollout (0-100)</label><input type="number" min="0" max="100" data-flag-field="rolloutPercent" value="${escapeHtml(c.rolloutPercent ?? 100)}" /></div>
-              <div class="field"><label>Store ID ưu tiên (dấu phẩy)</label><input type="text" data-flag-field="allowedStoreIds" value="${escapeHtml(stores)}" placeholder="UUID..." /></div>
+              <div class="field"><label>Ghi chú nội bộ</label><input type="text" maxlength="240" data-flag-field="description" value="${escapeHtml(c.description || '')}" /></div>
+              <div class="field"><label>Tỷ lệ áp dụng (%)</label><input required type="number" min="0" max="100" data-flag-field="rolloutPercent" value="${escapeHtml(c.rolloutPercent ?? 100)}" /></div>
+              ${storePicker(stores)}
             </div>
             <div class="check-grid">
               <span class="muted-small">Gói được phép:</span>
               <label><input type="checkbox" data-flag-plan="free" ${plans.includes('free') ? 'checked' : ''} /> Free</label>
               <label><input type="checkbox" data-flag-plan="trial" ${plans.includes('trial') ? 'checked' : ''} /> Trial</label>
               <label><input type="checkbox" data-flag-plan="pro" ${plans.includes('pro') ? 'checked' : ''} /> Pro</label>
+              <label><input type="checkbox" data-flag-plan="business" ${plans.includes('business') ? 'checked' : ''} /> Business</label>
             </div>
           </div>`;
       }).join('');
       return {
-        toolbarHtml: '<div class="toolbar-card"><div class="toolbar-title">Điều khiển Feature Flags 3 cấp (Global / Gói / Danh sách Shop &amp; % Rollout) + Kill-Switch</div></div>',
+        toolbarHtml: '',
         listHtml: `
           <form class="card cp-form" data-cp-form="config-flags" data-config-key="feature-flags" data-revision="${escapeHtml(entry.revision || 0)}" style="display:grid;gap:12px">
-            <div class="muted-small">Phiên bản cấu hình hiện tại: rev ${escapeHtml(entry.revision || 0)}</div>
+
             <div data-flags-list style="display:grid;gap:10px">${flagCards}</div>
-            <div class="field"><label>Lý do thay đổi</label><input name="reason" required minlength="3" value="Cập nhật Feature Flags 3 cấp" /></div>
-            <button type="submit" class="btn btn-primary btn-sm">Lưu &amp; Phát hành ngay (Zero-Downtime)</button>
+            <div class="field"><label>Lý do thay đổi</label><input name="reason" required minlength="3" value="Đổi phạm vi sử dụng tính năng" /></div>
+            <button type="submit" class="btn btn-primary btn-sm">Lưu phạm vi áp dụng</button>
           </form>`,
       };
     }
@@ -269,26 +344,24 @@
             </form>
 
             <form class="card cp-form" data-cp-form="announcement-create">
-              <h3>Phát thông báo tới các cửa hàng (In-App / Banner / Email)</h3>
+              <h3>Gửi thông báo trong ứng dụng</h3>
               <div class="form-grid-3">
                 <div class="field"><label>Tiêu đề</label><input name="title" required maxlength="160" placeholder="Thông báo bảo trì / tính năng mới..." /></div>
-                <div class="field"><label>Kênh</label><select name="channel"><option value="in_app">In-App</option><option value="banner">Banner</option><option value="email">Email</option></select></div>
-                <div class="field"><label>Phân khúc</label><select name="targetSegment"><option value="all">Tất cả cửa hàng</option><option value="trial">Đang dùng thử</option><option value="pro">Đang gói Pro</option><option value="expiring_soon">Sắp hết hạn (&lt;=3 ngày)</option><option value="store">Cửa hàng cụ thể (Store ID)</option></select></div>
+                <div class="field"><label>Kênh</label><select name="channel"><option value="in_app">Trong ứng dụng</option></select></div>
+                <div class="field"><label>Phân khúc</label><select name="targetSegment"><option value="all">Tất cả cửa hàng</option><option value="trial">Đang dùng thử</option><option value="pro">Đang gói Pro</option><option value="expiring_soon">Sắp hết hạn (&lt;=3 ngày)</option><option value="store">Một cửa hàng</option></select></div>
               </div>
-              <div class="field"><label>Store ID (chỉ nhập nếu chọn phân khúc Cửa hàng cụ thể)</label><input name="storeId" placeholder="UUID cửa hàng..." /></div>
+              ${storePicker([], true)}
               <div class="field"><label>Nội dung</label><textarea name="body" rows="2" required maxlength="2000"></textarea></div>
               <button type="submit" class="btn btn-primary btn-sm" style="margin-top:8px">Phát thông báo ngay</button>
               <div class="muted-small" style="margin-top:8px">Đã phát ${anns.length} thông báo gần đây${anns.length ? ': ' + anns.slice(0, 3).map((a) => escapeHtml(a.title)).join(' · ') : ''}.</div>
             </form>
 
             <form class="card cp-form" data-cp-form="config-cms-home" data-config-key="cms-home" data-revision="${escapeHtml(cmsHome.revision || 0)}" style="display:grid;gap:10px">
-              <h3>Nội dung Trang chủ &amp; Link APK (rev ${escapeHtml(cmsHome.revision || 0)})</h3>
+              <h3>Nội dung trang chủ (rev ${escapeHtml(cmsHome.revision || 0)})</h3>
               <div class="form-grid-3">
                 <div class="field"><label>Tiêu đề Hero</label><input name="heroTitle" value="${escapeHtml(ch.heroTitle || '')}" /></div>
                 <div class="field"><label>Nút CTA chính</label><input name="heroCtaPrimary" value="${escapeHtml(ch.heroCtaPrimary || '')}" /></div>
                 <div class="field"><label>Nút CTA phụ</label><input name="heroCtaSecondary" value="${escapeHtml(ch.heroCtaSecondary || '')}" /></div>
-                <div class="field"><label>Link tải APK</label><input name="apkDownloadUrl" value="${escapeHtml(ch.apkDownloadUrl || '/download/android')}" /></div>
-                <div class="field"><label>Phiên bản APK</label><input name="apkVersion" value="${escapeHtml(ch.apkVersion || '')}" /></div>
                 <div class="field"><label>Thông báo nổi (tùy chọn)</label><input name="noticeText" value="${escapeHtml(ch.noticeText || '')}" /></div>
               </div>
               <div class="field"><label>Mô tả Hero</label><textarea name="heroSubtitle" rows="2">${escapeHtml(ch.heroSubtitle || '')}</textarea></div>
@@ -345,12 +418,13 @@
       const tv = tax.value || {};
       const remote = cfg['remote-config'] || { revision: 0, value: {} };
       const rv = remote.value || {};
+      const limits = cfg.limits || { idleMinutes:180, loginAttempts:5, productImageMb:8 };
       return {
-        toolbarHtml: '<div class="toolbar-card"><div class="toolbar-title">Bảng Thuế suất động (TT152/TT40), Đối tác HĐĐT &amp; Remote Config</div></div>',
+        toolbarHtml: '<div class="toolbar-card"><div class="toolbar-title">Báo cáo và giới hạn hệ thống</div></div>',
         listHtml: `
           <div style="display:grid;gap:14px">
             <form class="card cp-form" data-cp-form="config-tax-rules" data-config-key="tax-rules" data-revision="${escapeHtml(tax.revision || 0)}" style="display:grid;gap:10px">
-              <h3>Biểu thuế GTGT/TNCN &amp; Cổng Hóa đơn điện tử (rev ${escapeHtml(tax.revision || 0)})</h3>
+              <h3>Ghi chú và mức thuế tham khảo trong sổ Excel (rev ${escapeHtml(tax.revision || 0)})</h3>
               <div class="field"><label>Ghi chú đầu trang báo cáo thuế</label><input name="reportHeaderNote" value="${escapeHtml(tv.reportHeaderNote || '')}" /></div>
               <div style="display:flex;justify-content:space-between;align-items:center"><strong>Biểu thuế theo ngành</strong><button type="button" class="btn btn-outline btn-sm" data-add-tax-rule>+ Thêm biểu thuế</button></div>
               <div data-tax-rules-list style="display:grid;gap:8px">
@@ -368,31 +442,19 @@
                     <button type="button" class="btn btn-danger btn-sm" data-remove-row>Xóa biểu thuế</button>
                   </div>`).join('')}
               </div>
-              <div style="display:flex;justify-content:space-between;align-items:center"><strong>Cổng Hóa đơn điện tử (eInvoice Hub)</strong><button type="button" class="btn btn-outline btn-sm" data-add-einvoice>+ Thêm cổng HĐĐT</button></div>
-              <div data-einvoice-list style="display:grid;gap:8px">
-                ${(tv.eInvoiceHub || []).map((hub) => `
-                  <div class="form-grid-3" data-einvoice-row style="padding:8px;border:1px solid var(--border);border-radius:8px;align-items:end">
-                    <div class="field"><label>Mã nhà CC</label><input data-hub-field="provider" value="${escapeHtml(hub.provider || '')}" /></div>
-                    <div class="field"><label>Tên hiển thị</label><input data-hub-field="label" value="${escapeHtml(hub.label || '')}" /></div>
-                    <div class="field"><label>Endpoint API</label><input data-hub-field="endpoint" value="${escapeHtml(hub.endpoint || '')}" /></div>
-                    <label class="toggle-item"><input type="checkbox" data-hub-field="enabled" ${hub.enabled ? 'checked' : ''} /><span>Kích hoạt</span></label>
-                    <button type="button" class="btn btn-danger btn-sm" data-remove-row>Xóa</button>
-                  </div>`).join('')}
-              </div>
-              <div class="field"><label>Lý do</label><input name="reason" required value="Cập nhật biểu thuế / HĐĐT" /></div>
-              <button type="submit" class="btn btn-primary btn-sm">Lưu quy tắc Thuế</button>
+              <div class="field"><label>Lý do</label><input name="reason" required value="Cập nhật mức thuế tham khảo" /></div>
+              <button type="submit" class="btn btn-primary btn-sm">Lưu nội dung báo cáo</button>
             </form>
             <form class="card cp-form" data-cp-form="config-remote" data-config-key="remote-config" data-revision="${escapeHtml(remote.revision || 0)}">
-              <h3>Tham số hệ thống Remote Config (rev ${escapeHtml(remote.revision || 0)})</h3>
+              <h3>Giới hạn và ghi chú (rev ${escapeHtml(remote.revision || 0)})</h3>
               <div class="form-grid-3">
-                <div class="field"><label>Dung lượng ảnh tối đa (MB)</label><input type="number" name="maxImageUploadMb" min="1" max="50" value="${escapeHtml(rv.maxImageUploadMb ?? 5)}" /></div>
-                <div class="field"><label>Ngày dùng thử mặc định</label><input type="number" name="defaultTrialDays" min="0" max="365" value="${escapeHtml(rv.defaultTrialDays ?? 14)}" /></div>
-                <div class="field"><label>Hết hạn phiên nhàn rỗi (phút)</label><input type="number" name="sessionIdleMinutes" min="5" max="1440" value="${escapeHtml(rv.sessionIdleMinutes ?? 30)}" /></div>
-                <div class="field"><label>Số lần đăng nhập sai tối đa</label><input type="number" name="loginMaxAttempts" min="1" max="50" value="${escapeHtml(rv.loginMaxAttempts ?? 5)}" /></div>
-                <div class="field" style="grid-column:span 2"><label>Ghi chú phiên bản PWA</label><input name="pwaVersionNote" value="${escapeHtml(rv.pwaVersionNote || '')}" /></div>
+                <div class="field"><label>Ảnh sản phẩm trước khi nén (MB)</label><input type="number" name="maxImageUploadMb" min="1" max="8" required value="${Math.min(limits.productImageMb,rv.maxImageUploadMb ?? limits.productImageMb)}" /></div>
+                <div class="field"><label>Tự thoát quản trị sau (phút)</label><input type="number" name="sessionIdleMinutes" min="5" required max="${limits.idleMinutes}" value="${Math.min(limits.idleMinutes,rv.sessionIdleMinutes ?? limits.idleMinutes)}" /></div>
+                <div class="field"><label>Mật khẩu cửa hàng sai trong 5 phút</label><input type="number" name="loginMaxAttempts" min="3" required max="5" value="${Math.min(limits.loginAttempts,rv.loginMaxAttempts ?? limits.loginAttempts)}" /></div>
+                <div class="field" style="grid-column:span 2"><label>Ghi chú cuối trang chủ</label><input name="pwaVersionNote" value="${escapeHtml(rv.pwaVersionNote || '')}" /></div>
               </div>
               <div class="field"><label>Lý do</label><input name="reason" required value="Cập nhật Remote Config" /></div>
-              <button type="submit" class="btn btn-primary btn-sm" style="margin-top:8px">Lưu Remote Config</button>
+              <button type="submit" class="btn btn-primary btn-sm" style="margin-top:8px">Lưu giới hạn</button>
             </form>
           </div>`,
       };
@@ -419,66 +481,55 @@
     return { toolbarHtml: '', listHtml: '' };
   }
 
-  async function openStoreDeepDrawer(storeId, openDrawer, toast, reload) {
+  async function openStoreDeepDrawer(storeId, openDrawer, toast, reload, role) {
     const detail = await api(`/api/platform/stores/${storeId}/detail`);
     const s = detail.store;
     const ov = detail.override || { tags: [], crm_note: '', feature_overrides: {} };
-    openDrawer(`Hồ sơ Shop: ${s.name}`, `
+    openDrawer(`Hồ sơ cửa hàng ${s.name}`, `
       <div class="drawer-kv"><span>Store ID</span><code>${escapeHtml(s.id)}</code></div>
       <div class="drawer-kv"><span>Sản phẩm / Đơn / Nhân viên</span><strong>${detail.counts.products} / ${detail.counts.orders} / ${detail.counts.staff}</strong></div>
       <div class="drawer-kv"><span>Dùng thử đến</span><strong>${detail.access?.trial_until ? escapeHtml(formatDateTime(detail.access.trial_until)) : '—'}</strong></div>
-      <div class="drawer-kv"><span>Pro đến</span><strong>${detail.access?.pro_until ? escapeHtml(formatDateTime(detail.access.pro_until)) : '—'}</strong></div>
+      <div class="drawer-kv"><span>Gói trả phí đến</span><strong>${detail.access?.pro_until ? escapeHtml(formatDateTime(detail.access.pro_until)) : '—'}</strong></div>
       <form id="cp-store-override-form" data-store-id="${escapeHtml(s.id)}" style="margin-top:12px;display:grid;gap:8px">
         <div class="field"><label>Nhãn phân loại (cách nhau dấu phẩy, VD: VIP, Cafe, Beta)</label><input name="tags" value="${escapeHtml((ov.tags || []).join(', '))}" /></div>
         <div class="field"><label>Ghi chú CSKH nội bộ</label><textarea name="crmNote" rows="2">${escapeHtml(ov.crm_note || '')}</textarea></div>
         <div class="field">
-          <label>Override tính năng riêng cho shop</label>
+          <label>Tính năng riêng của cửa hàng</label>
           <div style="display:grid;gap:6px">
-            ${[
-              ['ai_voice_order', 'AI Lên đơn giọng nói'],
-              ['ai_invoice_scan', 'AI Đọc ảnh hóa đơn'],
-              ['ai_channel_order', 'AI Điền đơn sàn TMĐT'],
-              ['auto_tax_report', 'Sổ kế toán TT152'],
-              ['offline_pos_sync', 'POS Ngoại tuyến'],
-              ['e_invoice_beta', 'Hóa đơn điện tử Beta'],
-            ].map(([fk, label]) => {
+            ${Object.entries(featureLabels).map(([fk, label]) => {
               const cur = ov.feature_overrides && Object.hasOwn(ov.feature_overrides, fk) ? String(Boolean(ov.feature_overrides[fk])) : '';
-              return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class="muted-small">${escapeHtml(label)} (<code>${escapeHtml(fk)}</code>)</span><select data-override-flag="${escapeHtml(fk)}" class="input-sm"><option value="" ${cur === '' ? 'selected' : ''}>Mặc định hệ thống</option><option value="true" ${cur === 'true' ? 'selected' : ''}>Bắt buộc Bật</option><option value="false" ${cur === 'false' ? 'selected' : ''}>Bắt buộc Tắt</option></select></div>`;
+              return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class="muted-small">${escapeHtml(label)}</span><select aria-label="${escapeHtml(label)}" data-override-flag="${escapeHtml(fk)}" class="input-sm"><option value="" ${cur === '' ? 'selected' : ''}>Mặc định hệ thống</option><option value="true" ${cur === 'true' ? 'selected' : ''}>Bắt buộc Bật</option><option value="false" ${cur === 'false' ? 'selected' : ''}>Bắt buộc Tắt</option></select></div>`;
             }).join('')}
           </div>
         </div>
-        <button type="submit" class="btn btn-primary btn-sm">Lưu hồ sơ CRM &amp; Override</button>
+        <button type="submit" class="btn btn-primary btn-sm">Lưu hồ sơ và quyền sử dụng</button>
       </form>
-      <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);display:flex;gap:8px;flex-wrap:wrap">
-        <button type="button" class="btn btn-outline btn-sm" id="cp-impersonate-btn" data-store-id="${escapeHtml(s.id)}">Xem như chủ shop (Chỉ đọc)</button>
-      </div>
     `);
     const form = document.getElementById('cp-store-override-form');
+    if (form && !['super','ops'].includes(role)) {
+      for (const input of form.elements) input.disabled = true;
+      form.querySelector('button[type=submit]').hidden = true;
+      return;
+    }
     if (form) {
       form.addEventListener('submit', async (ev) => {
         ev.preventDefault();
+        const save = form.querySelector('button[type=submit]');
+        if (save.disabled) return;
+        save.disabled = true;
         try {
           const tags = form.elements.tags.value.split(',').map((t) => t.trim()).filter(Boolean);
-          const featureOverrides = {};
+          const featureOverrides = { ...ov.feature_overrides };
           form.querySelectorAll('[data-override-flag]').forEach((sel) => {
-            if (sel.value === 'true') featureOverrides[sel.dataset.overrideFlag] = true;
+            if (!sel.value) delete featureOverrides[sel.dataset.overrideFlag];
+            else if (sel.value === 'true') featureOverrides[sel.dataset.overrideFlag] = true;
             else if (sel.value === 'false') featureOverrides[sel.dataset.overrideFlag] = false;
           });
           await api(`/api/platform/stores/${s.id}/override`, { method: 'POST', body: { tags, crmNote: form.elements.crmNote.value, featureOverrides } });
           toast('Đã lưu hồ sơ CRM cửa hàng.');
           reload();
-        } catch (err) { toast(err.message || 'Lỗi lưu CRM', true); }
-      });
-    }
-    const impBtn = document.getElementById('cp-impersonate-btn');
-    if (impBtn) {
-      impBtn.addEventListener('click', async () => {
-        const reason = window.prompt('Nhập lý do hỗ trợ (lưu Audit Log, khóa toàn bộ thao tác ghi):');
-        if (!reason || reason.trim().length < 3) return;
-        try {
-          await api(`/api/platform/stores/${s.id}/impersonate`, { method: 'POST', body: { reason: reason.trim() } });
-          toast(`Đang bật chế độ xem chỉ đọc cho ${s.name}. Mở / để xem giao diện shop.`);
-        } catch (err) { toast(err.message, true); }
+        } catch (err) { toast(err.message || 'Lỗi lưu hồ sơ', true); }
+        finally { save.disabled = false; }
       });
     }
   }
@@ -496,10 +547,11 @@
 
     function renderQuick(q, remoteItems = []) {
       const navBtns = Array.from(document.querySelectorAll('#sidebar-nav .nav-item[data-tab]'))
-        .filter((b) => !b.closest('[hidden],.hidden') && (!q || b.textContent.toLowerCase().includes(q.toLowerCase())))
+        .filter((b) => !b.closest('[hidden],.hidden') && (!q || normalize(b.textContent).includes(normalize(q))))
         .slice(0, 6)
         .map((b) => `<button type="button" class="cmdk-item" data-cmdk-tab="${escapeHtml(b.dataset.tab)}"><span>${escapeHtml(b.textContent)}</span><small>Phân hệ</small></button>`);
-      const remoteHtml = remoteItems.map((it) => `<button type="button" class="cmdk-item" data-cmdk-kind="${escapeHtml(it.kind)}" data-cmdk-id="${escapeHtml(it.id)}"><span>${escapeHtml(it.title)}</span><small>${escapeHtml(it.subtitle)}</small></button>`);
+      const remoteHtml = remoteItems.filter(it => it.kind !== 'user' || document.querySelector('[data-tab="users"].nav-item:not(.hidden)'))
+        .map((it) => `<button type="button" class="cmdk-item" data-title="${escapeHtml(it.title)}" data-cmdk-kind="${escapeHtml(it.kind)}" data-cmdk-id="${escapeHtml(it.id)}"><span>${escapeHtml(it.title)}</span><small>${escapeHtml(it.subtitle)}</small></button>`);
       results.innerHTML = [...remoteHtml, ...navBtns].join('') || '<div class="muted-small" style="padding:12px">Không có kết quả phù hợp.</div>';
     }
 
@@ -512,8 +564,10 @@
         timer = setTimeout(async () => {
           try {
             const res = await api(`/api/platform/search?q=${encodeURIComponent(q)}`);
-            if (!modal.classList.contains('hidden')) renderQuick(q, res.items || []);
-          } catch {}
+            if (q === input.value.trim() && !modal.classList.contains('hidden')) renderQuick(q, res.items || []);
+          } catch (error) {
+            if (q === input.value.trim() && !modal.classList.contains('hidden')) toast(error.message || 'Chưa tìm được dữ liệu.', true);
+          }
         }, 220);
       }
     });
@@ -524,8 +578,8 @@
       close();
       if (btn.dataset.cmdkTab) return onSelectTab(btn.dataset.cmdkTab);
       if (btn.dataset.cmdkKind === 'store') return onOpenStore(btn.dataset.cmdkId);
-      if (btn.dataset.cmdkKind === 'promo') return onSelectTab('promos');
-      if (btn.dataset.cmdkKind === 'user') return onSelectTab('users');
+      if (btn.dataset.cmdkKind === 'promo') return onSelectTab('promos', btn.dataset.cmdkId);
+      if (btn.dataset.cmdkKind === 'user') return onSelectTab('users', btn.dataset.title);
       toast('Đã chọn mục');
     });
 
@@ -540,6 +594,7 @@
 
   window.SlinkControlPlane = {
     TAB_META,
+    normalize,
     isControlPlaneTab,
     loadTabData,
     renderTab,

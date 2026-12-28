@@ -34,6 +34,7 @@ async function setupApp(t, { aiClient = null, extraEnv = {} } = {}) {
   await db.exec(`
     CREATE ROLE slink_app NOLOGIN;
     GRANT USAGE ON SCHEMA public TO slink_app;
+    GRANT EXECUTE ON FUNCTION public.platform_store_feature_policy(uuid), public.platform_public_config(text) TO slink_app;
     GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO slink_app;
     REVOKE UPDATE, DELETE ON public.user_security_events FROM slink_app;
     REVOKE ALL ON public.order_internal_notes, public.order_tag_events FROM slink_app;

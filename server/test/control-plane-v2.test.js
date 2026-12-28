@@ -240,11 +240,51 @@ test('Control Plane v2: TOTP re-enroll guard, bootstrap ETag, /huong-dan, /legal
   assert.ok(search.json().items.some(row => row.id === storeId));
   const detail = await app.inject({ method: 'GET', url: '/api/platform/stores/' + storeId + '/detail', headers: adminHeaders });
   assert.equal(detail.statusCode, 200, detail.body);
+  const badOverride = await app.inject({
+    method:'POST', url:'/api/platform/stores/'+storeId+'/override', headers:adminHeaders,
+    payload:{featureOverrides:{ai_voice_order:'false'}},
+  });
+  assert.equal(badOverride.statusCode,400);
+  const invalidTarget = await app.inject({method:'POST',url:'/api/platform/announcements',headers:adminHeaders,
+    payload:{title:'Invalid target',body:'Must not broadcast to everyone',targetSegment:'typo'}});
+  assert.equal(invalidTarget.statusCode,400);
   const override = await app.inject({
     method: 'POST', url: '/api/platform/stores/' + storeId + '/override', headers: adminHeaders,
     payload: { tags: ['fixture'], crmNote: 'Audit control', featureOverrides: {} },
   });
   assert.equal(override.statusCode, 200, override.body);
+  // These switches must change real requests, not only the settings response.
+  const setOverride = async features => {
+    const r = await app.inject({method:'POST',url:'/api/platform/stores/'+storeId+'/override',headers:adminHeaders,
+      payload:{tags:['fixture'], crmNote:'Audit control', featureOverrides:features}});
+    assert.equal(r.statusCode,200,r.body);
+  };
+  const saveRules = async (revision, rules) => {
+    const r = await app.inject({method:'POST',url:'/api/platform/config/extended',headers:adminHeaders,
+      payload:{key:'feature-flags',revision,reason:'Verify effective store policy',value:rules}});
+    assert.equal(r.statusCode,200,r.body);
+    return r.json().revision;
+  };
+  const readFlags = async () => withUser(pool,me.user.id,client=>require('../platform-config').readStoreFeatures(client,storeId));
+  const flags = { ai_voice_order:{enabled:true,rolloutPercent:0},ai_invoice_scan:{enabled:true,allowedPlans:[],explicitPlans:true},
+    ai_channel_order:{enabled:true,allowedStoreIds:[storeId],rolloutPercent:0},auto_tax_report:{enabled:false} };
+  const rev = await saveRules(0,flags);
+  assert.deepEqual(await readFlags(),{ai_voice_order:false,ai_invoice_scan:false,ai_channel_order:true,auto_tax_report:false});
+  const disabled = await app.inject({method:'POST',url:'/api/stores/'+storeId+'/ai/parse-order',headers:supportOwnerHeaders,
+    payload:{ transcript:'Một mặt hàng' }});
+  assert.equal(disabled.statusCode,503,disabled.body);
+  assert.equal(disabled.json().error.code,'ai_disabled');
+  const noExcel = await app.inject({method:'GET',url:'/api/stores/'+storeId+'/exports/accounting-tt152.xlsx?from=2026-05-01&to=2026-05-02',headers:supportOwnerHeaders});
+  assert.equal(noExcel.statusCode,403,noExcel.body.slice(0,100));
+  assert.equal(noExcel.json().error.code,'accounting_export_disabled');
+  await setOverride({ai_voice_order:true,ai_channel_order:false});
+  assert.equal((await readFlags()).ai_voice_order,true);
+  assert.equal((await readFlags()).ai_channel_order,false);
+  const rev2 = await saveRules(rev,{...flags,ai_voice_order:{enabled:true,killSwitch:true}});
+  assert.equal((await readFlags()).ai_voice_order,false);
+  await setOverride({});
+  await saveRules(rev2,{});
+  assert.equal((await readFlags()).auto_tax_report,true);
   const newerConfig = await app.inject({
     method: 'POST', url: '/api/platform/config/extended', headers: adminHeaders,
     payload: { key: 'vietqr', revision: saveVietqr.json().revision, reason: 'Rollback fixture',
@@ -361,6 +401,19 @@ test('Control Plane v2: TOTP re-enroll guard, bootstrap ETag, /huong-dan, /legal
 
   // 7. Read-Only Impersonation blocks store mutations
   if (!native) await runtime.db.exec('RESET ROLE;');
+  await runtime.db.query("UPDATE public.platform_admins SET role='auditor' WHERE user_id=$1", [me.user.id]);
+  for (const [route, expected] of [['overview',200], ['saas-finance',200], ['settings',403], ['users',403]]) {
+    const read = await app.inject({ method:'GET', url:'/api/platform/' + route, headers:adminHeaders });
+    assert.equal(read.statusCode,expected,route);
+  }
+  const rejectedWrite = await app.inject({
+    method:'POST',url:'/api/platform/stores/' + storeId + '/trial',headers:adminHeaders,
+    payload:{requestId:randomUUID(),reason:'Read-only role',duration:1},
+  });
+  assert.equal(rejectedWrite.statusCode,403);
+  assert.equal(rejectedWrite.json().error.code,'read_only');
+  if (!native) await runtime.db.exec('RESET ROLE;');
+  await runtime.db.query("UPDATE public.platform_admins SET role='super' WHERE user_id=$1", [me.user.id]);
   await runtime.db.query('UPDATE public.sessions SET impersonate_store_id = $1 WHERE user_id = $2', [storeId, me.user.id]);
   const blockedWrite = await app.inject({
     method: 'POST',
