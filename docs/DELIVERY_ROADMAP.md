@@ -1,6 +1,6 @@
 # Slink · Tiến độ và điều kiện bàn giao
 
-**Cập nhật ngày 27/12/2026.** [PR #127](https://github.com/huynhbao2024bm-a11y/Slink/pull/127) đã gộp vào `main` tại `206465d` và được triển khai trên Render. Đã kiểm tra trang công khai. Còn cần nghiệm thu giao dịch với tài khoản thử riêng.
+**Cập nhật ngày 28/12/2026.** Bản cải tiến quản trị đã chạy trên dữ liệu thử, chưa triển khai. Giữ riêng mã cho APK đang chờ ký. [PR #127](https://github.com/huynhbao2024bm-a11y/Slink/pull/127) đã gộp vào `main` tại `206465d` và được triển khai trên Render. Đã kiểm tra trang công khai. Còn cần nghiệm thu giao dịch với tài khoản thử riêng.
 
 ## Ưu tiên tiếp theo
 
@@ -22,6 +22,15 @@
 - **Nghiệm thu cửa hàng** — chủ và nhân viên tự thiết lập, bán, nhập kho và chốt ngày trên dữ liệu đại diện.
 
 ## Nhật ký gần nhất
+
+### 28/12 · Hiệu lực cấu hình quản trị và APK 0.10.3
+
+- **Mục tiêu** — Kiểm tra từ thao tác của quản trị tới kết quả cửa hàng nhận được. Tách các tùy chọn có tác dụng thực tế khỏi phần tích hợp chưa hỗ trợ.
+- **Phạm vi quản trị** — Mỗi biểu mẫu dùng một luồng lưu. Hủy thay đổi VietQR không ghi ngân hàng. Giữ bản đang soạn ở mục khác khi lưu. Lọc cài đặt không dấu, tìm cửa hàng cho ngoại lệ và thông báo, sửa mã ưu đãi, hiển thị nội dung đã xuất bản trên trang chủ, hướng dẫn và Tổng quan. Thông báo ở đây chỉ gửi trong ứng dụng. Không cung cấp nút gửi email hàng loạt, đổi liên kết APK, phát hóa đơn điện tử hay đăng nhập thay cửa hàng.
+- **Quyền và giới hạn** — Dừng cho mọi cửa hàng có ưu tiên cao nhất. Cấu hình riêng theo cửa hàng áp dụng trước quy tắc chung theo gói và tỷ lệ. Các quyền nhân viên, hạn mức AI và điều kiện gói vẫn được kiểm tra. Áp dụng cho lên đơn giọng nói, đọc phiếu nhập, đọc đơn online và xuất sổ TT152. Các mức thuế do quản trị nhập chỉ dùng tham khảo trong tệp xuất. Không tự thay đổi giá trị giao dịch. Cấu hình giới hạn số lần sai mật khẩu và thời gian chờ quản trị chỉ được siết trong giới hạn của máy chủ. Giới hạn ảnh sản phẩm áp dụng trước khi nén trên thiết bị.
+- **Kiểm chứng cục bộ** — 206/206 kiểm tra máy chủ đạt khi bật kiểm tra quản trị trên Chrome. [Kịch bản trình duyệt](../e2e/subscription-pricing-browser.js) mở 22 mục ở 320, 390, 768 và 1440 px, lưu và đọc lại phiên bản của 13 biểu mẫu cài đặt, kiểm tra sửa gói, VietQR, hồ sơ cửa hàng, tìm kiếm, nội dung công khai, CSV và hai trang tính Excel. Dữ liệu riêng, payOS mô phỏng. Đây là kiểm tra bố cục mọi mục và kiểm tra nghiệp vụ có chọn lọc. Chưa nghiệm thu mọi nút với mọi quyền hoặc nhà cung cấp thật.
+- **Điều kiện lên máy chủ** — Kiểm tra trước phát hành đạt với 90 bản cập nhật SQL. Thử quyền ứng dụng, migration và các thao tác quản trị trên PostgreSQL 18 riêng đã đạt. Khi phát hành web, cần sao lưu có xác minh, áp dụng [20261227170000](../server/migrations/20261227170000_store_feature_policy.sql), chạy kiểm tra quyền và cấu trúc trước khi triển khai mã. Sau đó kiểm tra lại hai tên miền và cửa hàng thử riêng. Giữ bản web trước để quay lại nếu cần. Bản cập nhật SQL chỉ bổ sung hàm đọc chính sách.
+- **Phát hành Android độc lập** — [Quy trình 0.10.3 / 3048](https://github.com/huynhbao2024bm-a11y/Slink/actions/runs/52091799250) từ `206465d` chờ người thứ hai duyệt môi trường ký. Bản dựng thử chưa ký đúng mã phiên bản, Android 10+, 68 tệp web khớp. Kênh công khai khi kiểm tra vẫn là 0.10.2 / 3047. Sau ký cần đối chiếu chứng thư, mã nguồn, mã băm và phiên bản tải lại. Bản đang chờ không chứa các sửa đổi quản trị cục bộ này. Các thay đổi giao diện cửa hàng đóng gói cần phiên bản APK sau.
 
 ### 27/12 · Phát hành web #127
 

@@ -2,7 +2,7 @@
 
 const { ApiError, authenticate, requireCsrf } = require('./auth');
 const { UUID_PATTERN, withStore, withUser } = require('./db');
-const { clearPublicConfigCache } = require('./platform-config');
+const { clearPublicConfigCache, readStoreFeatures } = require('./platform-config');
 const { hasPermission } = require('./rbac');
 const { sendSecurityAlert } = require('./security-alerts');
 const {
@@ -735,8 +735,11 @@ function registerAiAssistantRoutes(app, { pool, env, aiClient = null, securityAl
       });
     }
   }
+  const taskFeatures = { 'ai-voice':'ai_voice_order', 'ai-invoice':'ai_invoice_scan', 'ai-order':'ai_channel_order' };
   async function taskSettings(request, userId, storeId, task, reserve = true) {
     const settings = await withUser(pool, userId, async client => {
+      const feature = taskFeatures[task];
+      if (feature && !(await readStoreFeatures(client, storeId))[feature]) return { denied:'disabled' };
       const result = await client.query('SELECT public.platform_ai_access($1,$2,$3) AS value', [storeId, task, reserve]);
       return result.rows[0].value;
     });
@@ -785,9 +788,19 @@ function registerAiAssistantRoutes(app, { pool, env, aiClient = null, securityAl
     const auth = await authenticate(pool, request);
     const { storeId } = request.params;
     if (!UUID_PATTERN.test(storeId)) throw new ApiError(400, 'validation_error', 'Cửa hàng không hợp lệ.');
-    await withStore(pool, auth.userId, storeId, async () => true);
+    const features = await withStore(pool, auth.userId, storeId, async client => {
+      const allowed = await readStoreFeatures(client, storeId);
+      const result = {};
+      for (const [task, key] of Object.entries(taskFeatures)) {
+        const configured = aiClient || String(env.GEMINI_API_KEY || '').trim() || (task !== 'ai-voice' && String(env.GEMINI_PURCHASE_API_KEY || '').trim());
+        result[key] = Boolean(configured && allowed[key] && !(await client.query(
+          'SELECT public.platform_ai_access($1,$2,false) AS value', [storeId, task])).rows[0].value.denied);
+      }
+      return result;
+    });
     return {
-      enabled: Boolean(aiClient || String(env.GEMINI_API_KEY || '').trim()),
+      features,
+      enabled: Object.values(features).some(Boolean),
       model: String(env.GEMINI_MODEL || 'gemini-3-flash-preview').trim() || 'gemini-3-flash-preview',
     };
   });

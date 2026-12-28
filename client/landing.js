@@ -7,6 +7,24 @@
   let landingStageView = 'pos';
   let quickStoreName = '';
   let platformPublic = null;
+  let cms = {};
+  let fetchNumber = 0;
+  function applyLandingContent() {
+    const fields = [
+      ['#lp-hero-heading', cms.heroTitle], ['.lp-hero-lead', cms.heroSubtitle],
+      ['.lp-quickstart-form button[type=submit]', cms.heroCtaPrimary],
+      ['.lp-nav-link[href="/goi-slink"]', cms.heroCtaSecondary],
+    ];
+    for (const [selector, text] of fields) {
+      const el = document.querySelector(selector);
+      if (!el) continue;
+      if (el.dataset.defaultHtml == null) el.dataset.defaultHtml = el.innerHTML;
+      if (text) el.textContent = text;
+      else el.innerHTML = el.dataset.defaultHtml;
+    }
+    const footer = document.getElementById('platform-public-footer');
+    if (footer) footer.innerHTML = publicFooter();
+  }
 
   function publicFooter() {
     if (!platformPublic) return '';
@@ -18,40 +36,41 @@
       ...(documents.includes('payment-policy') ? [['/legal/payment-policy','Thanh toán và hoàn tiền']] : []),
       ...(documents.includes('service-policy') ? [['/legal/service-policy','Chính sách cung cấp dịch vụ']] : []),
     ].filter(([href]) => href).map(([href,label]) => `<a href="${esc(href)}">${esc(label)}</a>`).join(' · ');
-    const plans = pricing?.plans?.map(plan => `<li>${esc(plan.months)} tháng · ${esc(Number(plan.promoVnd ?? plan.priceVnd).toLocaleString('vi-VN') + ' đ')}${plan.description ? ' · ' + esc(plan.description) : ''}</li>`).join('') || '';
-    return `<div class="platform-public-footer">${detail ? '<p>' + detail + '</p>' : ''}${links ? '<p>' + links + '</p>' : ''}
+    const plans = pricing?.plans?.map(plan => `<li>${esc(plan.name || plan.tier)} · ${esc(plan.months)} tháng · ${esc(Number(plan.promoVnd ?? plan.priceVnd).toLocaleString('vi-VN') + ' đ')}${plan.description ? ' · ' + esc(plan.description) : ''}</li>`).join('') || '';
+    const questions = (cms.faqs || []).map(f =>
+      `<details><summary>${esc(f.q)}</summary><p>${esc(f.a)}</p></details>`).join('');
+    const steps = (cms.onboardingChecklist || []).map(step =>
+      `<li><strong>${esc(step.label)}</strong> ${esc(step.description)}</li>`).join('');
+    return `<div class="platform-public-footer">
+      ${steps ? '<details><summary>Bắt đầu sử dụng</summary><ol>' + steps + '</ol></details>' : ''}
+      ${questions}
+      ${S.platformOptions?.pwaVersionNote ? '<p>' + esc(S.platformOptions.pwaVersionNote) + '</p>' : ''}${detail ? '<p>' + detail + '</p>' : ''}${links ? '<p>' + links + '</p>' : ''}
       ${identity.ministryUrl && identity.ministryImage?.startsWith('data:image/png;base64,') ? `<a href="${esc(identity.ministryUrl)}"><img width="140" alt="Xác thực thông báo Bộ Công Thương" src="${esc(identity.ministryImage)}"></a>` : ''}
-      ${plans ? '<details><summary>Giá gói Pro</summary><ul class="platform-plan-list">' + plans + '</ul></details>' : ''}</div>`;
+      ${plans ? '<details><summary>Giá các gói</summary><ul class="platform-plan-list">' + plans + '</ul></details>' : ''}</div>`;
   }
 
   async function loadPlatformPublic() {
+    const generation = ++fetchNumber;
     try {
       const [pubRes, bootRes] = await Promise.all([
         fetch('/api/platform-public', { cache: 'no-store' }),
         fetch('/api/platform/bootstrap', { cache: 'no-store' }).catch(() => null),
       ]);
-      if (pubRes.ok) {
-        platformPublic = await pubRes.json();
-      }
-      if (bootRes && bootRes.ok) {
-        const boot = await bootRes.json();
-        const cms = boot.cmsHome || {};
-        const heroHeading = document.getElementById('lp-hero-heading');
-        const heroLead = document.querySelector('.lp-hero-lead');
-        const heroCta = document.querySelector('.lp-quickstart-form button[type="submit"]');
-        if (heroHeading && cms.heroTitle) heroHeading.textContent = cms.heroTitle;
-        if (heroLead && cms.heroSubtitle) heroLead.textContent = cms.heroSubtitle;
-        if (heroCta && cms.heroCtaLabel) heroCta.textContent = cms.heroCtaLabel;
+      const [published, boot] = await Promise.all([pubRes.ok ? pubRes.json() : null, bootRes?.ok ? bootRes.json() : null]);
+      if (generation !== fetchNumber) return;
+      if (published) platformPublic = published;
+      if (boot) {
+        cms = boot.cmsHome || {};
+        S.platformOptions = boot.remoteConfig || {};
         if (platformPublic && boot.pricing) platformPublic.pricing = boot.pricing;
       }
       const notice = document.getElementById('platform-notice');
       const maintenance = platformPublic?.maintenance;
       if (notice) {
-        notice.textContent = maintenance?.enabled ? maintenance.message || 'Slink đang bảo trì.' : platformPublic?.banner || '';
+        notice.textContent = maintenance?.enabled ? maintenance.message || 'Slink đang bảo trì.' : platformPublic?.banner || cms.noticeText || '';
         notice.hidden = !notice.textContent;
       }
-      const footer = document.getElementById('platform-public-footer');
-      if (footer) footer.innerHTML = publicFooter();
+      applyLandingContent();
     } catch { /* Keep checkout, login and the offline shell available when disconnected. */ }
   }
   document.addEventListener('DOMContentLoaded', loadPlatformPublic, { once: true });
@@ -799,6 +818,7 @@
   }
 
   S.fn.setupLandingInteractions = function setupLandingInteractions() {
+    if (platformPublic) applyLandingContent();
     bindPublicListeners();
     const shouldAnimateCanvas = !S.fn.isAndroidApp() && !reducedMotionEnabled() && Boolean(S.dom.authRoot && !S.dom.authRoot.hidden && S.dom.authRoot.querySelector('.lp-ambient-canvas'));
     ambientState.active = shouldAnimateCanvas;

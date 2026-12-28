@@ -207,7 +207,10 @@ async function authenticateAdmin(pool, request, env = {}) {
   const usingAdminCookie = Boolean(adminToken);
   if (!token || token.length > 128) throw new ApiError(401, 'unauthorized', 'Vui lòng đăng nhập để tiếp tục.');
   const tokenDigest = digest(token);
-  const idleMinutes = Math.max(5, Math.min(240, Number(env.SLINK_ADMIN_IDLE_MINUTES || 180)));
+  // Administrators may tighten the deployment limits, never raise them.
+  const config = await require('./platform-config').readPublicConfig(pool);
+  const idleMinutes = Math.max(5, Math.min(240, Number(env.SLINK_ADMIN_IDLE_MINUTES || 180),
+    Number(config['remote-config']?.value?.sessionIdleMinutes) || 240));
   const result = await pool.query(
     `UPDATE sessions s
      SET last_activity_at = now()
@@ -1228,8 +1231,11 @@ function registerAuthRoutes(app, { pool, env, firebaseVerifier = null }) {
          WHERE user_id = $1 AND event_type = 'login_failed' AND occurred_at >= now() - interval '5 minutes'`,
         [candidate.id]
       ));
-      if ((recentFails.rows[0]?.cnt || 0) >= 5) {
-        throw new ApiError(429, 'too_many_attempts', 'Nhập sai mật khẩu quá 5 lần. Vui lòng thử lại sau 5 phút.');
+      const recent = recentFails.rows[0]?.cnt || 0;
+      if (recent >= 3) {
+        const config = await require('./platform-config').readPublicConfig(pool);
+        const limit = Math.max(3, Math.min(5, Number(config['remote-config']?.value?.loginMaxAttempts) || 5));
+        if (recent >= limit) throw new ApiError(429, 'too_many_attempts', 'Đã nhập sai nhiều lần. Vui lòng thử lại sau 5 phút.');
       }
     }
     const encoded = found.rowCount ? candidate.password_hash : DUMMY_PASSWORD_HASH;

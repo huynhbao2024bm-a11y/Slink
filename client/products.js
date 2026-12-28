@@ -50,7 +50,8 @@
     status.textContent = 'Đang chuẩn bị ảnh…';
     let url;
     try {
-      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 8 * 1024 * 1024) throw new Error('Chọn ảnh JPG, PNG hoặc WebP dưới 8 MB.');
+      const maxMb = Math.min(8, Math.max(1, Number(S.platformOptions?.maxImageUploadMb) || 8));
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > maxMb * 1024 * 1024) throw new Error('Chọn ảnh JPG, PNG hoặc WebP tối đa ' + maxMb + ' MB.');
       url = URL.createObjectURL(file);
       const photo = new Image();
       await new Promise(function (resolve, reject) { photo.onload = resolve; photo.onerror = reject; photo.src = url; });

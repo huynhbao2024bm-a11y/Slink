@@ -202,13 +202,17 @@ function validateConfig(key, revision, input) {
     const out = {};
     for (const [fk, fv] of Object.entries(input)) {
       if (!/^[a-z0-9_]{2,64}$/.test(fk) || !fv || typeof fv !== 'object') return invalid();
-      const plans = Array.isArray(fv.allowedPlans) ? fv.allowedPlans.filter(p => ['free','trial','pro','business'].includes(p)) : ['free','trial','pro','business'];
-      const stores = Array.isArray(fv.allowedStoreIds) ? fv.allowedStoreIds.map(s => string(String(s), 64)).filter(Boolean).slice(0, 200) : [];
+      const plans = fv.allowedPlans ?? ['free','trial','pro','business'];
+      if (!Array.isArray(plans) || plans.some(p => !['free','trial','pro','business'].includes(p))) return invalid();
+      if (fv.allowedStoreIds != null && !Array.isArray(fv.allowedStoreIds)) return invalid();
+      const stores = [...new Set((fv.allowedStoreIds || []).map(s => string(s,64).toLowerCase()))];
+      if (stores.length > 200 || stores.some(id => !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(id))) return invalid();
       out[fk] = {
         enabled: boolean(fv.enabled),
         killSwitch: boolean(fv.killSwitch ?? false),
         rolloutPercent: integer(fv.rolloutPercent ?? 100, 0, 100),
-        allowedPlans: plans,
+        allowedPlans: [...new Set(plans)],
+        ...(fv.explicitPlans === true ? { explicitPlans:true } : {}),
         allowedStoreIds: stores,
         description: string(fv.description || '', 240),
       };
@@ -267,6 +271,17 @@ function validateConfig(key, revision, input) {
       effectiveFrom: string(r?.effectiveFrom || '', 40),
       note: string(r?.note || '', 400),
     })).filter(r => r.code && r.name) : [];
+    if (!Array.isArray(input.rules) || rules.length !== input.rules.length ||
+        new Set(rules.map(r => r.code.toLowerCase())).size !== rules.length) return invalid();
+    for (const rule of rules) {
+      for (const key of ['vatRatePct','pitRatePct']) {
+        const rate = rule[key].replace(',', '.');
+        if (!/^\d{1,3}(?:\.\d{1,4})?$/.test(rate) || Number(rate) > 100) return invalid();
+        rule[key] = rate;
+      }
+      const date = new Date(rule.effectiveFrom);
+      if (rule.effectiveFrom && (!Number.isFinite(date.getTime()) || date.toISOString().slice(0,10) !== rule.effectiveFrom)) return invalid();
+    }
     const eInvoiceHub = Array.isArray(input.eInvoiceHub) ? input.eInvoiceHub.slice(0, 20).map(h => ({
       provider: string(h?.provider || '', 64),
       label: string(h?.label || '', 120),
@@ -375,16 +390,15 @@ function validateConfig(key, revision, input) {
 }
 
 function isFeatureEnabled(config, flagKey, { storeId = '', plan = 'free', storeOverrides = {} } = {}) {
-  if (storeOverrides && Object.hasOwn(storeOverrides, flagKey)) {
-    return Boolean(storeOverrides[flagKey]);
-  }
   const ff = (config?.['feature-flags']?.value || DEFAULT_CONFIG_ENTRIES['feature-flags'])[flagKey];
+  if (ff?.killSwitch) return false;
+  if (storeOverrides && Object.hasOwn(storeOverrides, flagKey)) return storeOverrides[flagKey] === true;
   if (!ff) return true;
-  if (ff.killSwitch || !ff.enabled) return false;
-  if (Array.isArray(ff.allowedStoreIds) && ff.allowedStoreIds.includes(storeId)) return true;
-  if (Array.isArray(ff.allowedPlans) && ff.allowedPlans.length) {
-    const planMatches = ff.allowedPlans.includes(plan) || (plan === 'business' && ff.allowedPlans.includes('pro'));
-    if (!planMatches) return false;
+  if (!ff.enabled) return false;
+  if (ff.priority === true || ff.allowedStoreIds?.includes(storeId)) return true;
+  if (Array.isArray(ff.allowedPlans) && (ff.explicitPlans || ff.allowedPlans.length)) {
+    const match = ff.allowedPlans.includes(plan) || (!ff.explicitPlans && plan === 'business' && ff.allowedPlans.includes('pro'));
+    if (!match) return false;
   }
   const pct = Number(ff.rolloutPercent ?? 100);
   if (pct >= 100) return true;
@@ -392,6 +406,15 @@ function isFeatureEnabled(config, flagKey, { storeId = '', plan = 'free', storeO
   let hash = 0;
   for (let i = 0; i < storeId.length; i++) hash = ((hash * 31) + storeId.charCodeAt(i)) % 100;
   return hash < pct;
+}
+
+// Missing rules preserve prior access. Staff permissions, quotas and entitlements still apply.
+async function readStoreFeatures(client, storeId) {
+  const { rows } = await client.query('SELECT public.platform_store_feature_policy($1) AS policy', [storeId]);
+  const { rules, overrides, plan } = rows[0].policy;
+  const config = { 'feature-flags': { value: rules } };
+  return Object.fromEntries(['ai_voice_order','ai_invoice_scan','ai_channel_order','auto_tax_report']
+    .map(key => [key, isFeatureEnabled(config, key, { storeId, plan, storeOverrides: overrides })]));
 }
 
 function computeConfigRevision(config) {
@@ -482,5 +505,6 @@ module.exports = {
   sanitizePublicFeatureFlags,
   renderPublishedPolicy,
   isFeatureEnabled,
+  readStoreFeatures,
   computeConfigRevision,
 };

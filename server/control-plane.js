@@ -337,8 +337,8 @@ function registerControlPlaneRoutes(app, { pool, env }) {
           reportHeaderNote: rawTax.reportHeaderNote || '',
         },
         remoteConfig: {
-          maxImageUploadMb: rawRemote.maxImageUploadMb ?? 5,
-          defaultTrialDays: rawRemote.defaultTrialDays ?? 14,
+          maxImageUploadMb: Math.min(8, rawRemote.maxImageUploadMb ?? 8),
+          defaultTrialDays: config.pricing?.value?.trialDays ?? 14,
           pwaVersionNote: rawRemote.pwaVersionNote || '',
         },
         documents: Array.from(DOCUMENTS.keys()),
@@ -427,13 +427,13 @@ function registerControlPlaneRoutes(app, { pool, env }) {
 
   // 4. Admin Global Search (Ctrl/Cmd + K)
   app.get('/api/platform/search', async (request) => {
-    const { auth } = await identifyAdmin(request, ['super', 'ops', 'auditor']);
+    const { auth, role } = await identifyAdmin(request, ['super', 'ops', 'auditor']);
     const query = String(request.query.q || '').trim().slice(0, 80);
     if (!query) return { items: [] };
     const { stores, users, promos } = await callAdmin(auth, 'search', { query });
     return { items: [
       ...stores.map((s) => ({ kind: 'store', id: s.id, title: s.name, subtitle: 'Cửa hàng (' + s.status + ')' })),
-      ...users.map((u) => ({ kind: 'user', id: u.id, title: u.email, subtitle: (u.name || 'Người dùng') + ' (' + u.status + ')' })),
+      ...(role === 'super' ? users : []).map((u) => ({ kind: 'user', id: u.id, title: u.email, subtitle: (u.name || 'Người dùng') + ' (' + u.status + ')' })),
       ...promos.map((p) => ({ kind: 'promo', id: p.code, title: 'Mã ' + p.code, subtitle: p.discount_value + (p.discount_type === 'percent' ? '%' : 'đ') })),
     ] };
   });
@@ -451,8 +451,12 @@ function registerControlPlaneRoutes(app, { pool, env }) {
     if (!UUID.test(id)) throw new ApiError(400, 'invalid_id', 'Mã cửa hàng không hợp lệ.');
     const tags = Array.isArray(request.body?.tags) ? request.body.tags.map((t) => String(t).trim().slice(0, 40)).filter(Boolean).slice(0, 20) : [];
     const crmNote = String(request.body?.crmNote || '').trim().slice(0, 2000);
-    const featureOverrides = request.body?.featureOverrides && typeof request.body.featureOverrides === 'object' && !Array.isArray(request.body.featureOverrides)
-      ? request.body.featureOverrides : {};
+    const featureOverrides = request.body?.featureOverrides;
+    if (!featureOverrides || typeof featureOverrides !== 'object' || Array.isArray(featureOverrides) ||
+        Object.entries(featureOverrides).some(([key, enabled]) =>
+          !Object.hasOwn(DEFAULT_CONFIG_ENTRIES['feature-flags'], key) || typeof enabled !== 'boolean')) {
+      throw new ApiError(400, 'invalid_feature_override', 'Kiểm tra quyền sử dụng tính năng của cửa hàng.');
+    }
     await callAdmin(auth, 'store-override', { storeId: id, tags, crmNote, featureOverrides });
     return { saved: true };
   });
@@ -554,7 +558,10 @@ function registerControlPlaneRoutes(app, { pool, env }) {
     const title = String(request.body?.title || '').trim().slice(0, 160);
     const body = String(request.body?.body || '').trim().slice(0, 2000);
     const channel = ['in_app', 'banner', 'email'].includes(request.body?.channel) ? request.body.channel : 'in_app';
-    const targetSegment = ['all', 'trial', 'pro', 'expiring_soon', 'store'].includes(request.body?.targetSegment) ? request.body.targetSegment : 'all';
+    const targetSegment = request.body?.targetSegment ?? 'all';
+    if (!['all', 'trial', 'pro', 'expiring_soon', 'store'].includes(targetSegment)) {
+      throw new ApiError(400, 'invalid_announcement', 'Chọn nhóm cửa hàng nhận thông báo.');
+    }
     const storeId = targetSegment === 'store' ? String(request.body?.storeId || request.body?.targetStoreId || '') : null;
     if (!title || !body || (targetSegment === 'store' && !UUID.test(storeId))) {
       throw new ApiError(400, 'invalid_announcement', 'Nhập tiêu đề, nội dung và cửa hàng nhận nếu áp dụng.');

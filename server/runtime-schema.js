@@ -107,7 +107,9 @@ async function assertRuntimeSchema(pool) {
           AND tgname = 'slink_inventory_batch_posting' AND tgenabled IN ('O','A')
       )
       AND pg_catalog.to_regprocedure('public.platform_settle_subscription(bigint,text,text,bigint)') IS NOT NULL
-      AND pg_catalog.to_regprocedure('public.platform_admin_vietqr_queue()') IS NOT NULL AS compatible
+      AND pg_catalog.to_regprocedure('public.platform_admin_vietqr_queue()') IS NOT NULL
+      AND pg_catalog.has_function_privilege(current_user,
+        pg_catalog.to_regprocedure('public.platform_store_feature_policy(uuid)'), 'EXECUTE') IS TRUE AS compatible
   `, [
     REQUIRED_COLUMNS.map(([table]) => table),
     REQUIRED_COLUMNS.map(([, column]) => column),
@@ -115,7 +117,7 @@ async function assertRuntimeSchema(pool) {
   ]);
 
   if (result.rows[0]?.compatible !== true) {
-    throw new Error('Database schema is behind this application. Apply migrations through 20261227090000_platform_subscription_reporting.sql before deploying.');
+    throw new Error('Database schema is behind this application. Apply migrations through 20261227170000_store_feature_policy.sql before deploying.');
   }
 }
 

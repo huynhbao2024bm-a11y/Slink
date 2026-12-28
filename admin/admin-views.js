@@ -123,9 +123,9 @@
         </div>
         <div class="row-actions">
           <button type="button" class="btn btn-ghost btn-sm" data-inspect="store" data-id="${escapeHtml(store.id)}">Chi tiết</button>
-          <button type="button" class="btn btn-outline btn-sm" data-action="trial-extension" data-id="${escapeHtml(store.id)}">Gia hạn dùng thử</button>
-          <button type="button" class="btn btn-outline btn-sm" data-action="ai-bonus" data-id="${escapeHtml(store.id)}">Tặng lượt AI</button>
-          ${store.is_demo_sandbox ? `<button type="button" class="btn btn-warn btn-sm" data-action="demo-reset" data-id="${escapeHtml(store.id)}">Reset Demo</button>` : ''}
+          ${role !== 'auditor' ? `<button type="button" class="btn btn-outline btn-sm" data-action="trial-extension" data-id="${escapeHtml(store.id)}">Gia hạn dùng thử</button>` : ''}
+          ${role === 'super' ? `<button type="button" class="btn btn-outline btn-sm" data-action="ai-bonus" data-id="${escapeHtml(store.id)}">Tặng lượt AI</button>` : ''}
+          ${role !== 'auditor' && store.is_demo_sandbox ? `<button type="button" class="btn btn-warn btn-sm" data-action="demo-reset" data-id="${escapeHtml(store.id)}">Reset Demo</button>` : ''}
           ${role === 'super' ? `
             <button type="button" class="btn btn-outline btn-sm" data-action="pro-extension" data-id="${escapeHtml(store.id)}">Gia hạn gói</button>
             <button type="button" class="btn btn-primary btn-sm" data-action="payment" data-id="${escapeHtml(store.id)}">Ghi thu tiền</button>
@@ -151,7 +151,7 @@
             <strong class="row-title">${escapeHtml(user.display_name || user.email)}</strong>
             ${statusBadge(isDisabled ? 'Đang khóa' : 'Hoạt động', isDisabled ? 'danger' : 'success')}
             ${user.verified ? statusBadge('Đã xác minh email', 'info') : statusBadge('Chưa xác minh', 'neutral')}
-            ${isAdmin ? statusBadge(user.admin_role === 'super' ? 'Super Admin' : 'Ops Admin', 'info') : ''}
+            ${isAdmin ? statusBadge(user.admin_role === 'super' ? 'Super Admin' : user.admin_role === 'auditor' ? 'Đối soát' : 'Vận hành', 'info') : ''}
             ${isAdmin ? statusBadge(user.totp_enabled ? '2FA TOTP Bật' : 'Chưa bật TOTP', user.totp_enabled ? 'success' : 'warn') : ''}
             ${user.is_current_admin ? statusBadge('Phiên hiện tại', 'neutral') : ''}
           </div>
@@ -255,12 +255,12 @@
 
     const toolbarHtml = `
       <div class="toolbar-card toolbar-wrap">
-        <div class="toolbar-title">Lịch sử thanh toán gói Slink Pro</div>
-        <form id="payments-export-form" class="inline-form">
+        <div class="toolbar-title">Lịch sử thanh toán gói</div>
+        ${role === 'ops' ? '' : `<form id="payments-export-form" class="inline-form">
           <label>Từ <input type="date" name="from" value="${escapeHtml(fromVal)}" required></label>
           <label>Đến <input type="date" name="to" value="${escapeHtml(toVal)}" required></label>
           <button type="submit" class="btn btn-outline btn-sm">Tải CSV đối soát</button>
-        </form>
+        </form>`}
       </div>
     `;
 
@@ -349,7 +349,7 @@
             </div>
           </div>
           <div class="row-actions">
-            ${r.status === 'linked' && r.eligible ? `
+            ${role !== 'auditor' && r.status === 'linked' && r.eligible ? `
               <button type="button" class="btn btn-outline btn-sm" data-action="referral-proposal" data-id="${escapeHtml(targetId)}">Đề xuất thưởng</button>
             ` : ''}
             ${role === 'super' && r.status === 'pending' ? `
@@ -828,7 +828,7 @@
         <div class="row-main">
           <div class="row-head">
             <strong class="row-title">${escapeHtml(adm.displayName || adm.email)}</strong>
-            ${statusBadge(adm.role === 'super' ? 'Super Admin' : 'Ops Admin', 'info')}
+            ${statusBadge(adm.role === 'super' ? 'Super Admin' : adm.role === 'auditor' ? 'Đối soát' : 'Vận hành', 'info')}
             ${statusBadge(adm.enabled ? 'Đang kích hoạt' : 'Đã thu hồi', adm.enabled ? 'success' : 'danger')}
             ${statusBadge(adm.totpEnabled ? 'Google Authenticator Bật' : 'Chưa cài 2FA TOTP', adm.totpEnabled ? 'success' : 'warn')}
           </div>

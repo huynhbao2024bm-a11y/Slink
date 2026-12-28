@@ -135,7 +135,7 @@ async function main() {
       REVOKE ALL ON public.platform_support_tickets, public.platform_support_messages, public.platform_infra_costs FROM slink_app;
       GRANT EXECUTE ON FUNCTION public.platform_store_tickets_rpc(text,uuid,jsonb),
         public.platform_admin_tickets_rpc(text,jsonb), public.platform_admin_finance_rpc(text,jsonb),
-        public.platform_admin_vietqr_queue(), public.platform_settle_subscription(bigint,text,text,bigint) TO slink_app;
+        public.platform_store_feature_policy(uuid), public.platform_admin_vietqr_queue(), public.platform_settle_subscription(bigint,text,text,bigint) TO slink_app;
       REVOKE ALL ON public.platform_ai_samples FROM slink_app;
       GRANT EXECUTE ON FUNCTION public.platform_ai_sample_owner(uuid,text,jsonb) TO slink_app;
       REVOKE ALL ON SEQUENCE public.platform_subscription_checkouts_order_code_seq FROM slink_app;

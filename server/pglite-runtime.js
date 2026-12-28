@@ -216,6 +216,9 @@ async function applyMigrations(db, migrationsDirectory) {
         public.platform_admin_tickets_rpc(text,jsonb), public.platform_admin_finance_rpc(text,jsonb) TO slink_app;
       DO $grants$
       BEGIN
+        IF to_regprocedure('public.platform_store_feature_policy(uuid)') IS NOT NULL THEN
+          GRANT EXECUTE ON FUNCTION public.platform_store_feature_policy(uuid) TO slink_app;
+        END IF;
         IF to_regprocedure('public.platform_admin_vietqr_queue()') IS NOT NULL THEN
           GRANT EXECUTE ON FUNCTION public.platform_admin_vietqr_queue(),
             public.platform_settle_subscription(bigint,text,text,bigint) TO slink_app;
