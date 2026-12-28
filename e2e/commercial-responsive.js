@@ -215,6 +215,36 @@ async function seedProductsAndCashViaBrowserSession(page) {
   });
 }
 
+async function checkPublicHome(page, origin, label) {
+  await page.goto(origin, { waitUntil: 'networkidle' });
+  await assertNoHorizontalOverflow(page, label + ':home');
+  assert.equal(await page.locator('.sl-create').count(), 1);
+  assert.equal(await page.locator('.sl-front canvas').count(), 0);
+  assert.equal(await page.locator('.sl-start a').getAttribute('href'), '/download/android');
+  const menu = page.locator('.sl-menu');
+  if (await menu.isVisible()) {
+    await menu.focus();
+    await page.keyboard.press('Enter');
+    await page.locator('#sl-links').waitFor({ state: 'visible' });
+    await page.keyboard.press('Escape');
+    assert.equal(await menu.getAttribute('aria-expanded'), 'false');
+    await menu.click();
+  }
+  await page.locator('[data-target=lp-industries]').click();
+  await page.locator('[data-industry=hotel]').click();
+  assert.match(await page.locator('.sl-industries p').textContent(), /phòng/);
+  await page.locator('[data-target=lp-top]').click();
+  await page.locator('[data-view=pos]').click();
+  await page.locator('.sl-monitor img').evaluate(img => img.decode());
+  assert.match(await page.locator('.sl-monitor img').getAttribute('src'), /web-pos/);
+  await page.locator('[data-view=dashboard]').click();
+  await page.locator('.sl-monitor img').evaluate(img => img.decode());
+  await page.locator('.sl-login').click();
+  await page.locator('form[data-auth-form=login]').waitFor({state: 'visible'});
+  await page.locator('.auth-portal-topbar .lp-brand').click();
+  await page.locator('.sl-front').waitFor({state: 'visible'});
+}
+
 async function runViewportAudit(browser, origin, viewport, label) {
   const context = await browser.newContext({ viewport });
   const page = await context.newPage();
@@ -226,6 +256,7 @@ async function runViewportAudit(browser, origin, viewport, label) {
   page.on('response', (res) => { if (res.status() >= 500) serverErrors.push(`${res.status()} ${res.url()}`); });
 
   try {
+    await checkPublicHome(page, origin, label);
     await registerOwnerInBrowser(page, origin);
     // Reset pre-login initial /api/auth/me 401 probe noise; enforce zero errors post-login
     consoleErrors.length = 0;
@@ -698,11 +729,48 @@ async function runViewportAudit(browser, origin, viewport, label) {
     // 8b. Verify Cashbook fund switcher, internal cash transfer, P&L expense + 'other' counterparty, void reversal & Reports net profit
     await page.locator("[data-action='finance-tab'][data-tab='cashbook']").click();
     await page.waitForSelector("[data-action='cashbook-fund'][data-fund='bank']");
-    await page.locator("[data-action='cashbook-fund'][data-fund='bank']").click();
-    await page.waitForTimeout(200);
-    await assertNoHorizontalOverflow(page, `${label}:finance-cashbook-bank`);
-    await page.locator("[data-action='cashbook-fund'][data-fund='all']").click();
-    await page.waitForTimeout(200);
+    const advanced = page.locator('.fv-advanced');
+    assert.equal(await advanced.getAttribute('open'), null);
+    await advanced.locator('summary').click();
+    const direction = advanced.locator('[data-cashbook-filter=direction]');
+    await Promise.all([
+      page.waitForResponse(res => res.url().includes('/finance/cashbook?') && new URL(res.url()).searchParams.get('direction') === 'out' && res.ok()),
+      direction.selectOption('out'),
+    ]);
+    await page.waitForFunction(() => !window.Slink.state.financeCashbook.loading);
+    assert.equal(await direction.inputValue(), 'out');
+    assert.equal(await direction.isVisible(), true);
+    assert.ok(await page.evaluate(() => window.Slink.state.financeCashbook.rows.every(r => r.direction === 'out')));
+    await advanced.locator('[data-action=cashbook-filter-clear]').click();
+    await page.waitForFunction(() => !window.Slink.state.financeCashbook.loading);
+    assert.equal(await direction.inputValue(), '');
+    await advanced.locator('summary').click();
+    await assertNoHorizontalOverflow(page, label + ':finance-filters');
+    // Hold a genuine read while the selected account changes, then release it last.
+    let unlock;
+    const pending = new Promise(resolve => { unlock = resolve; });
+    const delayedBank = async route => {
+      const response = await route.fetch();
+      await pending;
+      await route.fulfill({ response });
+    };
+    await page.route('**/finance/cashbook?*fund=bank*', delayedBank, { times: 1 });
+    const bankResponse = page.waitForResponse(res => res.url().includes('/finance/cashbook?') && res.url().includes('fund=bank'));
+    try {
+      await Promise.all([
+        page.waitForRequest(req => req.url().includes('/finance/cashbook?') && req.url().includes('fund=bank')),
+        page.locator("[data-action='cashbook-fund'][data-fund='bank']").click(),
+      ]);
+      assert.equal(await page.locator('.fv-table-wrap').count(), 0);
+      await assertNoHorizontalOverflow(page, label + ':finance-cashbook-bank');
+      await page.locator("[data-action='cashbook-fund'][data-fund='all']").click();
+      await page.waitForFunction(() => window.Slink.state.financeCashbook.ready);
+    } finally {
+      unlock();
+    }
+    await bankResponse;
+    await page.unroute('**/finance/cashbook?*fund=bank*', delayedBank);
+    assert.equal(await page.locator('.fv-fund-pill.active').getAttribute('data-fund'), 'all');
 
     // Record an operating expense with counterparty 'other' & includeInPnl=true
     await page.locator("[data-action='new-expense'][data-direction='out']:visible").first().click();

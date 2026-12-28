@@ -37,6 +37,13 @@
     return fundType === 'cash' ? 'Tiền mặt' : fundType === 'bank' ? 'Ngân hàng' : 'Khác';
   }
 
+  function fundAndMethod(fund, method, stacked = false) {
+    const name = esc(fundLabel(fund));
+    const payment = esc(methodLabel(method));
+    if (stacked) return `<span>${name}</span>${name === payment ? '' : `<small class='table-subtitle'>${payment}</small>`}`;
+    return name === payment ? name : `${name} · ${payment}`;
+  }
+
   function voucherBadgeHtml(row) {
     const num = row.voucher_number || row.voucherNumber || '';
     const kind = row.movement_kind || row.movementKind || 'standard';
@@ -118,9 +125,12 @@
       ${fundTabs.map(([id, label]) => `<button type='button' class='fv-fund-pill ${activeFund === id ? 'active' : ''}' data-action='cashbook-fund' data-fund='${id}' aria-pressed='${activeFund === id ? 'true' : 'false'}'>${label}</button>`).join('')}
     </div>`;
 
+    const filterCount = ['direction', 'kind', 'from', 'to', 'includeInPnl'].filter(key => filters[key]).length;
     const filterBar = `<div class='fv-filter-bar'>
-      <input id='finance-cashbook-search' class='input' type='search' maxlength='80' value='${esc(filters.q || '')}' placeholder='Tìm mã phiếu (PT-, PC-, CQ-), khoản mục, ghi chú…' aria-label='Tìm kiếm sổ quỹ' />
-      <div class='fv-filter-controls'>
+      <input id='finance-cashbook-search' class='input' type='search' maxlength='80' value='${esc(filters.q || '')}' placeholder='Tìm phiếu…' aria-label='Tìm mã phiếu, khoản mục hoặc ghi chú' />
+      <details class='fv-advanced' data-finance-fold='ledger-filters'>
+        <summary>Bộ lọc${filterCount ? ' (' + filterCount + ')' : ''}</summary>
+        <div class='fv-filter-controls'>
         <label class='fv-filter-field'><span>Loại</span>
           <select class='input' data-cashbook-filter='direction' aria-label='Lọc loại thu chi'>
             <option value='' ${!filters.direction ? 'selected' : ''}>Tất cả</option>
@@ -134,14 +144,16 @@
         <label class='fv-filter-field'><span>Đến ngày</span>
           <input class='input' type='date' data-cashbook-filter='to' value='${esc(filters.to || '')}' aria-label='Đến ngày' />
         </label>
-        <label class='fv-filter-field'><span>KQKD</span>
+        <label class='fv-filter-field'><span>Tính lãi lỗ</span>
           <select class='input' data-cashbook-filter='includeInPnl' aria-label='Lọc hạch toán lãi lỗ'>
             <option value='' ${!filters.includeInPnl ? 'selected' : ''}>Tất cả</option>
             <option value='true' ${filters.includeInPnl === 'true' ? 'selected' : ''}>Có tính Lãi/Lỗ</option>
             <option value='false' ${filters.includeInPnl === 'false' ? 'selected' : ''}>Không tính Lãi/Lỗ</option>
           </select>
         </label>
-      </div>
+        </div>
+        <button type='button' class='link-button' data-action='cashbook-filter-clear'>Xóa bộ lọc</button>
+      </details>
     </div>`;
 
     const rows = state.rows || [];
@@ -160,7 +172,7 @@
               <td><span>${esc(humanDate(row.occurred_at, true))}</span><small class='table-subtitle'>${esc(row.actor_name || '')}</small></td>
               <td><strong>${esc(movementTitle(row))}</strong>${metaNote ? `<small class='table-subtitle'>${esc(metaNote)}</small>` : ''}</td>
               <td>${counterparty}</td>
-              <td><span>${esc(fundLabel(row.fund_type))}</span><small class='table-subtitle'>${esc(methodLabel(row.method))}</small></td>
+              <td>${fundAndMethod(row.fund_type, row.method, true)}</td>
               <td class='text-right'><strong class='${amtCls}'>${prefix}${moneyVnd(row.amount_vnd)}</strong></td>
               <td class='fv-row-actions'>
                 <button type='button' class='link-button' data-action='cash-movement-detail' data-id='${esc(row.movement_id)}'>Chi tiết</button>
@@ -183,14 +195,14 @@
                 <strong class='${amtCls}'>${prefix}${moneyVnd(row.amount_vnd)}</strong>
               </div>
               <div class='fv-mobile-card-title'><strong>${esc(movementTitle(row))}</strong></div>
-              <small class='fv-mobile-card-meta'>${esc(fundLabel(row.fund_type))} · ${esc(methodLabel(row.method))} · ${esc(humanDate(row.occurred_at, true))}${counterparty ? ' · ' + esc(counterparty) : ''}</small>
+              <small class='fv-mobile-card-meta'>${fundAndMethod(row.fund_type, row.method)} · ${esc(humanDate(row.occurred_at, true))}${counterparty ? ' · ' + esc(counterparty) : ''}</small>
               ${row.note ? `<small class='fv-mobile-card-note'>${esc(row.note)}</small>` : ''}
             </button>
             ${voidable ? `<div class='fv-mobile-card-actions'><button type='button' class='btn btn-secondary fv-void-chip' data-action='void-cash-movement' data-id='${esc(row.movement_id)}'>Hủy / Đảo phiếu</button></div>` : ''}
           </article>`;
         }).join('')}
       </div>
-    </div>` : `<div class='empty-state'><strong>${state.loading ? 'Đang tải sổ quỹ…' : state.error ? esc(state.error) : 'Chưa có giao dịch phù hợp'}</strong><span>${state.error ? 'Thử tải lại dữ liệu.' : 'Điều chỉnh bộ lọc hoặc lập phiếu thu chi mới.'}</span></div>`;
+    </div>` : `<div class='empty-state'><strong>${state.loading ? 'Đang tải sổ quỹ…' : state.error ? esc(state.error) : filterCount || filters.q ? 'Không có giao dịch phù hợp' : 'Chưa có giao dịch'}</strong>${state.error ? `<button type='button' class='link-button' data-action='cashbook-page' data-offset='0'>Thử lại</button>` : ''}</div>`;
 
     const total = Number(state.total || 0);
     const offset = Number(state.offset || 0);
@@ -205,8 +217,10 @@
     </div>` : '';
 
     return `${kpis}<section class='panel finance-record-panel' data-tour-target='finance-register'>
-      <div class='panel-header'><div><h2>Sổ quỹ thu chi</h2><p>${total} chứng từ</p></div>${headerActions}</div>
-      ${fundSwitcher}${filterBar}${listHtml}${pager}
+      <div class='fv-ledger-head'><h2>Sổ quỹ thu chi</h2>${state.ready ? `<span aria-label='Số giao dịch'>${total}</span>` : ''}${headerActions}</div>
+      <div class='fv-toolbar'>${fundSwitcher}${filterBar}</div>
+      ${state.error && rows.length ? `<p role='status'>Chưa cập nhật được. Đang hiển thị dữ liệu lần trước. <button type='button' class='link-button' data-action='cashbook-page' data-offset='${offset}'>Thử lại</button></p>` : ''}
+      ${listHtml}${pager}
     </section>`;
   }
 
@@ -240,7 +254,7 @@
               <strong class='${amtCls}'>${prefix}${moneyVnd(row.amount_vnd || row.amountVnd)}</strong>
             </div>
             <div class='fv-mobile-card-title'><strong>${esc(movementTitle(row))}</strong></div>
-            <small class='fv-mobile-card-meta'>${esc(fundLabel(fund))} · ${esc(methodLabel(row.method))} · ${esc(humanDate(occurredAt, true))}${counterparty ? ' · ' + esc(counterparty) : ''}</small>
+            <small class='fv-mobile-card-meta'>${fundAndMethod(fund, row.method)} · ${esc(humanDate(occurredAt, true))}${counterparty ? ' · ' + esc(counterparty) : ''}</small>
             ${row.note ? `<small class='fv-mobile-card-note'>${esc(row.note)}</small>` : ''}
           </button>
           ${voidable ? `<div class='fv-mobile-card-actions'><button type='button' class='btn btn-secondary fv-void-chip' data-action='void-cash-movement' data-id='${esc(id)}'>Hủy / Đảo phiếu</button></div>` : ''}
