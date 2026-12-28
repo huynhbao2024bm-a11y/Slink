@@ -773,6 +773,10 @@
       S.state.financeCashbook.filters.fund = button.dataset.fund || 'all';
       S.fn.loadFinanceCashbook(0);
     }
+    else if (action === 'cashbook-filter-clear') {
+      Object.assign(S.state.financeCashbook.filters, { direction: '', kind: '', includeInPnl: '', from: '', to: '' });
+      S.fn.loadFinanceCashbook(0);
+    }
     else if (action === 'cashbook-page') S.fn.loadFinanceCashbook(Number(button.dataset.offset) || 0);
     else if (action === 'finance-payable-page') S.fn.loadFinancePayables(Number(button.dataset.offset) || 0);
     else if (action === 'open-cash-transfer') S.fn.openCashTransfer();
@@ -2444,17 +2448,6 @@
   });
 
   document.addEventListener('submit', function (event) {
-    if (event.target.matches('[data-landing-start]')) {
-      event.preventDefault();
-      const name = new FormData(event.target).get('quickStoreName').trim();
-      S.state.authMode = 'register';
-      S.state.registrationStoreName = name;
-      S.fn.renderAuth();
-      const storeName = document.getElementById('auth-store');
-      storeName.value = name;
-      document.getElementById('auth-name').focus();
-      return;
-    }
     const authForm = event.target.closest('form[data-auth-form]');
     if (authForm) {
       event.preventDefault();

@@ -114,9 +114,15 @@
     const requestNumber = ++state.requestNumber;
     const session = S.state.authSession, storeId = S.state.store.id;
     const f = state.filters;
+    const queryKey = JSON.stringify([storeId, offset, f]);
+    const changed = state.queryKey !== queryKey;
+    if (changed) {
+      // Never label the previous fund's transactions as results of the new filter.
+      Object.assign(state, { ready: false, rows: [], balances: null, total: 0, offset, nextOffset: null, queryKey });
+    }
     state.loading = true;
     state.error = '';
-    if (S.state.page === 'finance' && ['cashbook', 'vouchers'].includes(S.state.financeTab)) S.fn.refreshFinanceBody();
+    if ((changed || !state.ready) && S.state.page === 'finance' && ['cashbook', 'vouchers'].includes(S.state.financeTab)) S.fn.refreshFinanceBody();
     try {
       const params = new URLSearchParams({ limit: '50', offset: String(offset) });
       if (f.fund && f.fund !== 'all') params.set('fund', f.fund);
@@ -671,7 +677,7 @@
     const actions = stockkeeper ? `<button class='btn btn-secondary' data-action='new-purchase-order'>＋ Đặt hàng</button><button class='btn btn-primary' data-action='receive-stock'>＋ Nhập hàng</button>`
       : canRecord ? `<button class='btn btn-primary' data-action='new-expense' data-direction='in'>＋ Thu</button><button class='btn btn-secondary finance-quick-out' data-action='new-expense' data-direction='out'>− Chi</button><button class='btn btn-secondary' data-action='open-cash-transfer'>⇄ Chuyển quỹ</button>` : '';
     const heading = S.fn.pageHeading(stockkeeper ? 'Nhập hàng' : 'Thu chi', '', actions);
-    const tabOptions = canViewFullFinance ? [['cashbook', 'Sổ quỹ'], ['vouchers', 'Phiếu thu / chi'], ['shifts', 'Ca & két tiền'], ['receivables', 'Khách nợ'], ['payables', 'Nhà cung cấp']]
+    const tabOptions = canViewFullFinance ? [['cashbook', 'Sổ quỹ'], ['vouchers', 'Phiếu'], ['shifts', 'Ca quỹ'], ['receivables', 'Cần thu'], ['payables', 'Cần trả']]
       : cashierOnly ? [['shifts', 'Ca tiền mặt'], ['cashbook', 'Giao dịch']] : [];
     if (cashierOnly && !tabOptions.some(([value]) => value === S.state.financeTab)) S.state.financeTab = 'shifts';
     const tabs = tabOptions.length ? `<nav class='workspace-tabs finance-tabs' aria-label='Các phần thu chi'>${tabOptions.map(([value, label]) => `<button type='button' data-action='finance-tab' data-tab='${value}' ${S.state.financeTab === value ? `aria-current='page'` : ''}>${label}</button>`).join('')}</nav>` : '';

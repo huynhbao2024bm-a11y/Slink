@@ -60,10 +60,10 @@ const DEFAULT_CONFIG_ENTRIES = {
     note: 'Chuyển khoản đúng nội dung rồi bấm "Tôi đã chuyển khoản" để Admin kích hoạt.',
   },
   'cms-home': {
-    heroTitle: 'Quản lý bán hàng nhanh gọn, chính xác từng đồng',
-    heroSubtitle: 'Bán hàng tại quầy (POS), tồn kho đa chi nhánh, biến thể màu/size, công nợ khách hàng và sổ quỹ số nguyên VND.',
-    heroCtaPrimary: 'Dùng thử miễn phí 14 ngày',
-    heroCtaSecondary: 'Xem bảng giá',
+    heroTitle: 'Bán hàng gọn. Sổ sách rõ.',
+    heroSubtitle: 'Quản lý thu chi, hàng hóa và đơn hàng ngay trên điện thoại hoặc máy tính.',
+    heroCtaPrimary: 'Bắt đầu miễn phí',
+    heroCtaSecondary: 'Bảng giá',
     noticeText: '',
     apkDownloadUrl: '/download/android',
     apkVersion: '0.10.0',
@@ -124,7 +124,7 @@ const DEFAULT_CONFIG_ENTRIES = {
     defaultTrialDays: 14,
     sessionIdleMinutes: 30,
     loginMaxAttempts: 5,
-    pwaVersionNote: 'Bản ổn định Production',
+    pwaVersionNote: '',
   },
   'ai-sik': {
     enabled: true,

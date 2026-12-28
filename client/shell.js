@@ -187,7 +187,7 @@
       return;
     }
 
-    S.dom.authRoot.innerHTML = `<canvas class='lp-ambient-canvas' aria-hidden='true'></canvas>
+    S.dom.authRoot.innerHTML = `
       <div class='auth-portal-wrap'>
         <header class='auth-portal-topbar'>
           <button type='button' class='lp-brand' data-action='auth-mode' data-mode='landing' aria-label='Về trang giới thiệu Slink'>${brandHtml}</button>
